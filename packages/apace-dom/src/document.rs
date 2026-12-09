@@ -1355,7 +1355,61 @@ impl BaseDocument {
         self.add_stylesheet_for_node(sheet, node_id);
     }
 
+    fn parse_media_list(&self, media: &str) -> MediaList {
+        use cssparser::Parser;
+        use style::parser::ParserContext;
+        use style::stylesheets::CssRuleType;
+        use style_traits::ParsingMode;
+
+        let url_data = self.url.url_extra_data();
+        let mut context = ParserContext::new(
+            Origin::Author,
+            &url_data,
+            Some(CssRuleType::Media),
+            ParsingMode::DEFAULT,
+            self.stylist.quirks_mode(),
+            Default::default(),
+            None,
+            None,
+            Default::default(),
+        );
+        MediaList::parse(&mut context, &mut Parser::new(media))
+    }
+
+    fn set_stylesheet_media(&self, stylesheet: &DocumentStyleSheet, media: &str) {
+        let list = self.parse_media_list(media);
+        *stylesheet.0.media.write_with(&mut self.guard.write()) = list;
+    }
+
+    /// Whether a `media` attribute value matches the current device
+    pub(crate) fn media_matches(&mut self, media: &str) -> bool {
+        use style::stylesheets::CustomMediaEvaluator;
+
+        let list = self.parse_media_list(media);
+        let quirks_mode = self.stylist.quirks_mode();
+        list.evaluate(
+            self.stylist_device(),
+            quirks_mode,
+            &mut CustomMediaEvaluator::none(),
+        )
+    }
+
+    pub(crate) fn update_stylesheet_media(&mut self, node_id: NodeId, media: &str) {
+        if let Some(sheet) = self.nodes_to_stylesheet.get(&node_id) {
+            self.set_stylesheet_media(sheet, media);
+            self.stylist
+                .force_stylesheet_origins_dirty(Origin::Author.into());
+        }
+    }
+
     pub fn add_stylesheet_for_node(&mut self, stylesheet: DocumentStyleSheet, node_id: NodeId) {
+        if let Some(media) = self.nodes[node_id].element_data().and_then(|element| {
+            element.attrs.iter().find(|attr| {
+                attr.name.ns == markup5ever::ns!() && attr.name.local == local_name!("media")
+            })
+        }) {
+            self.set_stylesheet_media(&stylesheet, &media.value);
+        }
         let old = self.nodes_to_stylesheet.insert(node_id, stylesheet.clone());
         self.stylesheet_generation += 1;
 
@@ -1597,7 +1651,10 @@ impl BaseDocument {
                 }
                 drop(global_font_ctx);
 
-                // TODO: see if we can only invalidate if resolved fonts may have changed
+                // Font-relative CSS units can have been computed with the fallback face.
+                if let Some(root_id) = self.try_root_element().map(|root| root.id) {
+                    self.nodes[root_id].set_restyle_hint(RestyleHint::recascade_subtree());
+                }
                 self.invalidate_inline_contexts();
             }
             Resource::None => {

@@ -181,16 +181,8 @@ impl DocumentMutator<'_> {
         let mut data = ElementData::new(name, attrs);
         data.flush_style_attribute(self.doc.guard(), &self.doc.url.url_extra_data());
 
-        let id = self.doc.create_node(NodeData::Element(Box::new(data)));
-        let node = self.doc.get_node_mut(id).unwrap();
-
-        // Initialise style data
-        *node.stylo_element_data_mut().ensure_init_mut() = style::data::ElementData {
-            damage: ALL_DAMAGE,
-            ..Default::default()
-        };
-
-        id
+        // Stylo creates its data during traversal, when it can compute a primary style.
+        self.doc.create_node(NodeData::Element(Box::new(data)))
     }
 
     pub fn deep_clone_node(&mut self, node_id: NodeId) -> NodeId {
@@ -387,6 +379,14 @@ impl DocumentMutator<'_> {
         let tag = &element.name.local;
         let attr = &name.local;
 
+        if name.ns == markup5ever::ns!()
+            && *attr == local_name!("media")
+            && matches!(tag.as_ref(), "style" | "link")
+        {
+            self.doc.update_stylesheet_media(node_id, value);
+            return;
+        }
+
         if *attr == local_name!("id") {
             element.id = Some(Atom::from(value))
         }
@@ -568,6 +568,14 @@ impl DocumentMutator<'_> {
 
         let tag = &element.name.local;
         let attr = &name.local;
+
+        if name.ns == markup5ever::ns!()
+            && *attr == local_name!("media")
+            && matches!(tag.as_ref(), "style" | "link")
+        {
+            self.doc.update_stylesheet_media(node_id, "");
+            return;
+        }
 
         if *attr == local_name!("disabled") && element.can_be_disabled() {
             node.enable();
@@ -1353,6 +1361,7 @@ impl<'doc> DocumentMutator<'doc> {
 
         let rel_attr = node.attr(local_name!("rel"));
         let href_attr = node.attr(local_name!("href"));
+        let media_attr = node.attr(local_name!("media")).map(str::to_owned);
 
         let (Some(rels), Some(href)) = (rel_attr, href_attr) else {
             return;
@@ -1381,7 +1390,14 @@ impl<'doc> DocumentMutator<'doc> {
             return;
         };
 
-        if is_in_head && !self.doc.net_provider.is_noop() {
+        // Like browsers, fetch a stylesheet whose media doesn't match, but don't block
+        // rendering on it
+        if is_in_head
+            && !self.doc.net_provider.is_noop()
+            && media_attr
+                .as_deref()
+                .is_none_or(|media| self.doc.media_matches(media))
+        {
             self.doc
                 .pending_critical_resources
                 .insert(handler.request_id());
