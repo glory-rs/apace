@@ -10,24 +10,11 @@ clippy:
 fmt:
   cargo fmt --all
 
-small:
-  cargo build --profile small -p counter --no-default-features --features cpu,system-fonts
-
 ## WPT test runner
 
 wpt *ARGS:
   cargo run --release --package wpt {{ARGS}}
 
-browser *ARGS:
-  cargo run --release --package browser --features log-frame-times,log-phase-times {{ARGS}}
-
-browser-with-perf:
-  cargo run --release --package browser --features log-frame-times,log-phase-times
-
-browskia:
-  cargo run -rp browser --no-default-features --features skia,cookies,cache,log-frame-times,log-phase-times
-
-## Browser
 
 screenshot *ARGS:
   cargo run --release --example screenshot {{ARGS}}
@@ -58,29 +45,6 @@ skia-pixels *ARGS:
 
 skia-softbuffer *ARGS:
   cargo run --release --package rdme --no-default-features --features skia-softbuffer,comrak,floats,log-frame-times,log-phase-times {{ARGS}}
-
-## 7GUIs
-
-seven_guis *ARGS:
-  cargo run --release --package seven_guis --bin seven_guis_native {{ARGS}}
-
-## TodoMVC commands
-
-todomvc *ARGS:
-  cargo run --release --package todomvc --bin todomvc_native {{ARGS}}
-
-todoskia *ARGS:
-  cargo run --release --package todomvc --bin todomvc_native {{ARGS}} --no-default-features --features skia
-
-todoandroid *ARGS:
-  export CARGO_APK_RELEASE_KEYSTORE="$HOME/.android/debug.keystore"
-  export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="android"
-  cargo apk run --lib --no-default-features --features skia -p todomvc
-
-counterandroid *ARGS:
-  export CARGO_APK_RELEASE_KEYSTORE="$HOME/.android/debug.keystore"
-  export CARGO_APK_RELEASE_KEYSTORE_PASSWORD="android"
-  cargo apk run --lib --no-default-features --features skia -p counter
 
 ## WASM
 

@@ -28,7 +28,7 @@
           };
           lib = pkgs.lib;
           # Keep in sync with `rust-version` in Cargo.toml.
-          rustToolchain = pkgs.rust-bin.stable."1.91.0".default.override {
+          rustToolchain = pkgs.rust-bin.stable."1.95.0".default.override {
             extensions = [
               "rust-src"
               "rust-analyzer"
@@ -93,9 +93,7 @@
               // {
                 pname = package;
                 version = cargoToml.workspace.package.version;
-                # Apace's workspace root is a *virtual* manifest (no root
-                # `[package]`), so build deps and the crate together in one
-                # derivation instead of crane's dummy deps-only layer.
+                # Build the application and its dependencies in one derivation.
                 cargoArtifacts = null;
                 cargoExtraArgs = "--locked --package ${package} ${
                   lib.concatStringsSep " " (map (f: "--features ${f}") features)
@@ -114,11 +112,11 @@
             );
         in
         {
-          # The example browser app (`apps/browser`), whose binary is `apace`.
-          packages.browser = rustPackage "browser" {
-            binary = "apace";
+          # The Markdown and HTML viewer in `apps/readme`.
+          packages.rdme = rustPackage "rdme" {
+            binary = "rdme";
           };
-          packages.default = self'.packages.browser;
+          packages.default = self'.packages.rdme;
 
           devShells.default = pkgs.mkShell {
             name = "apace-dev";

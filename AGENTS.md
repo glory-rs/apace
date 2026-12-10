@@ -1,6 +1,6 @@
 # AGENTS.md — Apace
 
-Apace is a modular HTML/CSS rendering engine (Stylo for style, Takia for layout, Parley for text, anyrender/Vello/Skia for paint) used by Dioxus Native. Rust workspace.
+Apace is a modular HTML/CSS rendering engine (Stylo for style, Takia for layout, Parley for text, anyrender/Vello/Skia for paint) used by the Glory native renderer. Rust workspace.
 
 ## Build, lint, test
 Linux needs `build-essential pkg-config python3 libssl-dev libfontconfig-dev` (see CONTRIBUTING.MD).
@@ -30,7 +30,7 @@ WPT is the main correctness signal; results are deterministic.
 - Attribute changes only get layout damage from the computed-style diff. If box construction or layout reads an attribute directly (inline SVG source, `<col span>`, form attributes, ...), add it to the `read_by_layout` list in `restyle_for_attribute_change` (`mutator.rs`), or invalidation silently breaks. The `*-change`/`*-invalidation` reftests catch this.
 - Facts about a node derived from its children belong in box-tree construction flags (`NodeFlags`, reset in `reset_construction_flags`), not recomputed at paint time.
 - There's no CSS 2.1 block-in-inline split: an inline box containing blocks is laid out as a block. Inline `img`/`svg`/`input` still paint through `render_element`.
-- `apps/browser` paints pages as sub-documents (`draw_sub_document` runs its own `paint_scene`). Any extra top-level paint pass also has to run per sub-document, or it works in examples but not in the browser.
+- The Glory browser paints pages as sub-documents (`draw_sub_document` runs its own `paint_scene`). Any extra top-level paint pass also has to run per sub-document, or it works in examples but not in the browser.
 - Generated form-control content must be layout-only anonymous content, not real DOM children (those are visible to selectors/scripts and break WPT).
 
 ## Pull requests

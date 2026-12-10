@@ -2,13 +2,12 @@
 
 //! Apace is a modular, embeddable web engine with a native Rust API.
 //!
-//! It powers the [`dioxus-native`] UI framework.
+//! It powers the native renderer in [Glory](https://github.com/glory-rs/glory).
 //!
 //! This crate exists to collect the most important functionality for users together in one place.
 //! It does not bring any unique functionality, but rather, it re-exports the relevant crates as modules.
 //! The exported crate corresponding to each module is also available in a stand-alone manner, i.e. [`apace-dom`] as [`apace::dom`](crate::dom).
 //!
-//! [`dioxus-native`]: https://docs.rs/dioxus-native
 //! [`apace-dom`]: https://docs.rs/apace-dom
 
 use std::sync::Arc;

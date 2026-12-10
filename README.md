@@ -18,7 +18,7 @@ original library are not represented as users of this renamed fork.
 apace = "=0.4.0"
 ```
 
-The published family includes `apace`, `apace-dom`, `apace-traits`, `apace-paint`, `apace-html`, `apace-net`, `apace-shell`, `stylo_takia` and the namespaced support crates. Additional Dioxus integrations and browser/WPT tools remain development-only.
+The published family includes `apace`, `apace-dom`, `apace-traits`, `apace-paint`, `apace-html`, `apace-net`, `apace-shell`, `stylo_takia` and the namespaced support crates. The WPT runner and test harness are development tools. The [desktop browser](https://github.com/glory-rs/glory/tree/main/apps/browser) and [Seven GUIs demo](https://github.com/glory-rs/glory/tree/main/examples/counter#seven-guis-on-apace) now live in Glory.
 
 ## Branches and releases
 

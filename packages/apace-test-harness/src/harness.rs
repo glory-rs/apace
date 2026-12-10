@@ -5,8 +5,6 @@ use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::events::UiEvent;
 use apace_traits::net::NetProvider;
 use apace_traits::shell::{ColorScheme, Viewport};
-use dioxus_core::{Element, VirtualDom};
-use dioxus_native_dom::DioxusDocument;
 
 /// Options controlling document construction for a [`Harness`].
 pub struct HarnessOptions {
@@ -64,21 +62,6 @@ impl Harness<HtmlDocument> {
 
     pub fn from_html_with(html: &str, options: HarnessOptions) -> Self {
         let doc = HtmlDocument::from_html(html, options.into_config());
-        let mut harness = Self::wrap(doc);
-        harness.pump();
-        harness
-    }
-}
-
-impl Harness<DioxusDocument> {
-    /// Build a document from a Dioxus root component with default options
-    pub fn from_component(app: fn() -> Element) -> Self {
-        Self::from_vdom(VirtualDom::new(app), HarnessOptions::default())
-    }
-
-    pub fn from_vdom(vdom: VirtualDom, options: HarnessOptions) -> Self {
-        let mut doc = DioxusDocument::new(vdom, options.into_config());
-        doc.initial_build();
         let mut harness = Self::wrap(doc);
         harness.pump();
         harness
