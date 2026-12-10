@@ -273,11 +273,3 @@ rustc-hash = { workspace = true }
 # style_config = { path = "../stylo/stylo_config", package = "stylo_config" }
 # style_dom = { path = "../stylo/stylo_dom", package = "stylo_dom" }
 # selectors = { path = "../stylo/selectors", package = "selectors" }
-
-# [patch.crates-io]
-# [patch."https://github.com/dioxuslabs/taffy"]
-# takia = { path = "../takia" }
-
-# [patch."https://github.com/linebender/parley"]
-# parley = { path = "../parley/parley" }
-# fontique = { path = "../parley/fontique" }
