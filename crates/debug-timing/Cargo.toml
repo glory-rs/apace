@@ -1,0 +1,14 @@
+[package]
+name = "apace-debug-timing"
+description = "Utilities for simple timings"
+version = "0.1.5"
+homepage = "https://github.com/glory-rs/apace"
+repository = "https://github.com/glory-rs/apace"
+documentation = "https://docs.rs/apace-debug-timing"
+license.workspace = true
+edition = "2021"
+
+rust-version = "1.99"
+
+[features]
+enable = []

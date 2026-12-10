@@ -3,14 +3,13 @@
   "title": "Apace",
   "tag_prefix": "apace-v",
   "allowed_prefixes": [
-    "apace",
-    "stylo_takia"
+    "apace"
   ],
   "packages": [
-    "apace_debug_timer",
-    "apace_accesskit",
+    "apace-debug-timing",
+    "apace-accesskit-adapter",
     "apace-traits",
-    "stylo_takia",
+    "apace-stylo-takia",
     "apace-dom",
     "apace-paint",
     "apace-html",
@@ -21,8 +20,5 @@
   "external_path_dependencies": {
     "takia": "=0.16.1",
     "wingy": "=0.31.3"
-  },
-  "reused_package_commits": {
-    "apace_debug_timer": "38de803919aab577edaf04bb3126236718685d1c"
   }
 }

@@ -13,7 +13,7 @@ Before pushing, run what CI runs:
 - `cargo doc` and, if you touched `Cargo.toml`, `cargo deny --workspace --all-features --locked check licenses`
 - If you touched `.github/scripts`: `python3 -m unittest discover -s .github/scripts`
 
-Don't use `--all-features` for clippy/test: `rdme/avif` needs system dav1d >= 1.3 and `apace_accesskit/tokio` conflicts with accesskit_unix. Pass an explicit feature list instead.
+Don't use `--all-features` for clippy/test: `rdme/avif` needs system dav1d >= 1.3 and `apace-accesskit-adapter/tokio` conflicts with accesskit_unix. Pass an explicit feature list instead.
 
 Headless machines: the default GPU renderer has no adapter. Prefer rendering to an image (`cargo run --release --example screenshot <file-or-url>`); for a window use the CPU renderer (`--no-default-features --features cpu-softbuffer` or the `cpu` just recipes).
 

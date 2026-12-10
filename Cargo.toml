@@ -1,17 +1,17 @@
 [workspace]
 members = [
-    "packages/apace_accesskit",
-    "packages/apace_debug_timer",
-    "packages/apace-traits",
-    "packages/apace-dom",
-    "packages/apace-html",
-    "packages/apace-net",
-    "packages/apace-paint",
-    "packages/apace-vibey-script",
-    "packages/apace-shell",
-    "packages/apace",
-    "packages/stylo_takia",
-    "packages/apace-test-harness",
+    "crates/accesskit-adapter",
+    "crates/debug-timing",
+    "crates/traits",
+    "crates/dom",
+    "crates/html",
+    "crates/net",
+    "crates/paint",
+    "crates/vibey-script",
+    "crates/shell",
+    "crates/apace",
+    "crates/stylo-takia",
+    "crates/test-harness",
     "apps/readme",
     "wpt/runner",
     "tests/apace-tests",
@@ -21,7 +21,7 @@ exclude = ["sites"]
 resolver = "3"
 
 [workspace.package]
-version = "0.4.1"
+version = "0.5.0"
 license = "MIT OR Apache-2.0"
 homepage = "https://github.com/glory-rs/apace"
 repository = "https://github.com/glory-rs/apace"
@@ -31,18 +31,18 @@ rust-version = "1.99"
 
 [workspace.dependencies]
 # Apace dependencies(in-repo)
-apace = { version = "=0.4.1", path = "./packages/apace" }
-apace-dom = { version = "=0.4.1", path = "./packages/apace-dom", default-features = false }
-apace-html = { version = "=0.4.1", path = "./packages/apace-html", default-features = false }
-apace-net = { version = "=0.4.1", path = "./packages/apace-net", default-features = false }
-apace-paint = { version = "=0.4.1", path = "./packages/apace-paint", default-features = false }
-apace-vibey-script = { version = "=0.4.1", path = "./packages/apace-vibey-script", default-features = false }
-apace-shell = { version = "=0.4.1", path = "./packages/apace-shell", default-features = false }
-apace-traits = { version = "=0.4.1", path = "./packages/apace-traits", default-features = false }
-stylo_takia = { version = "=0.4.1", path = "./packages/stylo_takia", default-features = false }
-apace_debug_timer = { version = "=0.1.5", path = "./packages/apace_debug_timer" }
-apace_accesskit = { version = "=0.2.4", path = "./packages/apace_accesskit", default-features = false }
-apace-test-harness = { path = "./packages/apace-test-harness" }
+apace = { version = "=0.5.0", path = "./crates/apace" }
+apace-dom = { version = "=0.5.0", path = "./crates/dom", default-features = false }
+apace-html = { version = "=0.5.0", path = "./crates/html", default-features = false }
+apace-net = { version = "=0.5.0", path = "./crates/net", default-features = false }
+apace-paint = { version = "=0.5.0", path = "./crates/paint", default-features = false }
+apace-vibey-script = { version = "=0.5.0", path = "./crates/vibey-script", default-features = false }
+apace-shell = { version = "=0.5.0", path = "./crates/shell", default-features = false }
+apace-traits = { version = "=0.5.0", path = "./crates/traits", default-features = false }
+apace-stylo-takia = { version = "=0.5.0", path = "./crates/stylo-takia", default-features = false }
+apace-debug-timing = { version = "=0.1.5", path = "./crates/debug-timing" }
+apace-accesskit-adapter = { version = "=0.2.4", path = "./crates/accesskit-adapter", default-features = false }
+apace-test-harness = { path = "./crates/test-harness" }
 
 # Servo dependencies
 style = { version = "0.23.0", package = "stylo" }
