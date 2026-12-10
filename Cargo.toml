@@ -11,19 +11,10 @@ members = [
     "packages/apace-shell",
     "packages/apace",
     "packages/stylo_takia",
-    "packages/dioxus-native",
-    "packages/dioxus-native-dom",
     "packages/apace-test-harness",
-    "apps/browser",
-    "apps/browser/persistence",
     "apps/readme",
     "wpt/runner",
     "tests/apace-tests",
-    "examples/counter",
-    "examples/transparent",
-    "examples/seven_guis",
-    "examples/todomvc",
-    "examples/wgpu_texture",
     "examples/wasm_hello",
 ]
 exclude = ["sites"]
@@ -49,11 +40,8 @@ apace-vibey-script = { version = "=0.4.1", path = "./packages/apace-vibey-script
 apace-shell = { version = "=0.4.1", path = "./packages/apace-shell", default-features = false }
 apace-traits = { version = "=0.4.1", path = "./packages/apace-traits", default-features = false }
 stylo_takia = { version = "=0.4.1", path = "./packages/stylo_takia", default-features = false }
-dioxus-native = { version = "0.7.0", path = "./packages/dioxus-native", default-features = false }
-dioxus-native-dom = { version = "0.7.0", path = "./packages/dioxus-native-dom", default-features = false }
 apace_debug_timer = { version = "=0.1.5", path = "./packages/apace_debug_timer" }
 apace_accesskit = { version = "=0.2.4", path = "./packages/apace_accesskit", default-features = false }
-browser-persistence = { path = "./apps/browser/persistence" }
 apace-test-harness = { path = "./packages/apace-test-harness" }
 
 # Servo dependencies
@@ -76,25 +64,6 @@ atomic_refcell = "0.1.14"
 app_units = "0.7.8"
 smallvec = "1.16.4"
 thin-vec = "0.2.21"
-
-# DioxusLabs dependencies
-dioxus = { version = "0.8.0-alpha.3" }
-dioxus-core = { version = "0.8.0-alpha.3" }
-dioxus-html = { version = "0.8.0-alpha.3" }
-dioxus-hooks = { version = "0.8.0-alpha.3" }
-dioxus-signals = { version = "0.8.0-alpha.3" }
-dioxus-stores = { version = "0.8.0-alpha.3" }
-dioxus-asset-resolver = { version = "0.8.0-alpha.3" }
-manganis = { version = "0.8.0-alpha.3" }
-dioxus-document = { version = "0.8.0-alpha.3" }
-dioxus-history = { version = "0.8.0-alpha.3" }
-
-# Dioxus hot reload
-dioxus-devtools = { version = "0.8.0-alpha.3" }
-dioxus-cli-config = { version = "0.8.0-alpha.3" }
-
-# Dioxus Prelude
-dioxus-core-macro = { version = "0.8.0-alpha.3" }
 
 # Takia + Parley + Fontations
 takia = { version = "=0.16.1", path = "../takia", default-features = false, features = [
@@ -158,8 +127,7 @@ percent-encoding = "2.3.2"
 png = "0.18.1"
 serde = "1.0.229"
 
-# Dioxus Native
-webbrowser = "1.2.5"
+# HTTP cache
 directories = "6.0.0"
 
 # WASM
@@ -252,11 +220,6 @@ keywords = ["dom", "ui", "gui", "react", "wasm"]
 rust-version = "1.95"
 publish = false
 
-[features]
-log-times = ["log-frame-times", "log-phase-times"]
-log-frame-times = ["dioxus-native/log-frame-times"]
-log-phase-times = ["dioxus-native/log-phase-times"]
-
 [dev-dependencies]
 anyrender = { workspace = true }
 anyrender_vello = { workspace = true }
@@ -270,13 +233,6 @@ apace-shell = { workspace = true }
 apace-net = { workspace = true }
 apace-vibey-script = { workspace = true }
 apace = { workspace = true, features = ["net"] }
-dioxus = { workspace = true }
-dioxus-native = { workspace = true, features = [
-    "vello-hybrid",
-    "floats",
-    "svg",
-    "prelude",
-] }
 euclid = { workspace = true }
 url = { workspace = true }
 reqwest = { workspace = true }

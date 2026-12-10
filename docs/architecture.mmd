@@ -39,20 +39,20 @@ flowchart TB
     apace-dom --> accesskit
     %% apace-dom -.-> anyrender
 
-    dioxus-native["`**Dioxus Native**
-    `"]
+    glory-apace[**glory-apace**]
+    glory-browser[**Glory browser**]
+    glory-browser --> glory-apace
 
-    dioxus-native --> apace-paint[**apace-paint**
+    glory-apace --> apace-paint[**apace-paint**
     AnyRender]
-    dioxus-native --> apace-shell[**apace-shell**
+    glory-apace --> apace-shell[**apace-shell**
     Wingy]
-    dioxus-native --> dioxus-native-dom[**dioxus-native-dom**]
-    dioxus-native --> apace-net[**apace-net**
+    glory-browser --> apace-net[**apace-net**
     Reqwest/Hyper]
-    dioxus-native --> apace-html[**apace-html**
+    glory-browser --> apace-html[**apace-html**
     html5ever]
 
-        dioxus-native-dom --> apace-dom
+    glory-apace --> apace-dom
 
     apace-shell --> apace-dom
 
@@ -66,8 +66,7 @@ flowchart TB
     %% style anyrender fill:#5CE1E6
     %% style takia color:#000000,fill:#5CE1E6
     %% style parley fill:#5CE1E6
-    %% style dioxus-native fill:#00BF63,color:#FFFFFF
-    %% style dioxus-native-dom fill:#00BF63,color:#FFFFFF
+    %% style glory-apace fill:#00BF63,color:#FFFFFF
     %% style stylo color:#FFFFFF,fill:#FF5757
     %% style wgpu fill:#FF5757,color:#FFFFFF
     %% style apace-traits color:#FFFFFF,fill:#0097B2

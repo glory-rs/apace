@@ -1,10 +1,9 @@
 //! Headless test harness for Apace documents.
 //!
-//! [`Harness`] wraps any [`apace_dom::Document`] (e.g. [`apace_html::HtmlDocument`] or
-//! [`dioxus_native_dom::DioxusDocument`]) and provides:
+//! [`Harness`] wraps any [`apace_dom::Document`] and provides:
 //!
 //! - Document construction helpers with sensible, deterministic defaults
-//!   ([`Harness::from_html`], [`Harness::from_component`])
+//!   ([`Harness::from_html`] for HTML documents)
 //! - A [`pump`](Harness::pump)/[`tick`](Harness::tick) loop that polls pending async work and
 //!   resolves style/layout with a controlled animation clock
 //! - DOM inspection helpers (selectors, layout rects, hit-testing, tree dumps)

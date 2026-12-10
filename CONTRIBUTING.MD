@@ -1,7 +1,6 @@
 # Contributing to Apace
 
-Welcome to the Dioxus community!
-Apace is a "native" HTML/CSS renderer built to support the "Dioxus Native" project. It is effectively a lightweight webview except that the JavaScript engine is replaced with a native Rust API which allows Rust reactivity / state management libraries like Dioxus to interface with it directly.
+Welcome to Apace. Apace is an embeddable HTML/CSS engine with a native Rust API. Glory uses it to render native apps.
 
 Talk to us in: the #native channel in the [Dioxus Discord](https://discord.gg/BWTrn6d3)
 

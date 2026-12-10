@@ -35,10 +35,10 @@ to make CI green: review its terms and the dependency's actual license files fir
 
 ## Review of library dependencies
 
-The review below covers the `apace` and `dioxus-native` libraries and their
-runtime/build dependencies, with all features of those library crates enabled and
-no target filtering. It excludes dev-only and app-only dependencies; CI
-intentionally checks the broader workspace.
+This historical review predates the removal of the Dioxus adapter. It covered
+runtime and build dependencies of `apace` and `dioxus-native` with all features
+enabled and no target filtering. CI checks the current workspace using the
+policy above.
 
 cargo-deny 0.20.2 identified 426 packages in the `apace` graph and 675 in the
 `dioxus-native` graph, with 676 distinct packages across the two graphs.
