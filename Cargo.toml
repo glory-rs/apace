@@ -103,7 +103,7 @@ svgtypes = "0.16.1" # Should match usvg's version
 # Windowing & Input
 raw-window-handle = "0.6.2"
 arboard = { version = "3.7.0", default-features = false }
-wingy = { version = "=0.31.3", path = "../wingy/wingy" }
+wingy = { version = "=0.31.3", path = "../wingy/crates/wingy" }
 accesskit = "0.25.2"
 rfd = { version = "0.16.1", default-features = false }
 keyboard-types = "0.8.3"

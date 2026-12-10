@@ -68,11 +68,16 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ needs.resolve.outputs.product_commit }}
-      - name: Check out the published engine tags
+      - name: Check out the declared engine sources
         shell: bash
         run: |
           if [ ! -d ../takia/.git ]; then git clone --depth 1 --branch takia-v0.16.1 https://github.com/glory-rs/takia ../takia; fi
-          if [ ! -d ../wingy/.git ]; then git clone --depth 1 --branch wingy-v0.31.3 https://github.com/glory-rs/wingy ../wingy; fi
+          if [ ! -d ../wingy/.git ]; then
+            git init --quiet ../wingy
+            git -C ../wingy remote add origin https://github.com/glory-rs/wingy
+            git -C ../wingy fetch --depth 1 origin b1a6a3767712eb20d209bd78eff1c0e7ff2ac126
+            git -C ../wingy checkout --detach FETCH_HEAD
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.13'

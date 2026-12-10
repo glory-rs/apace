@@ -31,5 +31,5 @@ accesskit_android = { version = "0.9.1", optional = true, features = ["embedded-
 android-activity = { version = "0.6.1" }
 
 [dev-dependencies]
-wingy-core = { version = "=0.31.3", path = "../../../wingy/wingy-core" }
+wingy-core = { version = "=0.31.3", path = "../../../wingy/crates/core" }
 raw-window-handle = { version = "0.6.2"}
