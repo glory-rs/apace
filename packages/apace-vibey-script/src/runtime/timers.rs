@@ -4,7 +4,8 @@ use boa_engine::object::JsObject;
 use boa_engine::{Context, JsResult, JsValue};
 use web_time::{Duration, Instant};
 
-use super::{ScriptRuntime, events::report_js_error};
+use super::ScriptRuntime;
+use super::events::report_js_error;
 use crate::dom::dom_ctx;
 
 impl ScriptRuntime {

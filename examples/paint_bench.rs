@@ -6,8 +6,10 @@
 //! Usage: paint_bench <url> [width] [height] [scale] [iters] [backend]
 //!   backend: vello (default) | cpu | hybrid
 
-use anyrender::ImageRenderer as _;
-use anyrender::PaintScene as _;
+use std::sync::Arc;
+use std::time::Instant;
+
+use anyrender::{ImageRenderer as _, PaintScene as _};
 use anyrender_vello::VelloScenePainter;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use anyrender_vello_hybrid::{ImageManager, VelloHybridScenePainter};
@@ -18,8 +20,6 @@ use apace_paint::paint_scene;
 use apace_traits::shell::{ColorScheme, Viewport};
 use reqwest::Url;
 use rustc_hash::FxHashMap;
-use std::sync::Arc;
-use std::time::Instant;
 
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:60.0) Gecko/20100101 Firefox/81.0";
 

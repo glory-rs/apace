@@ -1,12 +1,12 @@
 //! Repaint- and relayout-only restyles must update surviving anonymous boxes.
 //! Use hover rather than attribute mutation, which would reconstruct them.
 
-use apace_dom::CopyStyleGetters;
-use apace_dom::DocumentConfig;
+use std::sync::Arc;
+
+use apace_dom::{CopyStyleGetters, DocumentConfig};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::node_id::NodeId;
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 #[test]
 fn color_only_restyle_repaints_anonymous_text() {

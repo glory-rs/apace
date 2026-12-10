@@ -2,21 +2,19 @@
 //!
 //! Provides an implementation of the [`apace_traits::net::NetProvider`] trait.
 
+use std::collections::HashMap;
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::Poll;
+
 use apace_traits::net::{AbortSignal, Body, Bytes, NetHandler, NetProvider, NetWaker, Request};
 use data_url::DataUrl;
-use std::{
-    collections::HashMap,
-    marker::PhantomData,
-    pin::Pin,
-    sync::{Arc, Mutex},
-    task::Poll,
-};
-use tokio::sync::Semaphore;
-
 #[cfg(feature = "cache")]
 use http_cache_reqwest::{
     CACacheManager, Cache, CacheMode, CacheOptions, HttpCache, HttpCacheOptions,
 };
+use tokio::sync::Semaphore;
 
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:60.0) Gecko/20100101 Firefox/81.0";
 
@@ -429,8 +427,7 @@ impl ReqwestExt for RequestBuilder {
                 Some("application/x-www-form-urlencoded") => self.form(&form_data),
                 #[cfg(feature = "multipart")]
                 Some("multipart/form-data") => {
-                    use apace_traits::net::Entry;
-                    use apace_traits::net::EntryValue;
+                    use apace_traits::net::{Entry, EntryValue};
                     let mut form_data = form_data;
                     let mut form = reqwest::multipart::Form::new();
                     for Entry { name, value } in form_data.0.drain(..) {
@@ -464,9 +461,10 @@ impl NetWaker for DummyNetWaker {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::io::{Read, Write};
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
 
     struct Handler {
         tx: tokio::sync::oneshot::Sender<Result<Bytes, String>>,

@@ -1,16 +1,13 @@
 //! Selection API bindings and DOM-to-rendered text offset mapping.
 
-use apace_dom::CopyStyleGetters;
 use std::cell::Cell;
 
-use apace_dom::{BaseDocument, Node, NodeId, node::NodeData};
-use boa_engine::{
-    Context, Finalize, JsData, JsNativeError, JsResult, JsValue, Trace, object::JsObject,
-};
-use icu_properties::{
-    CodePointMapData,
-    props::{GeneralCategory, GeneralCategoryGroup},
-};
+use apace_dom::node::NodeData;
+use apace_dom::{BaseDocument, CopyStyleGetters, Node, NodeId};
+use boa_engine::object::JsObject;
+use boa_engine::{Context, Finalize, JsData, JsNativeError, JsResult, JsValue, Trace};
+use icu_properties::CodePointMapData;
+use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
 use style::properties::longhands::white_space_collapse::computed_value::T as WhiteSpaceCollapse;
 use style::values::computed::TextTransform;
 

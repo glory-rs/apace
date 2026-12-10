@@ -9,11 +9,11 @@ pub(crate) mod stylo {
     pub(crate) use style::properties::generated::longhands::direction::computed_value::T as Direction;
     pub(crate) use style::properties::longhands::aspect_ratio::computed_value::T as AspectRatio;
     pub(crate) use style::properties::longhands::position::computed_value::T as Position;
-    pub(crate) use style::values::computed::CSSPixelLength;
-    pub(crate) use style::values::computed::length_percentage::CalcLengthPercentage;
-    pub(crate) use style::values::computed::length_percentage::Unpacked as UnpackedLengthPercentage;
+    pub(crate) use style::values::computed::length_percentage::{
+        CalcLengthPercentage, Unpacked as UnpackedLengthPercentage,
+    };
     pub(crate) use style::values::computed::{
-        BorderSideWidth, Contain, LengthPercentage, Percentage,
+        BorderSideWidth, CSSPixelLength, Contain, LengthPercentage, Percentage,
     };
     pub(crate) use style::values::generics::NonNegative;
     pub(crate) use style::values::generics::length::{
@@ -25,8 +25,7 @@ pub(crate) mod stylo {
     pub(crate) use style::values::specified::box_::{
         Display, DisplayInside, DisplayOutside, Overflow,
     };
-    pub(crate) use style::values::specified::position::GridTemplateAreas;
-    pub(crate) use style::values::specified::position::NamedArea;
+    pub(crate) use style::values::specified::position::{GridTemplateAreas, NamedArea};
     pub(crate) use style_atoms::atom;
     pub(crate) type MarginVal = GenericMargin<LengthPercentage>;
     pub(crate) type InsetVal = GenericInset<Percentage, LengthPercentage>;
@@ -37,7 +36,6 @@ pub(crate) mod stylo {
 
     #[cfg(feature = "floats")]
     pub(crate) use style::values::computed::{Clear, Float};
-
     #[cfg(feature = "flexbox")]
     pub(crate) use style::{
         computed_values::{flex_direction::T as FlexDirection, flex_wrap::T as FlexWrap},
@@ -63,10 +61,11 @@ pub(crate) mod stylo {
     };
 }
 
-use crate::CopyStyleGetters;
 use stylo::Atom;
 use takia::CompactLength;
 use takia::style_helpers::*;
+
+use crate::CopyStyleGetters;
 
 #[inline]
 #[cfg(any(feature = "flexbox", feature = "grid"))]

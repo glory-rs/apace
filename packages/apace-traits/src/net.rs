@@ -1,16 +1,14 @@
 //! Abstractions of networking so that custom networking implementations can be provided
 
+use std::ops::Deref;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 pub use bytes::Bytes;
 pub use http::{self, HeaderMap, Method};
-use serde::{
-    Serialize,
-    ser::{SerializeSeq, SerializeTuple},
-};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-use std::{ops::Deref, path::PathBuf};
+use serde::Serialize;
+use serde::ser::{SerializeSeq, SerializeTuple};
 pub use url::Url;
 pub type NetReady<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>;
@@ -39,7 +37,7 @@ pub trait NetProvider: Send + Sync + 'static {
 }
 
 /// A type that parses raw bytes from a network request into a Data and then calls
-/// the NetCallack with the result.
+/// the NetCallback with the result.
 pub trait NetHandler: Send + Sync + 'static {
     /// Await before parsing/decoding. Drop this future when cancelling I/O.
     fn prepare<'a>(&'a mut self, _url: &'a str, _bytes: &'a Bytes) -> NetReady<'a> {

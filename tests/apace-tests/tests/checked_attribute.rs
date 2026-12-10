@@ -1,10 +1,11 @@
 //! The checked state of a checkbox or radio input follows its `checked`
 //! attribute, both when the attribute is set and when it is removed.
 
+use std::sync::Arc;
+
 use apace_dom::{DocumentConfig, NodeId, QualName, local_name, ns};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn make_doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(

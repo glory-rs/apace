@@ -1,10 +1,12 @@
+use std::collections::HashMap;
+
 use anyrender::PaintScene;
-use apace_dom::CopyStyleGetters;
-use apace_dom::{BaseDocument, NodeId, node::TextBrush, util::ToColorColor};
+use apace_dom::node::TextBrush;
+use apace_dom::util::ToColorColor;
+use apace_dom::{BaseDocument, CopyStyleGetters, NodeId};
 use kurbo::{Affine, BezPath, Cap, Circle, Rect, Stroke};
 use parley::{Affinity, Cursor, Layout, Line, PositionedLayoutItem, Selection};
 use peniko::Fill;
-use std::collections::HashMap;
 use style::properties::generated::longhands::text_decoration_style::computed_value::T as TextDecorationStyle;
 use style::values::computed::{
     Length, LengthPercentage, TextDecorationLength, TextDecorationLine, TextUnderlinePosition,

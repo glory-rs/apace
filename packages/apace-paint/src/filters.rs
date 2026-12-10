@@ -1,8 +1,7 @@
+use anyrender::filters::{Filter, FilterEffect};
 use apace_dom::util::ToColorColor as _;
 use style::color::AbsoluteColor;
 pub(crate) use style::computed_values::filter::single_value::T as StyloFilter;
-
-use anyrender::filters::{Filter, FilterEffect};
 
 pub(crate) fn convert_filters(filters: &[StyloFilter]) -> Option<Filter> {
     if filters.is_empty() {

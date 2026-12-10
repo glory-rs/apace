@@ -1,11 +1,11 @@
 use apace_traits::node_id::NodeId;
+#[cfg(feature = "floats")]
+use parley::YieldData;
 use parley::{AlignmentOptions, BreakReason, IndentOptions};
+use style::values::computed::{BaselineSource, CSSPixelLength, Contain};
+use style::values::generics::text::GenericTextIndent;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
-use style::values::{
-    computed::{BaselineSource, CSSPixelLength, Contain},
-    generics::text::GenericTextIndent,
-};
-use stylo_takia::CopyStyleGetters;
+use stylo_takia::{CopyStyleGetters, StyleFlags};
 use takia::{
     AvailableSpace, AxisStaticPosition, BlockContainerStyle, BlockContext, BlockFormattingContext,
     BoxSizing, CollapsibleMarginSet, CompactLength, CoreStyle as _, Direction, LayoutInput,
@@ -13,16 +13,10 @@ use takia::{
     OofCandidates, OofItemStyle, OofPositioningArea, Overflow, Point, RequestedAxis,
     ResolveOrZero as _, RunMode, Size, SizingMode,
 };
-
-#[cfg(feature = "floats")]
-use parley::YieldData;
 #[cfg(feature = "floats")]
 use takia::{BlockItemStyle as _, Clear, Float, prelude::TakiaMaxContent};
 
-use stylo_takia::StyleFlags;
-
-use crate::layout::LayoutPassState;
-use crate::layout::resolve_calc_value;
+use crate::layout::{LayoutPassState, resolve_calc_value};
 use crate::stylo_to_parley;
 
 /// Subtract a child's margins from the definite axes of the available space it is laid out in.
@@ -113,8 +107,9 @@ impl LayoutPassState<'_> {
             Size::ZERO
         };
 
-        // Resolve node's preferred/min/max sizes (width/heights) against the available space (percentages resolve to pixel values)
-        // For ContentSize mode, we pretend that the node has no size styles as these should be ignored.
+        // Resolve node's preferred/min/max sizes (width/heights) against the available space
+        // (percentages resolve to pixel values) For ContentSize mode, we pretend that the node has
+        // no size styles as these should be ignored.
         let (clamped_style_size, min_size, max_size, _aspect_ratio) = match inputs.sizing_mode {
             SizingMode::ContentSize => {
                 let node_size = known_dimensions;
@@ -145,7 +140,8 @@ impl LayoutPassState<'_> {
             }
         };
 
-        // If both min and max in a given axis are set and max <= min then this determines the size in that axis
+        // If both min and max in a given axis are set and max <= min then this determines the size
+        // in that axis
         let min_max_definite_size = min_size.zip_map(max_size, |min, max| match (min, max) {
             (Some(min), Some(max)) if max <= min => Some(min),
             _ => None,
@@ -156,8 +152,9 @@ impl LayoutPassState<'_> {
             .or(clamped_style_size)
             .maybe_max(padding_border_size);
 
-        // Short-circuit layout if the container's size is fully determined by the container's size and the run mode
-        // is ComputeSize (and thus the container's size is all that we're interested in)
+        // Short-circuit layout if the container's size is fully determined by the container's size
+        // and the run mode is ComputeSize (and thus the container's size is all that we're
+        // interested in)
         if run_mode == RunMode::ComputeSize {
             if let Size {
                 width: Some(width),
@@ -253,8 +250,8 @@ impl LayoutPassState<'_> {
 
         let style = self.nodes[node_id].layout_style();
 
-        // Note: both horizontal and vertical percentage padding/borders are resolved against the container's inline size (i.e. width).
-        // This is not a bug, but is how CSS is specified (see: https://developer.mozilla.org/en-US/docs/Web/CSS/padding#values)
+        // Note: both horizontal and vertical percentage padding/borders are resolved against the
+        // container's inline size (i.e. width). This is not a bug, but is how CSS is specified (see: https://developer.mozilla.org/en-US/docs/Web/CSS/padding#values)
         let padding = style
             .padding()
             .resolve_or_zero(parent_size.width, resolve_calc_value);
@@ -294,8 +291,9 @@ impl LayoutPassState<'_> {
         // || !inline_layout.text.is_empty();
         // || inline_layout.layout.inline_boxes().len() > 0;
 
-        // Resolve node's preferred/min/max sizes (width/heights) against the available space (percentages resolve to pixel values)
-        // For ContentSize mode, we pretend that the node has no size styles as these should be ignored.
+        // Resolve node's preferred/min/max sizes (width/heights) against the available space
+        // (percentages resolve to pixel values) For ContentSize mode, we pretend that the node has
+        // no size styles as these should be ignored.
         let (node_size, node_min_size, node_max_size, aspect_ratio) = match sizing_mode {
             SizingMode::ContentSize => {
                 let node_size = known_dimensions;
@@ -503,9 +501,10 @@ impl LayoutPassState<'_> {
             .unwrap_or_else(|| {
                 // TODO: Cache content widths.
                 //
-                // This is a little tricky as the size of the inline boxes may depend on whether we are sizing under
-                // and a min-content or max-content constraint. So if we want to compute both widths in one pass then
-                // we need to store both a min-content and max-content size on each box.
+                // This is a little tricky as the size of the inline boxes may depend on whether we
+                // are sizing under and a min-content or max-content constraint. So if we want to
+                // compute both widths in one pass then we need to store both a min-content and
+                // max-content size on each box.
                 let content_sizes = inline_layout.layout.calculate_content_widths();
                 let min_content_width = content_sizes.min;
                 let max_content_width = content_sizes.max;
@@ -544,9 +543,9 @@ impl LayoutPassState<'_> {
                         // horizontal space. They only move below preceding floats when the `clear`
                         // property forces them to.
                         //
-                        // Floats that share a band sit side-by-side and so their widths sum, whereas
-                        // floats pushed onto a new band (via `clear`) stack vertically and so we
-                        // take the maximum extent across bands rather than summing.
+                        // Floats that share a band sit side-by-side and so their widths sum,
+                        // whereas floats pushed onto a new band (via `clear`) stack vertically and
+                        // so we take the maximum extent across bands rather than summing.
                         let mut left_band: f32 = 0.0;
                         let mut right_band: f32 = 0.0;
                         let mut width: f32 = 0.0;
@@ -691,8 +690,8 @@ impl LayoutPassState<'_> {
 
             // TODO: revert state and retry layout if a line doesn't fit
             //
-            // Save initial state. Saved state is used to revert the layout to a previous state if needed
-            // (e.g. to revert a line that doesn't fit in the space it was laid out into)
+            // Save initial state. Saved state is used to revert the layout to a previous state if
+            // needed (e.g. to revert a line that doesn't fit in the space it was laid out into)
             //
             // let mut saved_state = breaker.state().clone();
 
@@ -730,7 +729,8 @@ impl LayoutPassState<'_> {
 
                         let (direction, clear, margin) = {
                             let style = self.child_layout_style(&self.nodes[node_id]);
-                            // We can assume that the box is a float because we only set `break_on_box: true` for floats
+                            // We can assume that the box is a float because we only set
+                            // `break_on_box: true` for floats
                             let direction = match style.float() {
                                 Float::Left => takia::FloatDirection::Left,
                                 Float::Right => takia::FloatDirection::Right,
@@ -998,11 +998,11 @@ impl LayoutPassState<'_> {
                     if is_absolute {
                         // The static-position rectangle
                         // (https://www.w3.org/TR/css-position-3/#staticpos-rect):
-                        // - An inline-level box's rectangle is zero-width at its position
-                        //   within the line (`ibox.y` is the baseline as out-of-flow boxes are
-                        //   zero-sized) and spans the line box in the block axis.
-                        // - A block-level box's rectangle spans the containing block's content
-                        //   box in the inline axis and is zero-height below the line box.
+                        // - An inline-level box's rectangle is zero-width at its position within
+                        //   the line (`ibox.y` is the baseline as out-of-flow boxes are zero-sized)
+                        //   and spans the line box in the block axis.
+                        // - A block-level box's rectangle spans the containing block's content box
+                        //   in the inline axis and is zero-height below the line box.
                         let line_metrics = line.metrics();
                         let line_top = (line_metrics.block_min_coord / scale) + line_box_top;
                         let line_bottom = (line_metrics.block_max_coord / scale) + line_box_top;
@@ -1108,9 +1108,9 @@ impl LayoutPassState<'_> {
 
         // println!("INLINE LAYOUT FOR {:?}. max_advance: {:?}", node_id, max_advance);
         // dbg!(&inline_layout.text);
-        // println!("Computed: w: {} h: {}", inline_layout.layout.width(), inline_layout.layout.height());
-        // println!("known_dimensions: w: {:?} h: {:?}", inputs.known_dimensions.width, inputs.known_dimensions.height);
-        // println!("\n");
+        // println!("Computed: w: {} h: {}", inline_layout.layout.width(),
+        // inline_layout.layout.height()); println!("known_dimensions: w: {:?} h: {:?}",
+        // inputs.known_dimensions.width, inputs.known_dimensions.height); println!("\n");
 
         let line_baseline =
             |line: parley::Line<'_, _>| (line.metrics().baseline / scale) + line_box_top;

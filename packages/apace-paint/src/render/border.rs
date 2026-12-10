@@ -4,16 +4,12 @@ use apace_dom::node::SpecialElementData;
 use kurbo::{BezPath, Cap, Circle, Insets, Join, PathEl, Point, Rect, Shape as _, Stroke, Vec2};
 use peniko::{Color, Fill};
 use smallvec::SmallVec;
-use style::{
-    computed_values::border_collapse::T as BorderCollapse,
-    values::computed::{BorderStyle, OutlineStyle},
-};
+use style::computed_values::border_collapse::T as BorderCollapse;
+use style::values::computed::{BorderStyle, OutlineStyle};
 
-use crate::{
-    color::{ToColorColor as _, contrast_ratio},
-    kurbo_css::Edge,
-    render::{ElementCx, PhysicalTracks},
-};
+use crate::color::{ToColorColor as _, contrast_ratio};
+use crate::kurbo_css::Edge;
+use crate::render::{ElementCx, PhysicalTracks};
 
 /// A darker version of a colour (mirrors WebKit/Blink's `Color::Dark`): the
 /// brightest channel is reduced by a fixed amount and the others scaled to match,
@@ -49,9 +45,9 @@ fn lighten(color: Color) -> Color {
 /// shading matches Chrome's `CalculateInsetOutsetColor`:
 ///
 /// * The darker edge is always darkened.
-/// * The lighter edge keeps the base colour unchanged, *except* for colours dark
-///   enough that the darkened edge wouldn't have enough contrast against the base
-///   colour, which are lightened instead so the bevel stays visible.
+/// * The lighter edge keeps the base colour unchanged, *except* for colours dark enough that the
+///   darkened edge wouldn't have enough contrast against the base colour, which are lightened
+///   instead so the bevel stays visible.
 fn beveled_edge_color(color: Color, edge: Edge, inset: bool) -> Color {
     let top_or_left = matches!(edge, Edge::Top | Edge::Left);
     let should_darken = top_or_left == inset;

@@ -5,10 +5,30 @@ mod clip_path;
 mod form_controls;
 mod mask;
 
-use apace_dom::CopyStyleGetters;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+use anyrender::{PaintScene, Scene};
+use apace_dom::node::{
+    ListItemLayout, ListItemLayoutPosition, Marker, NodeData, RasterImageData, TextInputData,
+    TextNodeData,
+};
+use apace_dom::{BaseDocument, CopyStyleGetters, ElementData, Node, NodeId, local_name};
+use apace_traits::devtools::DevtoolSettings;
+use apace_traits::events::Point as ApacePoint;
+use kurbo::{self, Affine, Insets, Point, Rect, Shape, Size, Stroke, Vec2};
+use peniko::{self, BlendMode, Fill, ImageData, ImageSampler};
+use style::computed_values::isolation::T as Isolation;
+use style::dom::TElement;
+use style::properties::ComputedValues;
+use style::properties::generated::longhands::visibility::computed_value::T as StyloVisibility;
+use style::properties::style_structs::Font;
+use style::values::computed::{BorderCornerRadius, CSSPixelLength, ColorOrAuto, Contain, Overflow};
+use style::values::generics::color::GenericColor;
+use style::values::specified::box_::{DisplayInside, DisplayOutside};
+use style::values::specified::image::ImageRendering;
+use takia::Layout;
 
 use super::kurbo_css::CssBox;
 use crate::blend::convert_blend_mode;
@@ -20,34 +40,6 @@ use crate::layers::LayerManager;
 use crate::sizing::compute_object_fit;
 use crate::text::{DrawTextContext, TextPaintOptions};
 use crate::{CustomWidgetSceneMap, SELECTION_COLOR};
-use anyrender::{PaintScene, Scene};
-use apace_dom::node::{
-    ListItemLayout, ListItemLayoutPosition, Marker, NodeData, RasterImageData, TextInputData,
-    TextNodeData,
-};
-use apace_dom::{BaseDocument, ElementData, Node, NodeId, local_name};
-use apace_traits::devtools::DevtoolSettings;
-use apace_traits::events::Point as ApacePoint;
-
-use style::values::computed::{BorderCornerRadius, ColorOrAuto};
-use style::{
-    dom::TElement,
-    properties::{
-        ComputedValues, generated::longhands::visibility::computed_value::T as StyloVisibility,
-        style_structs::Font,
-    },
-    values::{
-        computed::{CSSPixelLength, Contain, Overflow},
-        specified::box_::{DisplayInside, DisplayOutside},
-        specified::image::ImageRendering,
-    },
-};
-
-use kurbo::{self, Affine, Insets, Point, Rect, Shape, Size, Stroke, Vec2};
-use peniko::{self, BlendMode, Fill, ImageData, ImageSampler};
-use style::computed_values::isolation::T as Isolation;
-use style::values::generics::color::GenericColor;
-use takia::Layout;
 
 /// An opacity just below 1.0, used to force the renderer to allocate an isolated
 /// buffer for mask and text-clip isolation layers. Renderers (e.g. vello_cpu) may optimize
@@ -199,7 +191,8 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
     }
 
     /// Draw the current tree to current render surface
-    /// Eventually we'll want the surface itself to be passed into the render function, along with things like the viewport
+    /// Eventually we'll want the surface itself to be passed into the render function, along with
+    /// things like the viewport
     ///
     /// This assumes styles are resolved and layout is complete.
     /// Make sure you do those before trying to render
@@ -208,8 +201,8 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             return;
         }
 
-        // Simply render the document (the root element (note that this is not the same as the root node)))
-        // scene.reset();
+        // Simply render the document (the root element (note that this is not the same as the root
+        // node))) scene.reset();
         let viewport_scroll = self.dom.as_ref().viewport_scroll();
 
         // A document without a root element (e.g. an empty iframe sub-document) has
@@ -452,14 +445,16 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
     }
 
     /// Renders a node, but is guaranteed that the node is an element
-    /// This is because the font_size is calculated from layout resolution and all text is rendered directly here, instead
-    /// of a separate text stroking phase.
+    /// This is because the font_size is calculated from layout resolution and all text is rendered
+    /// directly here, instead of a separate text stroking phase.
     ///
     /// In Apace, text styling gets its attributes from its container element/resolved styles
-    /// In other libraries, text gets its attributes from a `text` element - this is not how HTML works.
+    /// In other libraries, text gets its attributes from a `text` element - this is not how HTML
+    /// works.
     ///
-    /// Approaching rendering this way guarantees we have all the styles we need when rendering text with not having
-    /// to traverse back to the parent for its styles, or needing to pass down styles
+    /// Approaching rendering this way guarantees we have all the styles we need when rendering text
+    /// with not having to traverse back to the parent for its styles, or needing to pass down
+    /// styles
     fn render_element(
         &self,
         scene: &mut impl PaintScene,
@@ -726,7 +721,8 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                             None,
                             None,
                             |scene| {
-                                // Now that background has been drawn, offset pos and cx in order to draw our contents scrolled
+                                // Now that background has been drawn, offset pos and cx in order to
+                                // draw our contents scrolled
                                 let content_position = Point {
                                     x: content_position.x - node.scroll_offset().x,
                                     y: content_position.y - node.scroll_offset().y,

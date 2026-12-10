@@ -1,5 +1,6 @@
-use crate::{Attribute, BaseDocument, DocumentConfig, UserAgentStylesheet, qual_name};
 use apace_traits::shell::Viewport;
+
+use crate::{Attribute, BaseDocument, DocumentConfig, UserAgentStylesheet, qual_name};
 
 fn assert_consistent(doc: &BaseDocument) {
     for (id, node) in doc.nodes.iter() {

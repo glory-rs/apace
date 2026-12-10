@@ -79,8 +79,8 @@ pub(crate) fn render_debug_overlay(
         abs_y -= viewport_scroll.y as f32;
     }
 
-    // Note: initial_x/initial_y are already in physical (scaled) pixels so they must be added after scaling
-    // the other values
+    // Note: initial_x/initial_y are already in physical (scaled) pixels so they must be added after
+    // scaling the other values
     let abs_x = f64::from(abs_x) * scale + initial_x;
     let abs_y = f64::from(abs_y) * scale + initial_y;
     let width = f64::from(width) * scale;

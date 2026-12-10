@@ -1,5 +1,6 @@
-use crate::{Attribute, BaseDocument, DocumentConfig, UserAgentStylesheet, qual_name};
 use apace_traits::shell::Viewport;
+
+use crate::{Attribute, BaseDocument, DocumentConfig, UserAgentStylesheet, qual_name};
 
 #[test]
 fn boxed_contents_cycles_retire_old_rosters_and_anonymous_boxes_without_replacing_editor() {

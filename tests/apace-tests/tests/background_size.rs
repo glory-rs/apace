@@ -1,5 +1,7 @@
 //! background-size: cover/contain scaling.
 
+use std::sync::Arc;
+
 use anyrender::render_to_buffer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use apace_dom::DocumentConfig;
@@ -7,7 +9,6 @@ use apace_dom::node::{ImageData, RasterImageData};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_paint::paint_scene;
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 /// Renders a 100x100 div with the given background shorthand, injecting a
 /// 200x100 solid-red image as the loaded background, and returns the pixel

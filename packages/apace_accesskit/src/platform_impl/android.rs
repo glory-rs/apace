@@ -3,10 +3,9 @@
 // the LICENSE-APACHE file).
 
 use accesskit::{ActionHandler, ActivationHandler, DeactivationHandler, TreeUpdate};
-use accesskit_android::{
-    InjectingAdapter,
-    jni::{JavaVM, objects::JObject},
-};
+use accesskit_android::InjectingAdapter;
+use accesskit_android::jni::JavaVM;
+use accesskit_android::jni::objects::JObject;
 use android_activity::AndroidApp;
 
 pub struct Adapter {

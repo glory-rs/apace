@@ -1,34 +1,25 @@
+use anyrender::PaintScene;
+use apace_dom::node::{ImageData, ImageResourceData, SpecialElementData};
+use apace_dom::{CopyStyleGetters, NodeId};
+use kurbo::{self, Affine, BezPath, Point, Rect, Shape, Size, Vec2};
+use peniko::{self, BlendMode, Compose, Fill, Mix};
+use style::computed_values::border_collapse::T as BorderCollapse;
+use style::properties::generated::longhands::background_attachment::single_value::computed_value::T as StyloBackgroundAttachment;
+use style::properties::generated::longhands::background_clip::single_value::computed_value::T as StyloBackgroundClip;
+use style::properties::generated::longhands::background_origin::single_value::computed_value::T as StyloBackgroundOrigin;
+use style::properties::style_structs::{Background, SVG};
+use style::values::computed::background::BackgroundSize;
+use style::values::computed::{
+    BackgroundRepeat, Gradient as StyloGradient, Image as ComputedImage, LengthPercentage,
+};
+use style::values::generics::image::GenericImage;
+use style::values::specified::background::BackgroundRepeatKeyword;
+#[cfg(feature = "tracing")]
+use tracing::warn;
+
 use super::{ALMOST_OPAQUE, ElementCx, to_image_quality, to_peniko_image};
 use crate::color::{Color, ToColorColor};
 use crate::gradient::to_peniko_gradient;
-use anyrender::PaintScene;
-use apace_dom::CopyStyleGetters;
-use apace_dom::NodeId;
-use apace_dom::node::{ImageData, ImageResourceData, SpecialElementData};
-use kurbo::{self, Affine, BezPath, Point, Rect, Shape, Size, Vec2};
-use peniko::{self, BlendMode, Compose, Fill, Mix};
-use style::{
-    computed_values::border_collapse::T as BorderCollapse,
-    properties::{
-        generated::longhands::{
-            background_attachment::single_value::computed_value::T as StyloBackgroundAttachment,
-            background_clip::single_value::computed_value::T as StyloBackgroundClip,
-            background_origin::single_value::computed_value::T as StyloBackgroundOrigin,
-        },
-        style_structs::{Background, SVG},
-    },
-    values::{
-        computed::{
-            BackgroundRepeat, Gradient as StyloGradient, Image as ComputedImage, LengthPercentage,
-            background::BackgroundSize,
-        },
-        generics::image::GenericImage,
-        specified::background::BackgroundRepeatKeyword,
-    },
-};
-
-#[cfg(feature = "tracing")]
-use tracing::warn;
 
 /// A box from the CSS box model. Abstracts over the (structurally identical)
 /// computed value types of the `background-clip`/`background-origin` and
@@ -745,7 +736,7 @@ fn compute_layer_size(
                     let height = height.px();
                     match mode {
                         BackgroundSizeComputeMode::Auto => (width, height),
-                        BackgroundSizeComputeMode::Size(_, _) => (width, height),
+                        BackgroundSizeComputeMode::Size(..) => (width, height),
                         BackgroundSizeComputeMode::Intrinsic { .. } => (width, height),
                     }
                 }

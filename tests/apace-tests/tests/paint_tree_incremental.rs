@@ -3,11 +3,12 @@
 //! hoisted boxes' offsets from their stacking-context root are derived from
 //! the current layout (and scroll offsets) at use time.
 
+use std::sync::Arc;
+
 use apace_dom::{DocumentConfig, hoisted_child_position};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::node_id::NodeId;
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn make_doc(html: &str, incremental: bool) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(

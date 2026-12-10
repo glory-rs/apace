@@ -6,10 +6,11 @@
 //! `href` did, and a link given its `href` first and its `rel` second was never
 //! fetched.
 
+use std::sync::{Arc, Mutex};
+
 use apace_dom::{DocumentConfig, QualName, local_name, ns};
 use apace_html::HtmlDocument;
 use apace_traits::net::{NetHandler, NetProvider, Request};
-use std::sync::{Arc, Mutex};
 
 /// A `NetProvider` which records the urls it is asked for.
 #[derive(Default)]

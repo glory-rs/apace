@@ -1,5 +1,6 @@
-use crate::{Attribute, BaseDocument, DocumentConfig, NodeId, UserAgentStylesheet, qual_name};
 use apace_traits::shell::Viewport;
+
+use crate::{Attribute, BaseDocument, DocumentConfig, NodeId, UserAgentStylesheet, qual_name};
 
 fn fixture(multiline: bool, value: &str) -> (BaseDocument, NodeId, NodeId) {
     let mut doc = BaseDocument::new(DocumentConfig {

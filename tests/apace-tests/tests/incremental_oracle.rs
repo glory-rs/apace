@@ -18,11 +18,12 @@
 //! hoisted children as (layout path from the root, z-index) pairs. This is
 //! the main guard for the clean-subtree skip in `build_paint_tree`.
 
+use std::sync::Arc;
+
 use apace_dom::{DocumentConfig, LocalName, QualName, ns};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::node_id::NodeId;
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn qname(local: &str) -> QualName {
     QualName {
@@ -479,7 +480,8 @@ fn style_attribute_width_display_order() {
     });
 }
 
-/// Build a subtree containing inline text and a block: `<div id=..>hello <b>x</b><div style=height:6px></div> world</div>`
+/// Build a subtree containing inline text and a block: `<div id=..>hello <b>x</b><div
+/// style=height:6px></div> world</div>`
 fn build_subtree(doc: &mut HtmlDocument, subtree_id: &str) -> NodeId {
     let mut m = doc.mutate();
     let wrapper = m.create_element(qname("div"), Vec::new());

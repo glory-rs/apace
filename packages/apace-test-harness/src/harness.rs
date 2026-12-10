@@ -119,10 +119,11 @@ impl<D: Document> Harness<D> {
     /// so document-specific event handling (e.g. forwarding to a Dioxus VirtualDom) is
     /// bypassed. Does not [`pump`](Self::pump).
     pub fn dispatch_recorded(&mut self, events: impl IntoIterator<Item = UiEvent>) -> Vec<String> {
-        use apace_dom::{EventDriver, EventHandler};
-        use apace_traits::events::{DomEvent, EventState};
         use std::cell::RefCell;
         use std::rc::Rc;
+
+        use apace_dom::{EventDriver, EventHandler};
+        use apace_traits::events::{DomEvent, EventState};
 
         #[derive(Clone, Default)]
         struct RecordingHandler {

@@ -1,7 +1,8 @@
+use std::sync::Arc;
+
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 #[test]
 fn anonymous_block_preserves_percentage_height_containing_block() {

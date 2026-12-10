@@ -1,10 +1,10 @@
 //! Form-control values, text-input selection, and focus.
 
-use super::attributes::{attr_getter, attr_setter, clear_attr, read_attr, write_attr};
-use crate::dom::js_str;
-use crate::dom::{dom_ctx, this_node_id};
 use apace_dom::NodeId;
 use boa_engine::{Context, JsResult, JsValue};
+
+use super::attributes::{attr_getter, attr_setter, clear_attr, read_attr, write_attr};
+use crate::dom::{dom_ctx, js_str, this_node_id};
 
 pub(super) fn get_placeholder(
     this: &JsValue,

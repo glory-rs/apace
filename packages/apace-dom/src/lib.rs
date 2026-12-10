@@ -1,24 +1,26 @@
 //! The core DOM abstraction in Apace
 //!
-//! This crate implements a flexible headless DOM ([`BaseDocument`]), which is designed to emebedded in and "driven" by external code. Most users will want
-//! to use a wrapper:
+//! This crate implements a flexible headless DOM ([`BaseDocument`]), which is designed to be
+//! embedded in and "driven" by external code. Most users will want to use a wrapper:
 //!
-//!  - [`HtmlDocument`](https://docs.rs/apace-html/latest/apace_html/struct.HtmlDocument.html) from the [apace-html](https://docs.rs/apace-html) crate.
-//!    Allows you to parse HTML (or XHTML) into a Apace [`BaseDocument`], and can be combined with a markdown-to-html converter like [comrak](https://docs.rs/comrak)
+//!  - [`HtmlDocument`](https://docs.rs/apace-html/latest/apace_html/struct.HtmlDocument.html) from the
+//!    [apace-html](https://docs.rs/apace-html) crate. Allows you to parse HTML (or XHTML) into a Apace
+//!    [`BaseDocument`], and can be combined with a markdown-to-html converter like [comrak](https://docs.rs/comrak)
 //!    or [pulldown-cmark](https://docs.rs/pulldown-cmark) to render/process markdown.
-//!  - [`glory-apace`](https://docs.rs/glory-apace) uses [`BaseDocument`] to render Glory widgets in native windows.
+//!  - [`glory-apace`](https://docs.rs/glory-apace) uses [`BaseDocument`] to render Glory widgets in
+//!    native windows.
 //!
-//! It includes: A DOM tree respresentation, CSS parsing and resolution, layout and event handling. Additional functionality is available in
-//! separate crates, including html parsing ([apace-html](https://docs.rs/apace-html)), networking ([apace-net](https://docs.rs/apace-html)),
+//! It includes: A DOM tree representation, CSS parsing and resolution, layout and event handling.
+//! Additional functionality is available in separate crates, including html parsing ([apace-html](https://docs.rs/apace-html)), networking ([apace-net](https://docs.rs/apace-html)),
 //! rendering ([apace-paint](https://docs.rs/apace-paint)) and windowing ([apace-shell](https://docs.rs/apace-shell)).
 //!
 //! Most of the functionality in this crates is provided through the  struct.
 //!
-//! `apace-dom` has a native Rust API that is designed for higher-level abstractions to be built on top (although it can also be used directly).
+//! `apace-dom` has a native Rust API that is designed for higher-level abstractions to be built on
+//! top (although it can also be used directly).
 //!
-//! The goal behind this crate is that any implementor can interact with the DOM and render it out using any renderer
-//! they want.
-//!
+//! The goal behind this crate is that any implementor can interact with the DOM and render it out
+//! using any renderer they want.
 
 #![allow(clippy::collapsible_if)]
 
@@ -35,7 +37,7 @@ pub const BULLET_FONT: &[u8] = include_bytes!("../assets/moz-bullet-font.otf");
 /// This is the primary entry point for this crate.
 mod document;
 
-/// The nodes themsleves, and their data.
+/// The nodes themselves, and their data.
 pub mod node;
 
 mod config;
@@ -105,13 +107,6 @@ pub mod util;
 #[cfg(feature = "accessibility")]
 mod accessibility;
 
-pub use crate::layout::LayoutPassState;
-pub use crate::layout::paint_tree::{HoistedPaintChild, StackingContext, hoisted_child_position};
-pub use crate::layout::replaced::IntrinsicSizes;
-pub use crate::layout::text_transform::{full_size_kana, full_width};
-#[cfg(feature = "custom-widget")]
-pub use crate::node::Widget;
-
 pub use apace_traits::node_id::NodeId;
 // Re-export takia: it is part of apace-dom's public API (e.g. `Node::style`,
 // `Node::final_layout`)
@@ -128,6 +123,13 @@ pub use node::{Attribute, DocumentData, ElementData, Node, NodeData, TextNodeDat
 pub use parley::FontContext;
 pub use scrolling::{ScrollBehavior, ScrollLogicalPosition};
 pub use tree::NodeTree;
+
+pub use crate::layout::LayoutPassState;
+pub use crate::layout::paint_tree::{HoistedPaintChild, StackingContext, hoisted_child_position};
+pub use crate::layout::replaced::IntrinsicSizes;
+pub use crate::layout::text_transform::{full_size_kana, full_width};
+#[cfg(feature = "custom-widget")]
+pub use crate::node::Widget;
 
 /// Convert a Apace [`NodeId`] into a [`takia::NodeId`] (which wraps a `u64`).
 #[inline]
@@ -155,8 +157,9 @@ pub use util::{Point, decode_font_bytes};
 /// browsers don't expose system fonts. WOFF/WOFF2 inputs are decoded
 /// automatically.
 pub fn build_single_font_ctx(font_data: &[u8]) -> FontContext {
-    use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
     use std::sync::Arc;
+
+    use parley::fontique::{Blob, Collection, CollectionOptions, GenericFamily, SourceCache};
 
     let mut ctx = FontContext {
         source_cache: SourceCache::new_shared(),

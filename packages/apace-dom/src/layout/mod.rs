@@ -4,24 +4,27 @@
 //! However, in Apace, we do a style pass then a layout pass.
 //! This is slower, yes, but happens fast enough that it's not a huge issue.
 
-use crate::node::{ComputedStyleRef, ImageData, NodeData, SpecialElementData};
-use crate::{document::BaseDocument, dom_node_id, node::Node, takia_node_id};
-use markup5ever::{LocalName, local_name};
 use std::cell::Ref;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
+
+use markup5ever::{LocalName, local_name};
 use style::Atom;
 use style::values::computed::CSSPixelLength;
 use style::values::computed::length_percentage::CalcLengthPercentage;
-use stylo_takia::CopyStyleGetters;
-use stylo_takia::TakiaStyloStyle;
+use stylo_takia::{CopyStyleGetters, TakiaStyloStyle};
+use takia::prelude::*;
 use takia::{
     AxisStaticEdge, AxisStaticPosition, BlockContext, CoreStyle as _, DetailedLayoutInfo,
     FlexDirection, LayoutContainingBlock, LayoutPartialTree, MaybeMath as _, NodeId, OofCandidate,
     ResolveOrZero, RoundTree, RunMode, TraversePartialTree, TraverseTree, compute_block_layout,
     compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_leaf_layout,
-    compute_oof_layout, prelude::*,
+    compute_oof_layout,
 };
+
+use crate::document::BaseDocument;
+use crate::node::{ComputedStyleRef, ImageData, Node, NodeData, SpecialElementData};
+use crate::{dom_node_id, takia_node_id};
 
 pub(crate) mod construct;
 pub(crate) mod damage;
@@ -92,13 +95,14 @@ pub struct LayoutPassState<'doc> {
     /// `layout::writing_mode`). Child styles read during that algorithm are expressed in its axes.
     #[cfg(feature = "writing-mode")]
     pub(crate) layout_wm: stylo_takia::WritingMode,
-    /// The root element and the writing mode its algorithm runs in (see `BaseDocument::root_layout_wm`).
+    /// The root element and the writing mode its algorithm runs in (see
+    /// `BaseDocument::root_layout_wm`).
     #[cfg(feature = "writing-mode")]
     root_id: Option<crate::NodeId>,
     #[cfg(feature = "writing-mode")]
     root_wm: stylo_takia::WritingMode,
-    /// Whether the node whose layout algorithm is running aligns its children's `align-self` in its
-    /// inline axis (a column flex container).
+    /// Whether the node whose layout algorithm is running aligns its children's `align-self` in
+    /// its inline axis (a column flex container).
     #[cfg(feature = "writing-mode")]
     pub(crate) current_align_axis_is_inline: bool,
     /// The box currently being laid out in an orthogonal flow and its containing block's inline
@@ -108,8 +112,8 @@ pub struct LayoutPassState<'doc> {
 }
 
 impl<'doc> LayoutPassState<'doc> {
-    /// The containing block's inline size when `dom_id` is the box currently laid out in an orthogonal
-    /// flow: its percentage padding resolves against it (see `layout::writing_mode`).
+    /// The containing block's inline size when `dom_id` is the box currently laid out in an
+    /// orthogonal flow: its percentage padding resolves against it (see `layout::writing_mode`).
     #[inline]
     fn orthogonal_percent_basis_of(&self, dom_id: crate::NodeId) -> Option<f32> {
         #[cfg(feature = "writing-mode")]
@@ -248,8 +252,8 @@ impl LayoutPassState<'_> {
 
         match &mut node.data {
             NodeData::Text(data) => {
-                // With the new "inline context" architecture all text nodes should be wrapped in an "inline layout context"
-                // and should therefore never be measured individually.
+                // With the new "inline context" architecture all text nodes should be wrapped in an
+                // "inline layout context" and should therefore never be measured individually.
                 #[cfg(feature = "tracing")]
                 tracing::error!(
                     node_id = ?dom_node_id(node_id),
@@ -398,8 +402,9 @@ impl LayoutPassState<'_> {
                                     .element_data_mut()
                                     .and_then(|e| e.text_input_data_mut())
                                 {
-                                    // Only the hint uses the viewport width. The editable single-line
-                                    // layout must keep its intrinsic width for caret scrolling.
+                                    // Only the hint uses the viewport width. The editable
+                                    // single-line layout must keep its intrinsic width for caret
+                                    // scrolling.
                                     input.set_placeholder_width(Some(content_width * scale));
                                     input.refresh_display(
                                         &mut doc.font_ctx.lock().unwrap(),
@@ -513,7 +518,8 @@ impl LayoutPassState<'_> {
                     #[cfg(feature = "writing-mode")]
                     let (intrinsic_sizes, default_object_size) =
                         if node.writing_mode().is_vertical() {
-                            // Intrinsic sizes are physical; the element's algorithm runs in its own writing mode
+                            // Intrinsic sizes are physical; the element's algorithm runs in its own
+                            // writing mode
                             (
                                 crate::layout::replaced::IntrinsicSizes {
                                     width: intrinsic_sizes.height,
@@ -692,7 +698,8 @@ impl LayoutPartialTree for LayoutPassState<'_> {
         #[cfg(feature = "writing-mode")]
         {
             // Container styles are read by the node's own algorithm (or, for the containing block
-            // of an out-of-flow box, by that box's algorithm) and are expressed in the node's writing mode.
+            // of an out-of-flow box, by that box's algorithm) and are expressed in the node's
+            // writing mode.
             let dom_id = dom_node_id(node_id);
             let mut style = self.nodes[dom_id].layout_style_in(self.layout_wm_of(dom_id));
             style.set_percent_basis(self.orthogonal_percent_basis_of(dom_id));

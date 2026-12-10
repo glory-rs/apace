@@ -1,7 +1,10 @@
 //! Local placeholder state; no registry of inputs or copies of editable values.
-use crate::{BaseDocument, local_name, node::NodeData, traversal::TreeTraverser};
 use apace_traits::node_id::NodeId;
 use style_dom::ElementState;
+
+use crate::node::NodeData;
+use crate::traversal::TreeTraverser;
+use crate::{BaseDocument, local_name};
 
 impl BaseDocument {
     pub(crate) fn sync_placeholder_state(&mut self, id: NodeId) {

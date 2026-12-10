@@ -1,29 +1,23 @@
-use apace_traits::node_id::NodeId;
 use std::collections::VecDeque;
-use stylo_takia::CopyStyleGetters;
 
-use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use apace_traits::{
-    events::{
-        ApaceInputEvent, ApacePointerEvent, ApacePointerId, DomEvent, DomEventData,
-        MouseEventButton, MouseEventButtons,
-    },
-    navigation::NavigationOptions,
+use apace_traits::events::{
+    ApaceInputEvent, ApacePointerEvent, ApacePointerId, DomEvent, DomEventData, MouseEventButton,
+    MouseEventButtons,
 };
+use apace_traits::navigation::NavigationOptions;
+use apace_traits::node_id::NodeId;
 use keyboard_types::Modifiers;
 use markup5ever::local_name;
 use style::values::computed::{Overflow, TouchAction, UserSelect};
 use style_dom::ElementState;
+use stylo_takia::CopyStyleGetters;
 use takia::AbsoluteAxis;
-
-use crate::{
-    BaseDocument,
-    node::{ScrollbarRef, SpecialElementData},
-    scrolling::{FlingState, ScrollAnimationState},
-};
+use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::focus::generate_focus_events;
+use crate::BaseDocument;
+use crate::node::{ScrollbarRef, SpecialElementData};
+use crate::scrolling::{FlingState, ScrollAnimationState};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PanState {
@@ -393,7 +387,8 @@ pub(crate) fn handle_pointerdown(
 ) {
     // Compute click count using the previous mousedown position (before updating)
     // This handles both double-click detection and text input word/line selection
-    // TODO: For text inputs, only increment click count if click maps to the same/similar caret position
+    // TODO: For text inputs, only increment click count if click maps to the same/similar caret
+    // position
     doc.click_count = if doc
         .last_mousedown_time
         .map(|t| t.elapsed() < Duration::from_millis(500))
@@ -808,7 +803,7 @@ pub(crate) fn handle_click(
                 #[cfg(feature = "file-input")]
                 local_name!("input") if el.attr(local_name!("type")) == Some("file") => {
                     use crate::qual_name;
-                    //TODO: Handle accept attribute https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/accept by passing an appropriate filter
+                    // TODO: Handle accept attribute https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/accept by passing an appropriate filter
                     let multiple = el.attr(local_name!("multiple")).is_some();
                     let files = doc.shell_provider.open_file_dialog(multiple, None);
 
@@ -868,9 +863,11 @@ pub(crate) fn handle_click(
 
 #[cfg(test)]
 mod keyboard_viewport_tests {
+    use apace_traits::events::PointerCoords;
+    use apace_traits::shell::Viewport;
+
     use super::*;
     use crate::{DocumentConfig, UserAgentStylesheet, qual_name};
-    use apace_traits::{events::PointerCoords, shell::Viewport};
 
     #[test]
     fn stationary_touch_release_after_keyboard_resize_does_not_blur_or_click_another_target() {

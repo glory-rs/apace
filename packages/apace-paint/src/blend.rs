@@ -1,6 +1,5 @@
-pub(crate) use style::computed_values::mix_blend_mode::T as StyloBlendMode;
-
 use peniko::{BlendMode, Compose, Mix};
+pub(crate) use style::computed_values::mix_blend_mode::T as StyloBlendMode;
 
 pub(crate) fn convert_blend_mode(blend: StyloBlendMode) -> BlendMode {
     match blend {

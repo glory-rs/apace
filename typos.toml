@@ -4,6 +4,11 @@ extend-ignore-identifiers-re = [
     "AttributeID.*Supress.*",
 ]
 extend-ignore-re = [
+    # Commit hashes used in upstream citations.
+    '[0-9a-fA-F]{7,64}',
+    # Literal character encodings and text runs split across layout nodes.
+    '\.caf\\(?:xe9|u\{e9\})',
+    '"[Hh]el", "lo "',
     # Preserve these exact upstream vendor snippets during a repository-root scan.
     'Bytes::from\(b"abd"\.to_vec\(\)\)',
     's\.contains\("doub"\)',
@@ -11,14 +16,20 @@ extend-ignore-re = [
 ]
 
 [default.extend-identifiers]
+PNGs = "PNGs"
 # *sigh* this just isn't worth the cost of fixing
 AttributeIDSupressMenu = "AttributeIDSupressMenu"
 
 [default.extend-words]
+# CSS test IDs and the ICU writeable crate.
+anc = "anc"
+unparented = "unparented"
+writeable = "writeable"
 # Don't correct the surname "Teh"
 teh = "teh"
 Hashi = "Hashi"
 consts = "consts"
 
 [files]
-extend-exclude = ["**/*.js", "**/*.css", "**/*.html", "examples/*/static/**/*.*"]
+ignore-hidden = false
+extend-exclude = [".git/**", "**/*.js", "**/*.css", "**/*.html", "examples/*/static/**/*.*"]

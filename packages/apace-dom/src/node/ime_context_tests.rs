@@ -1,7 +1,9 @@
-use super::{TextBrush, TextInputData};
+use std::sync::Mutex;
+
 use apace_traits::shell::ShellProvider;
 use parley::{FontContext, LayoutContext};
-use std::sync::Mutex;
+
+use super::{TextBrush, TextInputData};
 
 #[derive(Default)]
 struct Context(Mutex<Vec<(String, usize, usize)>>);

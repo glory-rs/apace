@@ -6,6 +6,7 @@
 //! `transform-origin`, grid track sizes) it is the *used* value, computed from
 //! the most recent layout.
 
+use apace_traits::node_id::NodeId;
 use cssparser::Parser;
 use selectors::matching::QuirksMode;
 use style::computed_values::box_sizing::T as BoxSizing;
@@ -28,13 +29,10 @@ use style::values::resolved;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style_traits::{CssStringWriter, ParsingMode, ToCss};
 use stylo_takia::CopyStyleGetters;
-
-use apace_traits::node_id::NodeId;
 use url::Url;
 
-use crate::BaseDocument;
 use crate::layout::replaced::is_replaced_element;
-use crate::local_name;
+use crate::{BaseDocument, local_name};
 
 /// Serialize a used length (in CSS pixels) the way stylo serializes computed lengths
 fn format_px(px: f32) -> String {
@@ -291,7 +289,7 @@ impl BaseDocument {
     /// Evaluate a `@supports` condition (e.g. `(display: grid)`,
     /// `selector(:hover)`) or a bare declaration (e.g. `display: grid`), as
     /// used by the CSSOM `CSS.supports(conditionText)` API. Returns `false`
-    /// for unparseable conditions.
+    /// for unparsable conditions.
     pub fn css_supports_condition(&self, condition: &str) -> bool {
         let mut parser = Parser::new(condition);
         let Ok(condition) = parser.parse_entirely(parse_condition_or_declaration) else {
@@ -339,8 +337,9 @@ impl BaseDocument {
     /// for nodes without styles.
     ///
     /// Layout-dependent properties (`width`/`height`, margins, padding, insets,
-    /// `transform-origin`, `grid-template-rows`/`columns`) resolve to *used* values, so [`resolve`](Self::resolve) should be called
-    /// before this method to ensure layout is up to date.
+    /// `transform-origin`, `grid-template-rows`/`columns`) resolve to *used* values, so
+    /// [`resolve`](Self::resolve) should be called before this method to ensure layout is up to
+    /// date.
     pub fn resolved_style_value(&self, node_id: NodeId, property_name: &str) -> String {
         let Some(node) = self.get_node(node_id) else {
             return String::new();

@@ -1,7 +1,7 @@
 //! Conversion functions from Stylo types to Parley types
-use apace_traits::node_id::NodeId;
 use std::borrow::Cow;
 
+use apace_traits::node_id::NodeId;
 use style::values::computed::Length;
 
 use crate::node::TextBrush;
@@ -16,36 +16,24 @@ pub(crate) mod stylo {
     pub(crate) use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
     pub(crate) use style::properties::ComputedValues;
     pub(crate) use style::properties::style_structs::Font;
-    pub(crate) use style::values::computed::AlignmentBaseline;
-    pub(crate) use style::values::computed::BaselineShift;
-    pub(crate) use style::values::computed::LineBreak;
-    pub(crate) use style::values::computed::OverflowWrap;
-    pub(crate) use style::values::computed::WordBreak;
-    pub(crate) use style::values::computed::font::FontFamilyList;
-    pub(crate) use style::values::computed::font::FontFeatureSettings;
-    pub(crate) use style::values::computed::font::FontStyle;
-    pub(crate) use style::values::computed::font::FontVariantEastAsian;
-    pub(crate) use style::values::computed::font::FontVariantLigatures;
-    pub(crate) use style::values::computed::font::FontVariantNumeric;
-    pub(crate) use style::values::computed::font::FontVariationSettings;
-    pub(crate) use style::values::computed::font::FontWeight;
-    pub(crate) use style::values::computed::font::FontWidth;
-    pub(crate) use style::values::computed::font::GenericFontFamily;
-    pub(crate) use style::values::computed::font::LineHeight;
-    pub(crate) use style::values::computed::font::SingleFontFamily;
+    pub(crate) use style::values::computed::font::{
+        FontFamilyList, FontFeatureSettings, FontStyle, FontVariantEastAsian, FontVariantLigatures,
+        FontVariantNumeric, FontVariationSettings, FontWeight, FontWidth, GenericFontFamily,
+        LineHeight, SingleFontFamily,
+    };
+    pub(crate) use style::values::computed::{
+        AlignmentBaseline, BaselineShift, LineBreak, OverflowWrap, WordBreak,
+    };
     pub(crate) use style::values::generics::box_::BaselineShiftKeyword;
-    pub(crate) use style::values::specified::TextAlignKeyword;
-    pub(crate) use style::values::specified::TextAlignLast;
+    pub(crate) use style::values::specified::{TextAlignKeyword, TextAlignLast};
 }
 
 pub(crate) mod parley {
-    pub(crate) use parley::BaseDirection;
-    pub(crate) use parley::FontFeature;
-    pub(crate) use parley::FontVariation;
     pub(crate) use parley::fontique::QueryFamily;
     pub(crate) use parley::layout::Alignment;
     pub(crate) use parley::setting::*;
     pub(crate) use parley::style::*;
+    pub(crate) use parley::{BaseDirection, FontFeature, FontVariation};
 }
 
 pub(crate) fn generic_font_family(input: stylo::GenericFontFamily) -> parley::GenericFamily {
@@ -521,7 +509,8 @@ pub(crate) fn style(
     let text_wrap_mode = text_wrap_mode(itext_styles.text_wrap_mode);
 
     parley::TextStyle {
-        // font_family: parley::FontFamily::Single(FontFamilyName::Generic(GenericFamily::SystemUi)),
+        // font_family:
+        // parley::FontFamily::Single(FontFamilyName::Generic(GenericFamily::SystemUi)),
         font_family: parley::FontFamily::List(Cow::Owned(families)),
         font_size,
         font_width,
@@ -544,10 +533,11 @@ pub(crate) fn style(
         brush: TextBrush::from_id(span_id),
 
         // We avoid sending these styles through Parley because they don't affect layout
-        // and handling them separately allows us to update them without rebuilding the Parley layout.
+        // and handling them separately allows us to update them without rebuilding the Parley
+        // layout.
         //
-        // Instead of setting them here we pass the NodeId in the `brush` field and use that to read these
-        // styles lazily when rendering.
+        // Instead of setting them here we pass the NodeId in the `brush` field and use that to read
+        // these styles lazily when rendering.
         has_underline: Default::default(),
         underline_offset: Default::default(),
         underline_size: Default::default(),
@@ -561,8 +551,9 @@ pub(crate) fn style(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use style::values::generics::font::{FeatureTagValue, FontSettings, FontTag};
+
+    use super::*;
 
     /// Collect the (tag, value) pairs from a feature list for easy assertions.
     fn pairs(features: &[parley::FontFeature]) -> Vec<([u8; 4], u16)> {

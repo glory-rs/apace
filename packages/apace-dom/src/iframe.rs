@@ -1,6 +1,5 @@
 //! Loading of `<iframe>` elements into sub-documents.
 
-use crate::resource_queue::DocumentSender;
 use std::sync::Arc;
 
 use apace_traits::navigation::{NavigationOptions, NavigationProvider};
@@ -10,6 +9,7 @@ use apace_traits::shell::ShellProvider;
 
 use crate::document::DocumentEvent;
 use crate::net::{DocumentSrcHandler, ResourceHandler, stamped_request};
+use crate::resource_queue::DocumentSender;
 use crate::{BaseDocument, DocumentConfig, UserAgentStylesheet, local_name};
 
 /// Maximum nesting depth of documents-within-documents. Iframes nested deeper

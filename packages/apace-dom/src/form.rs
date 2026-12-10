@@ -1,16 +1,13 @@
+use core::str::FromStr;
+use std::fmt::Display;
+
+use apace_traits::navigation::NavigationOptions;
+use apace_traits::net::{Body, Entry, EntryValue, FormData, Method};
 use apace_traits::node_id::NodeId;
 use markup5ever::{LocalName, local_name};
 
-use crate::{
-    BaseDocument, ElementData,
-    traversal::{AncestorTraverser, TreeTraverser},
-};
-use apace_traits::{
-    navigation::NavigationOptions,
-    net::{Body, Entry, EntryValue, FormData, Method},
-};
-use core::str::FromStr;
-use std::fmt::Display;
+use crate::traversal::{AncestorTraverser, TreeTraverser};
+use crate::{BaseDocument, ElementData};
 
 /// https://url.spec.whatwg.org/#default-encode-set
 const DEFAULT_ENCODE_SET: percent_encoding::AsciiSet = percent_encoding::CONTROLS
@@ -226,9 +223,9 @@ fn construct_entry_list(doc: &BaseDocument, form_id: NodeId, submitter_id: NodeI
         //   field has a datalist element ancestor;
         //   field is disabled;
         //   field is a button but it is not submitter;
-        //   field is an input element whose type attribute is in the Checkbox state and whose checkedness is false; or
-        //   field is an input element whose type attribute is in the Radio Button state and whose checkedness is false,
-        //  then continue.
+        //   field is an input element whose type attribute is in the Checkbox state and whose
+        // checkedness is false; or   field is an input element whose type attribute is in the Radio
+        // Button state and whose checkedness is false,  then continue.
         if datalist_ancestor(doc, node.id)
             || element.attr(local_name!("disabled")).is_some()
             || (element.name.local == local_name!("button") && node.id != submitter_id)
@@ -240,14 +237,16 @@ fn construct_entry_list(doc: &BaseDocument, form_id: NodeId, submitter_id: NodeI
             continue;
         }
 
-        // If the field element is an input element whose type attribute is in the Image Button state, then:
+        // If the field element is an input element whose type attribute is in the Image Button
+        // state, then:
         if element_type == Some("image") {
             // If the field element is not submitter, then continue.
             if node.id != submitter_id {
                 continue;
             }
-            // TODO: If the field element has a name attribute specified and its value is not the empty string, let name be that value followed by U+002E (.). Otherwise, let name be the empty string.
-            //   Let namex be the concatenation of name and U+0078 (x).
+            // TODO: If the field element has a name attribute specified and its value is not the
+            // empty string, let name be that value followed by U+002E (.). Otherwise, let name be
+            // the empty string.   Let namex be the concatenation of name and U+0078 (x).
             //   Let namey be the concatenation of name and U+0079 (y).
             //   Let (x, y) be the selected coordinate.
             //   Create an entry with namex and x, and append it to entry list.
@@ -260,8 +259,9 @@ fn construct_entry_list(doc: &BaseDocument, form_id: NodeId, submitter_id: NodeI
         //  then perform the entry construction algorithm given field and entry list,
         //  then continue.
 
-        // If either the field element does not have a name attribute specified, or its name attribute's value is the empty string, then continue.
-        // Let name be the value of the field element's name attribute.
+        // If either the field element does not have a name attribute specified, or its name
+        // attribute's value is the empty string, then continue. Let name be the value of the field
+        // element's name attribute.
         let Some(name) = element
             .attr(local_name!("name"))
             .filter(|str| !str.is_empty())
@@ -275,20 +275,25 @@ fn construct_entry_list(doc: &BaseDocument, form_id: NodeId, submitter_id: NodeI
         //  create an entry with name and the value of the option element,
         //  and append it to entry list.
 
-        // Otherwise, if the field element is an input element whose type attribute is in the Checkbox state or the Radio Button state, then:
+        // Otherwise, if the field element is an input element whose type attribute is in the
+        // Checkbox state or the Radio Button state, then:
         if element.name.local == local_name!("input")
             && matches!(element_type, Some("checkbox" | "radio"))
         {
-            // If the field element has a value attribute specified, then let value be the value of that attribute; otherwise, let value be the string "on".
+            // If the field element has a value attribute specified, then let value be the value of
+            // that attribute; otherwise, let value be the string "on".
             let value = element.attr(local_name!("value")).unwrap_or("on");
             // Create an entry with name and value, and append it to entry list.
             create_entry(name, value.into());
             continue;
         }
-        // Otherwise, if the field element is an input element whose type attribute is in the File Upload state, then:
+        // Otherwise, if the field element is an input element whose type attribute is in the File
+        // Upload state, then:
         #[cfg(feature = "file-input")]
         if element.name.local == local_name!("input") && matches!(element_type, Some("file")) {
-            // If there are no selected files, then create an entry with name and a new File object with an empty name, application/octet-stream as type, and an empty body, and append it to entry list.
+            // If there are no selected files, then create an entry with name and a new File object
+            // with an empty name, application/octet-stream as type, and an empty body, and append
+            // it to entry list.
             let Some(files) = element.file_data() else {
                 create_entry(name, EntryValue::EmptyFile);
                 continue;
@@ -296,7 +301,8 @@ fn construct_entry_list(doc: &BaseDocument, form_id: NodeId, submitter_id: NodeI
             if files.is_empty() {
                 create_entry(name, EntryValue::EmptyFile);
             }
-            // Otherwise, for each file in selected files, create an entry with name and a File object representing the file, and append it to entry list.
+            // Otherwise, for each file in selected files, create an entry with name and a File
+            // object representing the file, and append it to entry list.
             else {
                 for path_buf in files.iter() {
                     create_entry(name, path_buf.clone().into());
@@ -304,7 +310,8 @@ fn construct_entry_list(doc: &BaseDocument, form_id: NodeId, submitter_id: NodeI
             }
             continue;
         }
-        //Otherwise, if the field element is an input element whose type attribute is in the Hidden state and name is an ASCII case-insensitive match for "_charset_":
+        // Otherwise, if the field element is an input element whose type attribute is in the Hidden
+        // state and name is an ASCII case-insensitive match for "_charset_":
         if element.name.local == local_name!("input")
             && element_type == Some("hidden")
             && name.eq_ignore_ascii_case("_charset_")
@@ -314,7 +321,8 @@ fn construct_entry_list(doc: &BaseDocument, form_id: NodeId, submitter_id: NodeI
             // Create an entry with name and charset, and append it to entry list.
             create_entry(name, charset.into());
         }
-        // Otherwise, create an entry with name and the value of the field element, and append it to entry list.
+        // Otherwise, create an entry with name and the value of the field element, and append it to
+        // entry list.
         else if let Some(text) = element.text_input_data() {
             create_entry(name, text.editor.text().to_string().as_str().into());
         } else if let Some(value) = element.attr(local_name!("value")) {

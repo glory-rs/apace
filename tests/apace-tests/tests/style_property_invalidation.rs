@@ -11,11 +11,11 @@
 //! the stale bit, the root was never marked dirty, and the style traversal
 //! was skipped entirely.
 
-use apace_dom::CopyStyleGetters;
-use apace_dom::{BaseDocument, DocumentConfig};
+use std::sync::Arc;
+
+use apace_dom::{BaseDocument, CopyStyleGetters, DocumentConfig};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 const HTML: &str = r#"<!DOCTYPE html>
 <html><head><style>

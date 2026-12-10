@@ -1,5 +1,6 @@
+use std::f64::consts::{FRAC_PI_2, PI};
+
 use kurbo::{Arc, BezPath, Insets, PathEl, Point, Rect, Shape as _, Vec2};
-use std::{f64::consts::FRAC_PI_2, f64::consts::PI};
 
 use super::non_uniform_radii::NonUniformRoundedRectRadii;
 use super::{Corner, CssBoxKind, Direction, Edge, add_insets, get_corner_insets};
@@ -27,7 +28,6 @@ use super::{Corner, CssBoxKind, Direction, Edge, add_insets, get_corner_insets};
 ///    |                                                        |
 ///    *--------------------------------------------------------*
 /// ```
-///
 #[derive(Debug, Clone)]
 pub struct CssBox {
     pub border_box: Rect,
@@ -54,8 +54,8 @@ impl CssBox {
         let content_box = padding_box - padding;
         let outline_box = border_box.inset(outline_width);
 
-        // Correct the border radii if they are too big if two border radii would intersect, then we need to shrink
-        // ALL border radii by the same factor such that they do not
+        // Correct the border radii if they are too big if two border radii would intersect, then we
+        // need to shrink ALL border radii by the same factor such that they do not
         let top_overlap_factor =
             border_box.width() / (border_radii.top_left.x + border_radii.top_right.x);
         let bottom_overlap_factor =
@@ -96,7 +96,10 @@ impl CssBox {
     /// - jumping to the next outer arc (completing the edge with the previous)
     /// - drawing an inner arc
     pub fn border_edge_shape(&self, edge: Edge) -> BezPath {
-        use {Corner::*, CssBoxKind::*, Direction::*, Edge::*};
+        use Corner::*;
+        use CssBoxKind::*;
+        use Direction::*;
+        use Edge::*;
 
         let mut path = BezPath::new();
 
@@ -309,7 +312,7 @@ impl CssBox {
             path.extend(elements);
         }
 
-        for corner in [/*TopLeft, */ BottomLeft, BottomRight, TopRight] {
+        for corner in [/* TopLeft, */ BottomLeft, BottomRight, TopRight] {
             if self.is_sharp(corner, CssBoxKind::BorderBox) {
                 path.insert_point(self.corner(corner, CssBoxKind::BorderBox));
             } else {
@@ -409,7 +412,8 @@ impl CssBox {
     /// the corner between the side changes color in the middle. We draw these as separate shapes
     /// and thus need to to get the arc up to the "middle point".
     ///
-    /// The angle at which the color changes depends on the ratio of the border widths and radii of the corner
+    /// The angle at which the color changes depends on the ratio of the border widths and radii of
+    /// the corner
     fn partial_corner_arc(
         &self,
         corner: Corner,
@@ -531,7 +535,8 @@ impl CssBox {
     /// the corner with its axes transposed. Returning the raw radii avoids the
     /// round-trip entirely.
     fn ellipse(&self, corner: Corner, side: CssBoxKind) -> (Point, Vec2) {
-        use {Corner::*, CssBoxKind::*};
+        use Corner::*;
+        use CssBoxKind::*;
         let CssBox {
             border_box,
             padding_width,
@@ -618,39 +623,37 @@ fn start_angle(bt_width: f64, br_width: f64, radii: Vec2) -> f64 {
     let w = bt_width / br_width;
     let x = radii.y / (w * radii.x);
 
-    /*
-    Any point on an ellipse is given by:
-    x = a cos(t)
-    y = b sin(t)
-
-    The equation of the border intersect is:
-    y = w (x - a) + b
-
-    where w is the ratio of the width to the height of the border
-    and b is the y intercept of the border
-    and x is the x intercept of the border
-
-    This formula is the result of solving the system of equations:
-    x = a cos(t)
-    y = b sin(t)
-    y = w (x - a) + b
-
-    b/(w*a) = (cos(t) - 1)/(sin(t) - 1)
-
-    Substituting s = tan(t/2) turns this into the quadratic
-
-        (k - 2) s² - 2k s + k = 0     where k = b/(w*a) = x
-
-    whose relevant root can be written (after rationalising to remove the
-    catastrophic cancellation / removable singularity the naive quadratic
-    formula has at k == 2) as:
-
-        s = √k / (√k + √2)
-
-    This form is well behaved for all k >= 0 (in particular around k == 2,
-    which occurs for perfectly ordinary elliptical corners, e.g. a 80px/30px
-    radius with 40px/10px border widths), always yielding t in [0, π/2).
-    */
+    // Any point on an ellipse is given by:
+    // x = a cos(t)
+    // y = b sin(t)
+    //
+    // The equation of the border intersect is:
+    // y = w (x - a) + b
+    //
+    // where w is the ratio of the width to the height of the border
+    // and b is the y intercept of the border
+    // and x is the x intercept of the border
+    //
+    // This formula is the result of solving the system of equations:
+    // x = a cos(t)
+    // y = b sin(t)
+    // y = w (x - a) + b
+    //
+    // b/(w*a) = (cos(t) - 1)/(sin(t) - 1)
+    //
+    // Substituting s = tan(t/2) turns this into the quadratic
+    //
+    // (k - 2) s² - 2k s + k = 0     where k = b/(w*a) = x
+    //
+    // whose relevant root can be written (after rationalising to remove the
+    // catastrophic cancellation / removable singularity the naive quadratic
+    // formula has at k == 2) as:
+    //
+    // s = √k / (√k + √2)
+    //
+    // This form is well behaved for all k >= 0 (in particular around k == 2,
+    // which occurs for perfectly ordinary elliptical corners, e.g. a 80px/30px
+    // radius with 40px/10px border widths), always yielding t in [0, π/2).
 
     use std::f64::consts::SQRT_2;
     let sqrt_x = x.sqrt();

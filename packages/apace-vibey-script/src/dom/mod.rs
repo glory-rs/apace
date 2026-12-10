@@ -61,8 +61,9 @@ pub(crate) fn this_node_id(this: &JsValue) -> JsResult<NodeId> {
 
 /// Get (or create) the unique JS wrapper object for a DOM node.
 ///
-/// Wrappers are cached in [`RuntimeState::node_wrappers`](crate::state::RuntimeState::node_wrappers)
-/// so that object identity (`===`) and expando properties behave as scripts expect.
+/// Wrappers are cached in
+/// [`RuntimeState::node_wrappers`](crate::state::RuntimeState::node_wrappers) so that object
+/// identity (`===`) and expando properties behave as scripts expect.
 pub(crate) fn node_wrapper(ctx: &DomCtx, node_id: NodeId, context: &mut Context) -> JsObject {
     if let Some(wrapper) = ctx.state.borrow().node_wrappers.get(&node_id) {
         return wrapper.clone();

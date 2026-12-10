@@ -1,6 +1,6 @@
-use apace_traits::node_id::NodeId;
 use std::cmp::Ordering;
 
+use apace_traits::node_id::NodeId;
 use style::dom::TNode as _;
 
 use crate::{BaseDocument, Node};
@@ -106,7 +106,7 @@ impl BaseDocument {
     }
 
     /// If the node is non-anonymous then returns the node's id
-    /// Else find's the first non-anonymous ancester of the node
+    /// Else find the first non-anonymous ancestor of the node
     pub fn non_anon_ancestor_if_anon(&self, mut node_id: NodeId) -> NodeId {
         loop {
             let node = &self.nodes[node_id];
@@ -379,7 +379,8 @@ impl BaseDocument {
         start_node: NodeId,
         end_node: NodeId,
     ) -> Vec<NodeId> {
-        // Resolve nodes: for anonymous blocks, get (parent_id, Some(anon_id)); for regular, (node_id, None)
+        // Resolve nodes: for anonymous blocks, get (parent_id, Some(anon_id)); for regular,
+        // (node_id, None)
         let (start_anchor, start_anon) = self.resolve_for_traversal(start_node);
         let (end_anchor, end_anon) = self.resolve_for_traversal(end_node);
 
@@ -411,7 +412,8 @@ impl BaseDocument {
                             // Same parent: stop at last_anon
                             last_anon
                         } else {
-                            // Different parents: stop at last_anchor (which is a child of first_anchor)
+                            // Different parents: stop at last_anchor (which is a child of
+                            // first_anchor)
                             Some(last_anchor)
                         };
                         self.collect_layout_children_inline_roots(
@@ -434,7 +436,8 @@ impl BaseDocument {
             if found_first {
                 if node_id == last_anchor {
                     if let Some(anon_id) = last_anon {
-                        // Last is anonymous: collect up to anon_id (exclusive), then include anon_id
+                        // Last is anonymous: collect up to anon_id (exclusive), then include
+                        // anon_id
                         self.collect_layout_children_inline_roots(
                             node_id,
                             None,
@@ -446,7 +449,8 @@ impl BaseDocument {
                             result.push(anon_id);
                         }
                     } else {
-                        // Last is regular: include it if it's an inline root and not already collected
+                        // Last is regular: include it if it's an inline root and not already
+                        // collected
                         let node = &self.nodes[node_id];
                         if node.flags.is_inline_root() && !result.contains(&node_id) {
                             result.push(node_id);
@@ -459,8 +463,9 @@ impl BaseDocument {
                 if node.flags.is_inline_root() && !result.contains(&node_id) {
                     result.push(node_id);
                 } else {
-                    // For non-inline-root nodes, collect any inline roots from their layout_children
-                    // This handles intermediate block containers with anonymous block children
+                    // For non-inline-root nodes, collect any inline roots from their
+                    // layout_children This handles intermediate block containers with anonymous
+                    // block children
                     self.collect_layout_children_inline_roots(
                         node_id,
                         None,
@@ -543,7 +548,8 @@ impl BaseDocument {
 
     /// Collect inline roots from a parent's layout_children.
     /// - `from`: If Some, start collecting from this node; if None, start from beginning
-    /// - `until`: If Some, stop when we reach this node OR a node that contains it; if None, collect to end
+    /// - `until`: If Some, stop when we reach this node OR a node that contains it; if None,
+    ///   collect to end
     fn collect_layout_children_inline_roots(
         &self,
         parent_id: NodeId,
@@ -563,7 +569,8 @@ impl BaseDocument {
                 collecting = true;
             }
             if collecting {
-                // Stop without adding if this child contains the 'until' node (it will be processed later)
+                // Stop without adding if this child contains the 'until' node (it will be processed
+                // later)
                 if let Some(until_id) = until {
                     if self.is_ancestor_of(child_id, until_id) {
                         break;
@@ -577,7 +584,8 @@ impl BaseDocument {
                 if child.flags.is_inline_root() {
                     result.push(child_id);
                 } else {
-                    // For non-inline-root children (block containers), recursively collect their inline roots
+                    // For non-inline-root children (block containers), recursively collect their
+                    // inline roots
                     self.collect_all_inline_roots_in_subtree(child_id, result);
                 }
             }

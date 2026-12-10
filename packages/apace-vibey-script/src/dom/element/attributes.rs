@@ -1,11 +1,11 @@
 //! Element attributes and reflected HTML attributes.
 
-use crate::dom::{define_value, js_str, to_rust_string};
-use crate::dom::{dom_ctx, this_node_id};
-use crate::state::DomCtx;
 use apace_dom::{LocalName, NodeId, QualName};
 use boa_engine::object::JsObject;
 use boa_engine::{Context, JsResult, JsValue};
+
+use crate::dom::{define_value, dom_ctx, js_str, this_node_id, to_rust_string};
+use crate::state::DomCtx;
 
 /// Construct a `QualName` for an attribute (no namespace)
 pub(crate) fn attr_name(local: &str) -> QualName {

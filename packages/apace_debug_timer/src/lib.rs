@@ -1,6 +1,6 @@
 #[cfg(feature = "enable")]
 mod real_apace_debug_timer {
-    use std::io::{stdout, Write};
+    use std::io::{Write, stdout};
     use std::time::{Duration, Instant};
 
     const SECOND: Duration = Duration::from_secs(1);

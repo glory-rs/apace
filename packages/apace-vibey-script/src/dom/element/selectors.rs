@@ -1,12 +1,12 @@
 //! Scoped element selector queries and descendant collections.
 
-use crate::dom::{dom_ctx, this_node_id};
-use crate::dom::{node_wrapper, to_rust_string};
 use boa_engine::{Context, JsResult, JsValue};
+
+use crate::dom::{dom_ctx, node_wrapper, this_node_id, to_rust_string};
 
 // === Scoped selector queries ===
 
-/// A `DOMException` for an unparseable selector, per the spec for
+/// A `DOMException` for an unparsable selector, per the spec for
 /// `querySelector`/`matches`/`closest` and friends
 fn invalid_selector_error(context: &mut Context, selector: &str) -> boa_engine::JsError {
     crate::dom::dom_exception(

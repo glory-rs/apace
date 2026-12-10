@@ -13,17 +13,16 @@
 //! originating element), whose id is stable across box-tree reconstruction.
 //! State referencing genuinely removed DOM nodes is cleared.
 
+use std::sync::Arc;
+
 use apace_dom::{Document, DocumentConfig};
 use apace_html::{HtmlDocument, HtmlProvider};
-use apace_traits::{
-    events::{
-        ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
-    },
-    shell::{ColorScheme, Viewport},
+use apace_traits::events::{
+    ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point, PointerCoords,
+    PointerDetails, UiEvent,
 };
+use apace_traits::shell::{ColorScheme, Viewport};
 use markup5ever::{QualName, local_name, ns};
-use std::sync::Arc;
 
 fn pointer_event(x: f32, y: f32, buttons: MouseEventButtons) -> ApacePointerEvent {
     ApacePointerEvent {

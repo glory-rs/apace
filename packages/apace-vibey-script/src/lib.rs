@@ -1,8 +1,8 @@
 //! JavaScript execution on top of Apace
 //!
-//! This crate implements a [`ScriptDocument`]: a wrapper around a [`BaseDocument`](apace_dom::BaseDocument)
-//! which can execute the JavaScript contained in (or referenced by) the document's `<script>` tags
-//! using the [Boa](https://boajs.dev) JavaScript engine, and which exposes JavaScript DOM APIs
+//! This crate implements a [`ScriptDocument`]: a wrapper around a
+//! [`BaseDocument`](apace_dom::BaseDocument) which can execute the JavaScript contained in (or
+//! referenced by) the document's `<script>` tags using the [Boa](https://boajs.dev) JavaScript engine, and which exposes JavaScript DOM APIs
 //! (`document`, elements, events, timers, etc) backed by `apace-dom` to the scripts it runs.
 //!
 //! It is capable of running real-world JavaScript frameworks such as [Preact](https://preactjs.com/).
@@ -10,8 +10,8 @@
 //! ### Example
 //!
 //! ```rust
-//! use apace_vibey_script::ScriptDocument;
 //! use apace_dom::DocumentConfig;
+//! use apace_vibey_script::ScriptDocument;
 //!
 //! let mut doc = ScriptDocument::from_html(
 //!     r#"

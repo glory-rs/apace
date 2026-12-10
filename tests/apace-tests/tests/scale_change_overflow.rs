@@ -3,10 +3,11 @@
 //! contexts whose text it reshapes. Otherwise the painter culls content of
 //! text-free boxes by their overflow at the previous scale.
 
+use std::sync::Arc;
+
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 /// A zero-height box holding a 600px child, resolved at scale 1, then moved
 /// to scale 1.5.

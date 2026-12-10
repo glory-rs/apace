@@ -2,6 +2,8 @@
 //! fires out/leave events, and a sub-document's hover ends when the pointer
 //! leaves its host.
 
+use std::sync::{Arc, Mutex};
+
 use apace_dom::{
     BaseDocument, DocumentConfig, EventDriver, LocalName, NodeId, NoopEventHandler, PlainDocument,
     QualName, UserAgentStylesheet, ns,
@@ -12,7 +14,6 @@ use apace_traits::events::{ApacePointerId, MouseEventButton, MouseEventButtons, 
 use apace_traits::shell::ShellProvider;
 use cursor_icon::CursorIcon;
 use keyboard_types::Modifiers;
-use std::sync::{Arc, Mutex};
 
 fn mouse_event(x: f32, y: f32) -> apace_traits::events::ApacePointerEvent {
     pointer_event(

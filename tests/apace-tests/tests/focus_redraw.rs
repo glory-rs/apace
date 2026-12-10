@@ -4,17 +4,14 @@
 //! previous focus styling stays on screen until an unrelated event brings a
 //! redraw along.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use apace_dom::{Document, DocumentConfig, NodeId};
 use apace_html::{HtmlDocument, HtmlProvider};
-use apace_traits::{
-    events::{ApaceKeyEvent, KeyState, UiEvent},
-    shell::{ColorScheme, ShellProvider, Viewport},
-};
+use apace_traits::events::{ApaceKeyEvent, KeyState, UiEvent};
+use apace_traits::shell::{ColorScheme, ShellProvider, Viewport};
 use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
-};
 
 #[derive(Default)]
 struct RecordingShell {

@@ -1,12 +1,13 @@
-use crate::events::focus::generate_focus_events;
-use crate::{BaseDocument, node::GeneratedTextInputEvent, util::ACTION_MOD};
+use apace_traits::SmolStr;
+use apace_traits::events::{ApaceInputEvent, ApaceKeyEvent, DomEvent, DomEventData};
 use apace_traits::node_id::NodeId;
-use apace_traits::{
-    SmolStr,
-    events::{ApaceInputEvent, ApaceKeyEvent, DomEvent, DomEventData},
-};
 use keyboard_types::{Key, Modifiers, NamedKey};
 use markup5ever::local_name;
+
+use crate::BaseDocument;
+use crate::events::focus::generate_focus_events;
+use crate::node::GeneratedTextInputEvent;
+use crate::util::ACTION_MOD;
 
 pub(super) enum KeyboardOrTextInputEvent {
     KeyPress(ApaceKeyEvent),

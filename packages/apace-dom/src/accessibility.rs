@@ -1,9 +1,10 @@
-use crate::{
-    BaseDocument, ElementData, Node as ApaceDomNode, NodeData, NodeId as ApaceDomNodeId, local_name,
-};
 use accesskit::{Node as AccessKitNode, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
 use style::properties::longhands::visibility;
 use stylo_takia::CopyStyleGetters;
+
+use crate::{
+    BaseDocument, ElementData, Node as ApaceDomNode, NodeData, NodeId as ApaceDomNodeId, local_name,
+};
 
 impl BaseDocument {
     pub fn build_accessibility_tree(&self) -> TreeUpdate {

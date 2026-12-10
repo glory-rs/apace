@@ -6,10 +6,11 @@
 //! which swallowed element children into a parley inline layout as zero-sized
 //! out-of-flow boxes.
 
+use std::sync::Arc;
+
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn layout_doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(

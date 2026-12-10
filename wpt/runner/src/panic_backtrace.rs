@@ -1,5 +1,6 @@
 use std::backtrace::{Backtrace, BacktraceStatus};
-use std::{cell::Cell, panic::PanicHookInfo};
+use std::cell::Cell;
+use std::panic::PanicHookInfo;
 
 thread_local! {
     static STASHED_PANIC_INFO: Cell<Option<StashedPanicInfo>> = const { Cell::new(None) };

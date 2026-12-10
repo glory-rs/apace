@@ -2,13 +2,13 @@
 //!
 //! [`Harness`] wraps any [`apace_dom::Document`] and provides:
 //!
-//! - Document construction helpers with sensible, deterministic defaults
-//!   ([`Harness::from_html`] for HTML documents)
+//! - Document construction helpers with sensible, deterministic defaults ([`Harness::from_html`]
+//!   for HTML documents)
 //! - A [`pump`](Harness::pump)/[`tick`](Harness::tick) loop that polls pending async work and
 //!   resolves style/layout with a controlled animation clock
 //! - DOM inspection helpers (selectors, layout rects, hit-testing, tree dumps)
-//! - Programmatic input synthesis (clicks, taps, drags, wheel, keyboard, IME) that routes
-//!   through the real event-dispatch pipeline, without requiring a window
+//! - Programmatic input synthesis (clicks, taps, drags, wheel, keyboard, IME) that routes through
+//!   the real event-dispatch pipeline, without requiring a window
 //!
 //! No window, GPU, or compositor is required, so tests run headless.
 

@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use crate::WindowRenderer;
-use apace_dom::DocumentConfig;
+use apace_dom::{DocumentConfig, UserAgentStylesheet};
 use apace_html::HtmlDocument;
 use apace_net::Provider;
 use apace_shell::{ApaceApplication, ApaceShellEvent, ApaceShellProxy, View, WindowConfig};
@@ -15,9 +14,8 @@ use wingy::keyboard::{KeyCode, PhysicalKey};
 use wingy::platform::macos::ApplicationHandlerExtMacOS;
 use wingy::window::{Theme, WindowId};
 
-use crate::fetch;
 use crate::markdown::{markdown_stylesheets, markdown_to_html};
-use apace_dom::UserAgentStylesheet;
+use crate::{WindowRenderer, fetch};
 
 pub struct ReadmeEvent;
 

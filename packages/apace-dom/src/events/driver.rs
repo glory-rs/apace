@@ -1,11 +1,13 @@
-use crate::Document;
+use std::collections::VecDeque;
+
 use apace_traits::events::{
     ApacePointerEvent, ApacePointerId, DomEvent, DomEventData, EventState, Point, PointerCoords,
     UiEvent,
 };
 use apace_traits::node_id::NodeId;
 use keyboard_types::{Key, Modifiers, NamedKey};
-use std::collections::VecDeque;
+
+use crate::Document;
 
 pub trait EventHandler {
     fn handle_event(

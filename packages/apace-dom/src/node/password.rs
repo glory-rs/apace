@@ -1,8 +1,9 @@
 //! Password display indices are separate from the editable UTF-8 buffer.
 //! Never shape the raw value for painting, pointer navigation or scrolling.
-use super::TextBrush;
 use icu_segmenter::GraphemeClusterSegmenter;
 use parley::{FontContext, LayoutContext, PlainEditor};
+
+use super::TextBrush;
 
 pub(super) struct Password {
     pub editor: Box<PlainEditor<TextBrush>>,
@@ -136,13 +137,15 @@ impl Password {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::node::TextInputData;
-    use crate::util::ACTION_MOD;
+    use std::sync::Mutex;
+
     use apace_traits::events::{ApaceImeEvent, ApaceKeyEvent, KeyState};
     use apace_traits::shell::{ClipboardError, ShellProvider};
     use keyboard_types::{Code, Key, Location, Modifiers, NamedKey};
-    use std::sync::Mutex;
+
+    use super::*;
+    use crate::node::TextInputData;
+    use crate::util::ACTION_MOD;
 
     #[derive(Default)]
     struct Clipboard(Mutex<String>);
@@ -201,14 +204,14 @@ mod tests {
             "a🙂e\u{301}👨‍👩‍👧‍👦z",
             "אבג",
         ] {
-            let (input, _, _) = input(text);
+            let (input, ..) = input(text);
             let count = GraphemeClusterSegmenter::new().segment_str(text).count() - 1;
             assert_eq!(input.editor.raw_text(), text);
             assert_eq!(input.display_editor().raw_text(), "•".repeat(count));
             assert!(input.display_editor().try_layout().is_some());
         }
-        let (wide, _, _) = input("WWWWWWWW");
-        let (narrow, _, _) = input("iiiiiiii");
+        let (wide, ..) = input("WWWWWWWW");
+        let (narrow, ..) = input("iiiiiiii");
         assert_ne!(
             wide.editor.try_layout().unwrap().full_width(),
             narrow.editor.try_layout().unwrap().full_width()

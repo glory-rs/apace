@@ -9,16 +9,15 @@
 //! hover is additionally re-resolved against fresh layout at the end of each
 //! `resolve` pass so that layout shifts under a stationary pointer update it.
 
+use std::sync::Arc;
+
 use apace_dom::{Document, DocumentConfig, NodeId};
 use apace_html::{HtmlDocument, HtmlProvider};
-use apace_traits::{
-    events::{
-        ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
-    },
-    shell::{ColorScheme, Viewport},
+use apace_traits::events::{
+    ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point, PointerCoords,
+    PointerDetails, UiEvent,
 };
-use std::sync::Arc;
+use apace_traits::shell::{ColorScheme, Viewport};
 
 fn make_doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(

@@ -1,11 +1,12 @@
-use super::ElementCx;
-use super::background::get_cyclic;
-use crate::color::{Color, ToColorColor as _};
 use anyrender::PaintScene;
 use apace_dom::CopyStyleGetters;
 use kurbo::{Rect, Vec2};
 use peniko::{Compose, Fill, Mix};
 use style::properties::generated::longhands::background_clip::single_value::computed_value::T as BackgroundClip;
+
+use super::ElementCx;
+use super::background::get_cyclic;
+use crate::color::{Color, ToColorColor as _};
 
 impl ElementCx<'_, '_> {
     pub(super) fn draw_outset_box_shadow(&self, scene: &mut impl PaintScene) {

@@ -1,13 +1,14 @@
-use crate::{ApaceShellEvent, event::ApaceShellProxy};
+use std::sync::Arc;
+
 use accesskit::Rect;
 use apace_accesskit::{Adapter, EventHandler, WindowEvent as AccessKitEvent};
 use apace_dom::BaseDocument;
-use std::sync::Arc;
-use wingy::{
-    event::WindowEvent,
-    raw_window_handle::HasWindowHandle,
-    window::{Window, WindowId},
-};
+use wingy::event::WindowEvent;
+use wingy::raw_window_handle::HasWindowHandle;
+use wingy::window::{Window, WindowId};
+
+use crate::ApaceShellEvent;
+use crate::event::ApaceShellProxy;
 
 /// State of the accessibility node tree and platform adapter.
 pub struct AccessibilityState {

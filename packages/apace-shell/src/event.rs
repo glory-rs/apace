@@ -1,12 +1,14 @@
-use apace_traits::navigation::NavigationOptions;
-use apace_traits::net::NetWaker;
-use futures_util::task::ArcWake;
+use std::any::Any;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::{any::Any, sync::Arc};
-use wingy::{event_loop::EventLoopProxy, window::WindowId};
 
 #[cfg(feature = "accessibility")]
 use apace_accesskit::WindowEvent as AccessKitEvent;
+use apace_traits::navigation::NavigationOptions;
+use apace_traits::net::NetWaker;
+use futures_util::task::ArcWake;
+use wingy::event_loop::EventLoopProxy;
+use wingy::window::WindowId;
 
 #[derive(Debug, Clone)]
 pub enum ApaceShellEvent {
@@ -44,7 +46,7 @@ pub enum ApaceShellEvent {
         data: Arc<AccessKitEvent>,
     },
 
-    /// An arbitary event from the Apace embedder
+    /// An arbitrary event from the Apace embedder
     Embedder(Arc<dyn Any + Send + Sync>),
 
     /// Navigate to another URL (triggered by e.g. clicking a link)
@@ -110,7 +112,8 @@ impl NetWaker for ApaceShellProxy {
 
 /// Create a waker that will send a poll event to the event loop.
 ///
-/// This lets the VirtualDom "come up for air" and process events while the main thread is blocked by the WebView.
+/// This lets the VirtualDom "come up for air" and process events while the main thread is blocked
+/// by the WebView.
 ///
 /// All other IO lives in the Tokio runtime,
 pub fn create_waker(proxy: &ApaceShellProxy, id: WindowId) -> std::task::Waker {

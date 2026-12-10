@@ -1,11 +1,11 @@
-use super::ElementCx;
-use crate::color::{Color, ToColorColor as _};
 use anyrender::PaintScene;
-use apace_dom::CopyStyleGetters;
-use apace_dom::local_name;
+use apace_dom::{CopyStyleGetters, local_name};
 use kurbo::{Affine, BezPath, Cap, Circle, Join, Point, RoundedRect, Stroke, Vec2};
 use peniko::Fill;
 use style::dom::TElement as _;
+
+use super::ElementCx;
+use crate::color::{Color, ToColorColor as _};
 
 impl ElementCx<'_, '_> {
     pub(super) fn draw_input(&self, scene: &mut impl PaintScene) {
@@ -65,7 +65,7 @@ fn draw_checkbox(
 ) {
     if checked || indeterminate {
         scene.fill(Fill::NonZero, transform, accent_color, None, &frame);
-        //Tick code derived from masonry
+        // Tick code derived from masonry
         let mut path = BezPath::new();
         if indeterminate {
             path.move_to((3.0, 8.0));

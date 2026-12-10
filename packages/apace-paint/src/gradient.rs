@@ -1,30 +1,23 @@
-use crate::color::{Color, ToColorColor};
 use color::DynamicColor;
 use kurbo::{self, Affine, Point, Rect, Vec2};
 use peniko::{self, ColorStop, Gradient, LinearGradientPosition, SweepGradientPosition};
+use style::OwnedSlice;
 use style::color::AbsoluteColor;
-use style::{
-    OwnedSlice,
-    values::{
-        computed::{
-            Angle, AngleOrPercentage, CSSPixelLength, Gradient as StyloGradient, LengthPercentage,
-            LineDirection, Percentage,
-        },
-        generics::{
-            NonNegative,
-            color::GenericColor,
-            image::{
-                EndingShape, GenericCircle, GenericEllipse, GenericEndingShape, GenericGradient,
-                GenericGradientItem, GradientFlags, ShapeExtent,
-            },
-            position::GenericPosition,
-        },
-        specified::{
-            percentage::ToPercentage,
-            position::{HorizontalPositionKeyword, VerticalPositionKeyword},
-        },
-    },
+use style::values::computed::{
+    Angle, AngleOrPercentage, CSSPixelLength, Gradient as StyloGradient, LengthPercentage,
+    LineDirection, Percentage,
 };
+use style::values::generics::NonNegative;
+use style::values::generics::color::GenericColor;
+use style::values::generics::image::{
+    EndingShape, GenericCircle, GenericEllipse, GenericEndingShape, GenericGradient,
+    GenericGradientItem, GradientFlags, ShapeExtent,
+};
+use style::values::generics::position::GenericPosition;
+use style::values::specified::percentage::ToPercentage;
+use style::values::specified::position::{HorizontalPositionKeyword, VerticalPositionKeyword};
+
+use crate::color::{Color, ToColorColor};
 
 type GradientItem<T> = GenericGradientItem<GenericColor<Percentage>, T>;
 type LinearGradient<'a> = (

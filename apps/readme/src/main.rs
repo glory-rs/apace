@@ -1,8 +1,9 @@
 mod readme_application;
 
 mod markdown {
-    use apace_dom::UserAgentStylesheet;
     use std::sync::LazyLock;
+
+    use apace_dom::UserAgentStylesheet;
 
     const GITHUB_MD_STYLES: &str = include_str!("../assets/github-markdown.css");
     const APACE_MD_STYLES: &str = include_str!("../assets/apace-markdown-overrides.css");
@@ -29,6 +30,11 @@ mod markdown {
     pub(crate) use pulldown_cmark::*;
 }
 
+use std::env::current_dir;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
 #[cfg(feature = "skia")]
 use anyrender_skia::SkiaWindowRenderer as WindowRenderer;
 #[cfg(feature = "skia-pixels")]
@@ -41,22 +47,15 @@ use anyrender_vello::VelloWindowRenderer as WindowRenderer;
 use anyrender_vello_cpu::VelloCpuWindowRenderer as WindowRenderer;
 #[cfg(feature = "hybrid")]
 use anyrender_vello_hybrid::VelloHybridWindowRenderer as WindowRenderer;
-
-use apace_dom::DocumentConfig;
-use apace_dom::UserAgentStylesheet;
+use apace_dom::{DocumentConfig, UserAgentStylesheet};
 use apace_html::HtmlDocument;
 use apace_net::Provider;
+use apace_shell::{ApaceShellEvent, ApaceShellProxy, WindowConfig, create_default_event_loop};
 use apace_traits::navigation::{NavigationOptions, NavigationProvider};
 use apace_traits::net::Request;
 use markdown::{markdown_stylesheets, markdown_to_html};
 use notify::{Error as NotifyError, Event as NotifyEvent, RecursiveMode, Watcher as _};
 use readme_application::{ReadmeApplication, ReadmeEvent};
-
-use apace_shell::{ApaceShellEvent, ApaceShellProxy, WindowConfig, create_default_event_loop};
-use std::env::current_dir;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use tokio::sync::oneshot;
 use url::Url;
 use wingy::window::WindowAttributes;
@@ -155,8 +154,8 @@ fn main() {
         // below will be monitored for changes.
         watcher.watch(&path, RecursiveMode::NonRecursive).unwrap();
 
-        // Leak watcher to ensure it continues watching. Leaking is unproblematic here as we only create
-        // one and we want it to last the entire duration of the program
+        // Leak watcher to ensure it continues watching. Leaking is unproblematic here as we only
+        // create one and we want it to last the entire duration of the program
         Box::leak(Box::new(watcher));
     }
 

@@ -1,30 +1,33 @@
+use std::cell::Cell;
+use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+
 use apace_traits::node_id::NodeId;
 use cssparser::Parser;
 use kurbo::{Affine, Rect as KurboRect};
 use linebender_resource_handle::Blob;
 use markup5ever::{LocalName, QualName, local_name};
 use selectors::matching::{ElementSelectorFlags, QuirksMode};
-use std::cell::Cell;
-use std::str::FromStr;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use style::Atom;
 use style::parser::ParserContext;
-use style::properties::{Importance, PropertyDeclaration, PropertyId, SourcePropertyDeclaration};
-use style::stylesheets::{DocumentStyleSheet, Origin, UrlExtraData};
-use style::values::computed::Display as StyloDisplay;
-use style::{
-    properties::{PropertyDeclarationBlock, parse_style_attribute},
-    servo_arc::Arc as ServoArc,
-    shared_lock::{Locked, SharedRwLock},
-    stylesheets::CssRuleType,
+use style::properties::{
+    Importance, PropertyDeclaration, PropertyDeclarationBlock, PropertyId,
+    SourcePropertyDeclaration, parse_style_attribute,
 };
+use style::servo_arc::Arc as ServoArc;
+use style::shared_lock::{Locked, SharedRwLock};
+use style::stylesheets::{CssRuleType, DocumentStyleSheet, Origin, UrlExtraData};
+use style::values::computed::Display as StyloDisplay;
 use style_dom::ElementState;
 use style_traits::ParsingMode;
-use takia::{Cache, prelude::Layout};
+use takia::Cache;
+use takia::prelude::Layout;
 use thin_vec::ThinVec;
 use url::Url;
 
+#[cfg(feature = "custom-widget")]
+use super::custom_widget::CustomWidgetData;
 use super::stylo_data::StyloData;
 #[cfg(feature = "svg")]
 use super::svg::SvgImageData;
@@ -32,9 +35,6 @@ use super::{Attribute, Attributes};
 use crate::Document;
 use crate::layout::table::TableContext;
 use crate::node::{TextBrush, TextInputData, TextLayout};
-
-#[cfg(feature = "custom-widget")]
-use super::custom_widget::CustomWidgetData;
 
 macro_rules! local_names {
     ($($name:tt),+) => {
@@ -687,10 +687,11 @@ impl ElementData {
                 && match tabindex {
                     Some(index) => index >= 0,
                     None => {
-                        // Some focusable HTML elements have a default tabindex value of 0 set under the hood by the user agent.
-                        // These elements are:
+                        // Some focusable HTML elements have a default tabindex value of 0 set under
+                        // the hood by the user agent. These elements are:
                         //   - <a> or <area> with href attribute
-                        //   - <button>, <frame>, <iframe>, <input>, <object>, <select>, <textarea>, and SVG <a> element
+                        //   - <button>, <frame>, <iframe>, <input>, <object>, <select>, <textarea>,
+                        //     and SVG <a> element
                         //   - <summary> element that provides summary for a <details> element.
 
                         if [local_name!("a"), local_name!("area")].contains(&self.name.local) {
@@ -736,10 +737,12 @@ impl ElementData {
             Some(CssRuleType::Style),
             ParsingMode::DEFAULT,
             QuirksMode::NoQuirks,
-            /* namespaces = */ Default::default(),
+            // namespaces =
+            Default::default(),
             None,
             None,
-            /* attr_taint = */ Default::default(),
+            // attr_taint =
+            Default::default(),
         );
 
         let Ok(property_id) = PropertyId::parse(name, &context) else {
@@ -803,10 +806,12 @@ impl ElementData {
             Some(CssRuleType::Style),
             ParsingMode::DEFAULT,
             QuirksMode::NoQuirks,
-            /* namespaces = */ Default::default(),
+            // namespaces =
+            Default::default(),
             None,
             None,
-            /* attr_taint = */ Default::default(),
+            // attr_taint =
+            Default::default(),
         );
         let Ok(property_id) = PropertyId::parse(name, &context) else {
             #[cfg(feature = "tracing")]
@@ -969,15 +974,15 @@ pub struct ListItemLayout {
     pub position: ListItemLayoutPosition,
 }
 
-//We seperate chars from strings in order to optimise rendering - ie not needing to
-//construct a whole parley layout for simple char markers
+// We separate chars from strings in order to optimise rendering - ie not needing to
+// construct a whole parley layout for simple char markers
 #[derive(Debug, PartialEq, Clone)]
 pub enum Marker {
     Char(char),
     String(String),
 }
 
-//Value depends on list-style-position, determining whether a seperate layout is created for it
+// Value depends on list-style-position, determining whether a separate layout is created for it
 #[derive(Clone)]
 pub enum ListItemLayoutPosition {
     Inside,
@@ -1020,8 +1025,9 @@ pub use file_data::FileData;
 
 #[cfg(test)]
 mod tests {
-    use super::TextInputData;
     use parley::{FontContext, LayoutContext};
+
+    use super::TextInputData;
 
     /// Build a [`TextInputData`] with the given text laid out at scale 1.0.
     fn make_input(is_multiline: bool, text: &str) -> TextInputData {

@@ -1,12 +1,12 @@
-use crate::{HtmlParserProvider, UserAgentStylesheet};
-use apace_traits::{
-    navigation::NavigationProvider,
-    net::{AbortSignal, NetProvider},
-    shell::{ShellProvider, Viewport},
-};
-use parley::FontContext;
 use std::sync::Arc;
+
+use apace_traits::navigation::NavigationProvider;
+use apace_traits::net::{AbortSignal, NetProvider};
+use apace_traits::shell::{ShellProvider, Viewport};
+use parley::FontContext;
 use style::media_queries::MediaType;
+
+use crate::{HtmlParserProvider, UserAgentStylesheet};
 
 /// Strategy for Stylo's style traversal during `resolve`.
 ///
@@ -32,7 +32,8 @@ pub struct DocumentConfig {
     pub viewport: Option<Viewport>,
     /// The base url which relative URLs are resolved against
     pub base_url: Option<String>,
-    /// User Agent stylesheets, in cascade order. Defaults to `vec![UserAgentStylesheet::default_sheet()]`.
+    /// User Agent stylesheets, in cascade order. Defaults to
+    /// `vec![UserAgentStylesheet::default_sheet()]`.
     ///
     /// The list is used as given, so replacing it removes the default sheet unless it is
     /// included, e.g. `vec![UserAgentStylesheet::default_sheet(), custom]`.

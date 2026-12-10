@@ -1,9 +1,12 @@
 //! Document-owned top layers retain DOM/style ancestry but establish independent
 //! viewport layout roots. Hosts own opening, placement, focus and dismissal policy.
-use crate::layout::damage::ALL_DAMAGE;
-use crate::{BaseDocument, NodeId, node::NodeFlags, util::Color};
 use style::invalidation::element::restyle_hints::RestyleHint;
 use style_dom::ElementState;
+
+use crate::layout::damage::ALL_DAMAGE;
+use crate::node::NodeFlags;
+use crate::util::Color;
+use crate::{BaseDocument, NodeId};
 
 pub const MAX_TOP_LAYERS: usize = 1024;
 

@@ -78,9 +78,9 @@ jobs:
           python-version: '3.13'
       - name: Prepare compiler and storage
         run: |
-          rustup toolchain install 1.98.0 --profile minimal
+          rustup toolchain install 1.99.0 --profile minimal
           if ($LASTEXITCODE) { throw 'Toolchain installation failed' }
-          rustup default 1.98.0
+          rustup default 1.99.0
       - name: Publish verified packages and GitHub release
         run: |
           python scripts/release.py --publish --tag $env:RELEASE_TAG

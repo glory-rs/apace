@@ -1,4 +1,3 @@
-use super::ElementCx;
 use kurbo::{BezPath, Circle, Ellipse, Point, Rect, Shape, SvgArc, Vec2};
 use style::values::computed::basic_shape::{BasicShape, ClipPath};
 use style::values::computed::{Angle, CSSPixelLength, LengthPercentage};
@@ -8,6 +7,8 @@ use style::values::generics::basic_shape::{
     ShapeBox, ShapeGeometryBox,
 };
 use style::values::generics::position::{GenericPosition, GenericPositionOrAuto};
+
+use super::ElementCx;
 
 impl ElementCx<'_, '_> {
     /// Compute the rectangle (in scaled pixels, relative to the border box origin) described by
@@ -63,8 +64,10 @@ impl ElementCx<'_, '_> {
 
     /// Resolve a ShapeGeometryBox to a concrete rectangle (x, y, width, height) in scaled pixels
     ///
-    /// For SVG elements without associated CSS layout box, the used value for content-box and padding-box is fill-box and for border-box and margin-box is stroke-box.
-    /// For elements with associated CSS layout box, the used value for fill-box is content-box and for stroke-box and view-box is border-box.
+    /// For SVG elements without associated CSS layout box, the used value for content-box and
+    /// padding-box is fill-box and for border-box and margin-box is stroke-box. For elements with
+    /// associated CSS layout box, the used value for fill-box is content-box and for stroke-box and
+    /// view-box is border-box.
     fn resolve_geometry_box(&self, geometry_box: &ShapeGeometryBox) -> ReferenceBox {
         match geometry_box {
             ShapeGeometryBox::ElementDependent

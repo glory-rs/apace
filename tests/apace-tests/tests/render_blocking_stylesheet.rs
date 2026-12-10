@@ -7,11 +7,12 @@
 //! visible` -> `hidden`), leaving transitioned properties stuck at their
 //! pre-stylesheet values in one-shot renders.
 
+use std::sync::{Arc, Mutex};
+
 use apace_dom::DocumentConfig;
 use apace_html::HtmlDocument;
 use apace_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::{Arc, Mutex};
 use style::properties::generated::longhands::visibility::computed_value::T as Visibility;
 
 /// A `NetProvider` which records requests so the test can deliver

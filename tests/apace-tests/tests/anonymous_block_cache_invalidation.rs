@@ -8,11 +8,12 @@
 //! damage which reconstructs (and so re-mints) anonymous blocks, masking the
 //! cache-invalidation bug.
 
+use std::sync::Arc;
+
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::node_id::NodeId;
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn make_doc(html: &str, incremental: bool) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(

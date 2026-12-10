@@ -7,16 +7,15 @@
 //! pointer event's target is the canonicalized DOM node (the body). The
 //! selection drag path must not require these to be the same node.
 
+use std::sync::Arc;
+
 use apace_dom::{Document, DocumentConfig, NodeId};
 use apace_html::{HtmlDocument, HtmlProvider};
-use apace_traits::{
-    events::{
-        ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
-    },
-    shell::{ColorScheme, Viewport},
+use apace_traits::events::{
+    ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point, PointerCoords,
+    PointerDetails, UiEvent,
 };
-use std::sync::Arc;
+use apace_traits::shell::{ColorScheme, Viewport};
 
 const HTML: &str = r#"<!DOCTYPE html>
 <html><head><style> body { margin: 0; } </style></head>

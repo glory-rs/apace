@@ -1,12 +1,13 @@
 //! A `transform` change on an element wrapped in an anonymous block box must
 //! be resolved even though the anonymous box itself carries no damage.
 
+use std::sync::Arc;
+
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::node_id::NodeId;
 use apace_traits::shell::{ColorScheme, Viewport};
 use markup5ever::{LocalName, QualName, ns};
-use std::sync::Arc;
 
 fn make_doc(incremental: bool) -> HtmlDocument {
     let html = r#"<!DOCTYPE html><html><head><style>

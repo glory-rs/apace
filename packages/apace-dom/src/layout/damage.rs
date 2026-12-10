@@ -1,14 +1,6 @@
 use apace_traits::node_id::NodeId;
 #[cfg(feature = "svg")]
 use markup5ever::local_name;
-use stylo_takia::CopyStyleGetters;
-
-use crate::net::ResourceHandler;
-use crate::node::{Node, NodeFlags};
-use crate::tree::NodeTree;
-use crate::{
-    BaseDocument, net::ImageHandler, node::ImageResourceData, node::Status, util::ImageLayerKind,
-};
 use style::matching::StyleChange;
 use style::properties::ComputedValues;
 use style::properties::generated::longhands::position::computed_value::T as Position;
@@ -17,9 +9,15 @@ use style::shared_lock::StylesheetGuards;
 use style::url::ComputedUrl;
 use style::values::generics::image::Image as StyloImage;
 use style::values::specified::align::AlignFlags;
-use style::values::specified::box_::DisplayInside;
-use style::values::specified::box_::DisplayOutside;
+use style::values::specified::box_::{DisplayInside, DisplayOutside};
+use stylo_takia::CopyStyleGetters;
 use thin_vec::ThinVec;
+
+use crate::BaseDocument;
+use crate::net::{ImageHandler, ResourceHandler};
+use crate::node::{ImageResourceData, Node, NodeFlags, Status};
+use crate::tree::NodeTree;
+use crate::util::ImageLayerKind;
 
 // Apace-specific damage bits, in increasing order of severity above Servo's
 // `RestyleDamage::RELAYOUT` (0b1111).

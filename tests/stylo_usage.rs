@@ -91,14 +91,14 @@
 // //     //
 // //     // We can force reflows. Happens in the script/document section
 // //     // The browser keeps track of pending restyles itself when attributes are changed.
-// //     // When something like val.set_attribute() happens, the pending reflow is inserted into the list.
-// //     // Once ticks are finished, the ScriptReflow object is created and sent to the layout thread.
-// //     // The layout thread uses the ScriptReflow object to inform itself on what changes need to happen.
-// //     // Zooming and touching causes full reflows.
+// //     // When something like val.set_attribute() happens, the pending reflow is inserted into
+// the list. //     // Once ticks are finished, the ScriptReflow object is created and sent to the
+// layout thread. //     // The layout thread uses the ScriptReflow object to inform itself on what
+// changes need to happen. //     // Zooming and touching causes full reflows.
 // //     // For this demo we want to do complete reflows (have yet to figure it out)
-// //     // But eventually we'll want to queue up modifications and then build the script-reflow type object.
-// //     // Unfortunately, this API assumes nodes are backed by pointers which adds some unsafe where we wouldn't want it.
-// //     //
+// //     // But eventually we'll want to queue up modifications and then build the script-reflow
+// type object. //     // Unfortunately, this API assumes nodes are backed by pointers which adds
+// some unsafe where we wouldn't want it. //     //
 // //     // Reflow allows us to specify a dirty root node and a list of nodes to reflow.
 // //     //
 // //     // Notes:
@@ -106,8 +106,8 @@
 // //     // - components/script/dom/window.rs:force_reflow
 // //     //
 // //     // Create a styling context for use throughout the following passes.
-// //     // In servo we'd also create a layout context, but since servo isn't updated with the new layout code, we're just using the styling context
-// //     // In a different world we'd use both
+// //     // In servo we'd also create a layout context, but since servo isn't updated with the new
+// layout code, we're just using the styling context //     // In a different world we'd use both
 // //     // Build the stylist object from our screen requirements
 // //     // Todo: pull this in from wgpu
 // //     let mut stylist = Stylist::new(
@@ -129,9 +129,9 @@
 // //     // We don't really need to do this, but it's worth keeping it here anyways
 // //     stylist.force_stylesheet_origins_dirty(Origin::Author.into());
 
-// //     // Note that html5ever parses the first node as the document, so we need to unwrap it and get the first child
-// //     // For the sake of this demo, it's always just a single body node, but eventually we will want to construct something like the
-// //     // BoxTree struct that servo uses.
+// //     // Note that html5ever parses the first node as the document, so we need to unwrap it and
+// get the first child //     // For the sake of this demo, it's always just a single body node, but
+// eventually we will want to construct something like the //     // BoxTree struct that servo uses.
 // //     stylist.flush(&guards, Some(markup.root_element()), Some(&snapshots));
 
 // //     // Build the style context used by the style traversal

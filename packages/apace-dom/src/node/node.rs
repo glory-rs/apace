@@ -1,5 +1,9 @@
-use crate::Document;
-use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
+use std::cell::{Cell, RefCell};
+use std::fmt::Write;
+use std::ops::Deref;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use apace_traits::events::{
     ApacePointerEvent, ApacePointerId, DomEventData, HitResult, PointerCoords,
 };
@@ -12,11 +16,6 @@ use kurbo::{Affine, Rect as KurboRect};
 use markup5ever::{LocalName, local_name};
 use parley::{BreakReason, Cluster, ClusterSide};
 use selectors::matching::ElementSelectorFlags;
-use std::cell::{Cell, RefCell};
-use std::fmt::Write;
-use std::ops::Deref;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use style::computed_values::flex_direction::T as FlexDirection;
 use style::computed_values::isolation::T as Isolation;
 use style::computed_values::white_space_collapse::T as WhiteSpaceCollapse;
@@ -27,20 +26,20 @@ use style::selector_parser::RestyleDamage;
 use style::servo_arc::Arc as ServoArc;
 use style::shared_lock::SharedRwLock;
 use style::stylesheets::UrlExtraData;
-use style::values::computed::CSSPixelLength;
-use style::values::computed::Display as StyloDisplay;
-use style::values::computed::Rotate;
+use style::values::computed::{CSSPixelLength, Display as StyloDisplay, Rotate};
 use style::values::generics::transform::{Scale, Translate};
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style_dom::ElementState;
 use style_traits::values::ToCss;
-use stylo_takia::CopyStyleGetters;
-use stylo_takia::WritingModeExt;
-use takia::{Cache, prelude::Layout};
+use stylo_takia::{CopyStyleGetters, WritingModeExt};
+use takia::Cache;
+use takia::prelude::Layout;
 use thin_vec::ThinVec;
 
 use super::stylo_data::{ComputedStyleRef, StyloData};
 use super::{Attribute, DocumentData, ElementData, LayoutData};
+use crate::Document;
+use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayOuter {
@@ -103,7 +102,8 @@ pub struct Node {
     pub parent: Option<NodeId>,
     // What are our children?
     pub children: ThinVec<NodeId>,
-    /// Our parent in the layout hierachy: a separate list that includes anonymous collections of inline elements
+    /// Our parent in the layout hierarchy: a separate list that includes anonymous collections of
+    /// inline elements
     pub layout_parent: Cell<Option<NodeId>>,
     /// A separate child list that includes anonymous collections of inline elements
     pub layout_children: RefCell<Option<ThinVec<NodeId>>>,
@@ -550,9 +550,9 @@ impl Node {
             .any(|&child_id| self.tree()[child_id].is_or_contains_block())
     }
 
-    /// Whether box-tree construction found this to be an inline box with block-level in-flow content only.
-    /// It is laid out as a block box, so its own background and borders must not be painted
-    /// over that content. Inline text or inline children keep the painting.
+    /// Whether box-tree construction found this to be an inline box with block-level in-flow
+    /// content only. It is laid out as a block box, so its own background and borders must not be
+    /// painted over that content. Inline text or inline children keep the painting.
     pub fn is_inline_with_only_block_children(&self) -> bool {
         self.flags
             .contains(NodeFlags::IS_INLINE_WITH_ONLY_BLOCK_CHILDREN)
@@ -860,7 +860,8 @@ impl Node {
     }
 
     // Marks the node as disabled if it can be.
-    // It does not disable any children which should be disabled as well (relevant for the `select` element).
+    // It does not disable any children which should be disabled as well (relevant for the `select`
+    // element).
     pub fn disable(&mut self) {
         if let Some(data) = self.element_data_mut() {
             if data.can_be_disabled() {
@@ -872,7 +873,8 @@ impl Node {
     }
 
     // Marks the node as enabled if it can be.
-    // It does not enable any children which should be enabled as well (relevant for the `select` element).
+    // It does not enable any children which should be enabled as well (relevant for the `select`
+    // element).
     pub fn enable(&mut self) {
         if let Some(data) = self.element_data_mut() {
             if data.can_be_disabled() {
@@ -1038,17 +1040,15 @@ impl TextNodeData {
     }
 }
 
-/*
--> Computed styles
--> Layout
------> Needs to happen only when styles are computed
-*/
+// -> Computed styles
+// -> Layout
+// -----> Needs to happen only when styles are computed
 
 // type DomRefCell<T> = RefCell<T>;
 
 // pub struct DomData {
-//     // ... we can probs just get away with using the html5ever types directly. basically just using the servo dom, but without the bindings
-//     local_name: html5ever::LocalName,
+//     // ... we can probs just get away with using the html5ever types directly. basically just
+// using the servo dom, but without the bindings     local_name: html5ever::LocalName,
 //     tag_name: html5ever::QualName,
 //     namespace: html5ever::Namespace,
 //     prefix: DomRefCell<Option<html5ever::Prefix>>,
@@ -1257,8 +1257,8 @@ impl Node {
         }
     }
 
-    /// The node's style for Takia, expressed in the axes of the writing mode `layout_wm` (the writing
-    /// mode of the box laying this node out). Used for the child-style getters.
+    /// The node's style for Takia, expressed in the axes of the writing mode `layout_wm` (the
+    /// writing mode of the box laying this node out). Used for the child-style getters.
     #[cfg(feature = "writing-mode")]
     pub fn layout_style_in(
         &self,
@@ -1481,7 +1481,8 @@ impl Node {
     /// dropped; those are skipped.
     ///
     /// TODO: z-index
-    /// (If multiple children are positioned at the position then a random one will be recursed into)
+    /// (If multiple children are positioned at the position then a random one will be recursed
+    /// into)
     pub fn hit(&self, x: f32, y: f32, scale: f64) -> Option<HitResult> {
         self.hit_inner(x, y, scale, &mut None)
     }
@@ -1500,7 +1501,7 @@ impl Node {
         use style::computed_values::pointer_events::T as PointerEvents;
         use style::computed_values::visibility::T as Visibility;
 
-        // Don't hit on visbility:hidden elements
+        // Don't hit on visibility:hidden elements
         if let Some(style) = self.primary_styles() {
             if matches!(
                 style.clone_visibility(),
@@ -1625,7 +1626,8 @@ impl Node {
             }
         }
 
-        // Call `.hit()` on each child in turn. If any return `Some` then return that value. Else return `Some(self.id).
+        // Call `.hit()` on each child in turn. If any return `Some` then return that value. Else
+        // return `Some(self.id).
         for child_id in self.paint_children.borrow().iter().flatten().rev() {
             let Some(child) = self.tree().get(*child_id) else {
                 continue;

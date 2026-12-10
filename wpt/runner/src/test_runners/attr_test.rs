@@ -1,14 +1,12 @@
-use apace_dom::CopyStyleGetters;
 use std::time::Duration;
 
-use apace_dom::{BaseDocument, Document as _, Node, NodeId};
+use apace_dom::{BaseDocument, CopyStyleGetters, Document as _, Node, NodeId};
 use log::warn;
 use style_traits::ToCss;
 
-use super::harness_test;
 use super::{
-    SubtestResult, attr_test_needs_scripts, parse_and_resolve_document, pump_net_provider,
-    pump_timers, run_document_scripts,
+    SubtestResult, attr_test_needs_scripts, harness_test, parse_and_resolve_document,
+    pump_net_provider, pump_timers, run_document_scripts,
 };
 use crate::{SubtestCounts, TestStatus, ThreadCtx};
 

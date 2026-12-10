@@ -1,21 +1,21 @@
-use anyrender::{ImageRenderer as _, PaintScene as _};
-use apace_dom::util::Color;
-use apace_dom::{BaseDocument, Document as _};
-use apace_paint::paint_scene;
-use image::{ImageBuffer, ImageFormat};
-use log::warn;
-use peniko::Fill;
-use peniko::kurbo::Rect;
 use std::fs;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
+
+use anyrender::{ImageRenderer as _, PaintScene as _};
+use apace_dom::util::Color;
+use apace_dom::{BaseDocument, Document as _};
+use apace_paint::paint_scene;
+use apace_vibey_script::ScriptDocument;
+use image::{ImageBuffer, ImageFormat};
+use log::warn;
+use peniko::Fill;
+use peniko::kurbo::Rect;
 use url::Url;
 
 use super::fuzzy::{FuzzySpec, fuzzy_buffer_diff, parse_fuzzy_metas, tolerance_for_reference};
-use apace_vibey_script::ScriptDocument;
-
 use super::{
     document_has_scripts, parse_and_resolve_document, pump_net_provider, pump_timers,
     run_document_scripts,

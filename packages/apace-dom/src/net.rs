@@ -1,28 +1,26 @@
-use apace_traits::node_id::NodeId;
-use selectors::context::QuirksMode;
-use std::{io::Cursor, sync::Arc};
-use style::{
-    font_face::{FontFaceSourceFormat, FontFaceSourceFormatKeyword, FontStyleRange, Source},
-    media_queries::MediaList,
-    servo_arc::Arc as ServoArc,
-    shared_lock::SharedRwLock,
-    shared_lock::{Locked, SharedRwLockReadGuard},
-    stylesheets::{
-        CssRule, DocumentStyleSheet, ImportRule, Origin, Stylesheet, StylesheetInDocument,
-        StylesheetLoader as ServoStylesheetLoader, UrlExtraData,
-        import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition},
-    },
-    values::{CssUrl, SourceLocation},
-};
-
-use crate::resource_queue::{DocumentSender, Ticket};
-use apace_traits::net::{AbortSignal, Bytes, NetHandler, NetProvider, NetReady, Request};
-use apace_traits::shell::ShellProvider;
+use std::io::Cursor;
+use std::sync::Arc;
 use std::task::Poll;
 
+use apace_traits::net::{AbortSignal, Bytes, NetHandler, NetProvider, NetReady, Request};
+use apace_traits::node_id::NodeId;
+use apace_traits::shell::ShellProvider;
+use selectors::context::QuirksMode;
+use style::font_face::{FontFaceSourceFormat, FontFaceSourceFormatKeyword, FontStyleRange, Source};
+use style::media_queries::MediaList;
+use style::servo_arc::Arc as ServoArc;
+use style::shared_lock::{Locked, SharedRwLock, SharedRwLockReadGuard};
+use style::stylesheets::import_rule::{ImportLayer, ImportSheet, ImportSupportsCondition};
+use style::stylesheets::{
+    CssRule, DocumentStyleSheet, ImportRule, Origin, Stylesheet, StylesheetInDocument,
+    StylesheetLoader as ServoStylesheetLoader, UrlExtraData,
+};
+use style::values::{CssUrl, SourceLocation};
 use url::Url;
 
-use crate::{document::DocumentEvent, util::ImageType};
+use crate::document::DocumentEvent;
+use crate::resource_queue::{DocumentSender, Ticket};
+use crate::util::ImageType;
 
 pub(crate) fn stamped_request(url: Url, signal: Option<&AbortSignal>) -> Request {
     let mut req = Request::get(url);
@@ -830,9 +828,11 @@ impl ImageHandler {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use cssparser::ToCss;
     use std::sync::atomic::{AtomicUsize, Ordering as Ao};
+
+    use cssparser::ToCss;
+
+    use super::*;
 
     /// Counts the requests it is asked to make, and makes none.
     #[derive(Default)]

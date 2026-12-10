@@ -5,13 +5,14 @@
 //!
 //! The expected pixels come from Chromium rendering the same boxes.
 
+use std::sync::Arc;
+
 use anyrender::render_to_buffer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_paint::paint_scene;
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 const W: usize = 120;
 const H: usize = 80;

@@ -3,23 +3,16 @@ use markup5ever::local_name;
 use parley::{
     FontContext, InlineBox, InlineBoxKind, LayoutContext, TreeBuilder, WhiteSpaceCollapse,
 };
-use style::{
-    computed_values::position::T as PositionProperty,
-    values::{
-        computed::{Display, Float},
-        specified::box_::{DisplayInside, DisplayOutside},
-    },
-};
+use style::computed_values::position::T as PositionProperty;
+use style::values::computed::{Display, Float};
+use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use stylo_takia::CopyStyleGetters;
 
-use crate::{
-    NodeData,
-    layout::list::BULLET_FONT_FAMILY,
-    layout::replaced::is_inline_box_element,
-    layout::text_transform::{CaseTransform, TextTransformer},
-    node::{ListItemLayout, ListItemLayoutPosition, Marker, TextBrush, TextLayout},
-    stylo_to_parley,
-};
+use crate::layout::list::BULLET_FONT_FAMILY;
+use crate::layout::replaced::is_inline_box_element;
+use crate::layout::text_transform::{CaseTransform, TextTransformer};
+use crate::node::{ListItemLayout, ListItemLayoutPosition, Marker, TextBrush, TextLayout};
+use crate::{NodeData, stylo_to_parley};
 
 pub(crate) fn build_inline_layout_into(
     nodes: &crate::NodeTree,
@@ -197,7 +190,8 @@ pub(crate) fn build_inline_layout_into(
                             );
                         }
                         for child_id in node.children.iter().copied() {
-                            // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+                            // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC |
+                            // CONSTRUCT_BOX);
                             build_inline_layout_recursive(
                                 builder,
                                 text_transformer,
@@ -239,8 +233,8 @@ pub(crate) fn build_inline_layout_into(
                                     .unwrap_or_default(),
                             });
                         } else if *tag_name == local_name!("br") {
-                            // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
-                            // TODO: update span id for br spans
+                            // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC |
+                            // CONSTRUCT_BOX); TODO: update span id for br spans
                             builder.push_style_modification_span(&[
                                 parley::StyleProperty::WhiteSpaceCollapse(
                                     WhiteSpaceCollapse::Preserve,
@@ -250,7 +244,8 @@ pub(crate) fn build_inline_layout_into(
                             builder.pop_style_span();
                             text_transformer.word_break(builder);
                         } else {
-                            // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+                            // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC |
+                            // CONSTRUCT_BOX);
                             let style = node
                                 .primary_styles()
                                 .map(|s| stylo_to_parley::style(node.id, &s))
@@ -294,7 +289,7 @@ pub(crate) fn build_inline_layout_into(
                         }
                     }
                     // Inline box
-                    (_, _) => {
+                    (..) => {
                         if box_kind == InlineBoxKind::InFlow {
                             text_transformer.word_break(builder);
                         }

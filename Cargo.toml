@@ -27,7 +27,7 @@ homepage = "https://github.com/glory-rs/apace"
 repository = "https://github.com/glory-rs/apace"
 categories = ["gui"]
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.99"
 
 [workspace.dependencies]
 # Apace dependencies(in-repo)
@@ -217,7 +217,7 @@ edition = "2024"
 description = "Top level crate for Apace"
 license = "MIT OR Apache-2.0"
 keywords = ["dom", "ui", "gui", "react", "wasm"]
-rust-version = "1.95"
+rust-version = "1.99"
 publish = false
 
 [dev-dependencies]

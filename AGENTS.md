@@ -6,7 +6,7 @@ Apace is a modular HTML/CSS rendering engine (Stylo for style, Takia for layout,
 Linux needs `build-essential pkg-config python3 libssl-dev libfontconfig-dev` (see CONTRIBUTING.MD).
 
 Before pushing, run what CI runs:
-- `cargo fmt --all --check`
+- `cargo +nightly fmt --all -- --check` and `typos`
 - `cargo clippy --workspace -- -D warnings`
 - `cargo clippy -p apace-dom --no-default-features --features svg,woff,accessibility,system-fonts,file-input,custom-widget --all-targets -- -D warnings`
 - `cargo test --workspace`
@@ -20,7 +20,7 @@ Headless machines: the default GPU renderer has no adapter. Prefer rendering to 
 ## Web Platform Tests
 WPT is the main correctness signal; results are deterministic.
 - Don't add tests for features WPT already covers (most style, layout and rendering changes). The WPT results are the test.
-- Clone https://github.com/web-platform-tests/wpt and check out the commit in `wpt/WPT_COMMIT`, then `WPT_DIR=<path> cargo run -rp wpt <test paths or globs>` (or `just wpt ...`). Arguments are paths/globs, not filename prefixes. Report and rendered PNGs land in `wpt/output/`.
+- Clone https://github.com/web-platform-tests/wpt and check out the commit in `wpt/WPT_COMMIT`, then `WPT_DIR=<path> cargo run --release --package wpt <test paths or globs>` (or `just wpt ...`). Arguments are paths/globs, not filename prefixes. Report and rendered PNGs land in `wpt/output/`.
 - `RUST_LOG=warn` shows uncaught JS errors in testharness tests. A very low subtest count usually means the test failed before reporting.
 - Tests that a change newly makes reach an unsupported feature and time out go in `wpt/runner/timeout-quarantine.txt` (`<path> <reason>`, reusing an existing reason) in the same PR. They're skipped unless `--run-quarantined`.
 - CI posts a WPT diff into the PR description between `<!-- wpt-results-start -->` / `<!-- wpt-results-end -->`. Don't remove those markers when you edit a PR body.

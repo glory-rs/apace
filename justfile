@@ -8,7 +8,7 @@ clippy:
   cargo clippy --workspace
 
 fmt:
-  cargo fmt --all
+  cargo +nightly fmt --all
 
 ## WPT test runner
 

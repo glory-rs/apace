@@ -1,35 +1,36 @@
 //! CSS vertical writing modes (`writing-mode` feature).
 //!
 //! Takia is a horizontal-tb engine: `width`/x is the inline axis and `height`/+y the block axis.
-//! Apace runs each box's layout algorithm in the axes of the box's own writing mode and translates at
-//! the boundary (see [`stylo_takia::writing_mode`] for the axis mapping):
+//! Apace runs each box's layout algorithm in the axes of the box's own writing mode and translates
+//! at the boundary (see [`stylo_takia::writing_mode`] for the axis mapping):
 //!
 //! - Style getters: a box's own algorithm reads its style in its own writing mode
-//!   (`get_core_container_style`); the algorithm laying it out reads it in *that* algorithm's writing mode
-//!   (`get_*_child_style`, `get_oof_item_style`, [`BaseDocument::child_layout_style`]).
-//!   [`LayoutPassState::layout_wm`] tracks the writing mode of the running algorithm.
-//! - Orthogonal flows ([`compute_child_layout_in_own_wm`]): when a box's writing mode differs from its
-//!   parent's, the `LayoutInput` is transposed into the box's axes, its auto inline size is
+//!   (`get_core_container_style`); the algorithm laying it out reads it in *that* algorithm's
+//!   writing mode (`get_*_child_style`, `get_oof_item_style`,
+//!   [`BaseDocument::child_layout_style`]). [`LayoutPassState::layout_wm`] tracks the writing mode
+//!   of the running algorithm.
+//! - Orthogonal flows ([`compute_child_layout_in_own_wm`]): when a box's writing mode differs from
+//!   its parent's, the `LayoutInput` is transposed into the box's axes, its auto inline size is
 //!   resolved to fit-content (css-writing-modes-3 Ã‚Â§7.3.1), and the `LayoutOutput` is transposed
 //!   back. Percentage padding on such a box resolves against the containing block's inline size
 //!   ([`LayoutPassState::orthogonal_percent_basis`]).
 //! - Geometry: `unrounded_layout` is written by the placing algorithm in *its* writing mode.
-//!   [`physicalise_and_round_layout`] converts every layout to physical coordinates (mirroring
-//!   the block axis for `*-rl` modes) and rounds it, replacing `takia::round_layout`.
+//!   [`physicalise_and_round_layout`] converts every layout to physical coordinates (mirroring the
+//!   block axis for `*-rl` modes) and rounds it, replacing `takia::round_layout`.
 //!
 //! [`compute_child_layout_in_own_wm`]: LayoutPassState::compute_child_layout_in_own_wm
 //! [`physicalise_and_round_layout`]: LayoutPassState::physicalise_and_round_layout
+
+use stylo_takia::{WritingMode, WritingModeExt};
+use takia::{
+    AvailableSpace, AxisStaticEdge, AxisStaticPosition, CoreStyle, Layout, LayoutInput,
+    LayoutOutput, NodeId, Point, ResolveOrZero, RoundTree, RunMode, Size, TraversePartialTree,
+};
 
 use super::{BlockContext, LayoutPassState, resolve_calc_value};
 use crate::document::BaseDocument;
 use crate::dom_node_id;
 use crate::node::Node;
-use stylo_takia::WritingMode;
-use stylo_takia::WritingModeExt;
-use takia::{
-    AvailableSpace, AxisStaticEdge, AxisStaticPosition, CoreStyle, Layout, LayoutInput,
-    LayoutOutput, NodeId, Point, ResolveOrZero, RoundTree, RunMode, Size, TraversePartialTree,
-};
 
 impl BaseDocument {
     /// The writing mode in which the root element's layout algorithm runs: the HTML special case of
@@ -84,8 +85,9 @@ impl LayoutPassState<'_> {
         let mut output = if node_wm.is_vertical() == parent_wm.is_vertical() {
             let mut output = self.compute_child_layout_in_current_wm(node_id, inputs, block_ctx);
             if node_wm.is_vertical() && node_wm.is_vertical_lr() != parent_wm.is_vertical_lr() {
-                // Parallel writing modes with opposite block directions (`vertical-lr` in `vertical-rl`
-                // or vice versa) share Takia's axes but run the block axis the other way.
+                // Parallel writing modes with opposite block directions (`vertical-lr` in
+                // `vertical-rl` or vice versa) share Takia's axes but run the block axis the other
+                // way.
                 let extent = output.size.height;
                 for candidate in output.oof_candidates.as_mut_slice() {
                     candidate.static_position.y =
@@ -263,8 +265,8 @@ impl LayoutPassState<'_> {
             y: parent_pos.y + unrounded.location.y,
         };
         let size = unrounded.size;
-        // As in `takia::round_layout`: the box's outer edges are rounded in absolute coordinates and
-        // every inner edge is rounded relative to them, so adjacent boxes never overlap or gap.
+        // As in `takia::round_layout`: the box's outer edges are rounded in absolute coordinates
+        // and every inner edge is rounded relative to them, so adjacent boxes never overlap or gap.
         let rounded_pos = Point {
             x: pos.x.round(),
             y: pos.y.round(),
@@ -311,8 +313,8 @@ impl LayoutPassState<'_> {
             unrounded.scrollable_overflow_rect.is_reversed(),
         );
 
-        // `unrounded_layout` is left in the placer's writing mode: Takia's cache may skip re-placing
-        // this node on a later layout, and only `final_layout` is read downstream.
+        // `unrounded_layout` is left in the placer's writing mode: Takia's cache may skip
+        // re-placing this node on a later layout, and only `final_layout` is read downstream.
         self.set_final_layout(node_id, &layout);
 
         let wm = self.layout_wm_of(dom_node_id(node_id));
@@ -454,8 +456,8 @@ fn physical_layout(
 
 impl BaseDocument {
     /// `node_id`'s document-relative position and unrounded layout in physical coordinates, for
-    /// CSSOM geometry. `unrounded_layout` itself is left in the placing algorithm's writing mode (see
-    /// [`LayoutPassState::physicalise_and_round_layout`]), so the containing-block chain is
+    /// CSSOM geometry. `unrounded_layout` itself is left in the placing algorithm's writing mode
+    /// (see [`LayoutPassState::physicalise_and_round_layout`]), so the containing-block chain is
     /// physicalised root-down in a single descent, each box in its placer's writing mode and size.
     pub(crate) fn physical_unrounded_geometry(
         &self,

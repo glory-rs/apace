@@ -3,11 +3,12 @@
 //! the container's children are constructed and re-sorted (without
 //! reconstructing any boxes) when a child's `order` changes.
 
+use std::sync::Arc;
+
 use apace_dom::{DocumentConfig, QualName, ns};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::node_id::NodeId;
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn attr(name: &str) -> QualName {
     QualName::new(None, ns!(), name.into())

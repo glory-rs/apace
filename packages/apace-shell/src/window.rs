@@ -1,10 +1,7 @@
-use crate::ApaceShellProvider;
-use crate::convert_events::{
-    button_source_to_apace, color_scheme_to_theme, pointer_kind_to_apace, pointer_source_to_apace,
-    pointer_source_to_apace_details, theme_to_color_scheme, wingy_ime_to_apace,
-    wingy_key_event_to_apace, wingy_modifiers_to_kbt_modifiers,
-};
-use crate::event::{ApaceShellEvent, ApaceShellProxy, create_waker};
+use std::any::Any;
+use std::sync::Arc;
+use std::task::Waker;
+
 use anyrender::WindowRenderer;
 use apace_dom::Document;
 use apace_paint::paint_scene;
@@ -13,21 +10,23 @@ use apace_traits::events::{
     ApaceWheelSource, MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
 };
 use apace_traits::shell::Viewport;
-use wingy::dpi::{LogicalPosition, PhysicalInsets, PhysicalPosition, PhysicalSize};
-use wingy::keyboard::PhysicalKey;
-
 use atomic_refcell::AtomicRefCell;
-use std::any::Any;
-use std::sync::Arc;
-use std::task::Waker;
 use web_time::Instant;
-use wingy::event::{ButtonSource, ElementState, MouseButton};
+use wingy::dpi::{LogicalPosition, PhysicalInsets, PhysicalPosition, PhysicalSize};
+use wingy::event::{ButtonSource, ElementState, Modifiers, MouseButton, WindowEvent};
 use wingy::event_loop::ActiveEventLoop;
-use wingy::window::{Theme, WindowAttributes, WindowId};
-use wingy::{event::Modifiers, event::WindowEvent, keyboard::KeyCode, window::Window};
+use wingy::keyboard::{KeyCode, PhysicalKey};
+use wingy::window::{Theme, Window, WindowAttributes, WindowId};
 
+use crate::ApaceShellProvider;
 #[cfg(feature = "accessibility")]
 use crate::accessibility::AccessibilityState;
+use crate::convert_events::{
+    button_source_to_apace, color_scheme_to_theme, pointer_kind_to_apace, pointer_source_to_apace,
+    pointer_source_to_apace_details, theme_to_color_scheme, wingy_ime_to_apace,
+    wingy_key_event_to_apace, wingy_modifiers_to_kbt_modifiers,
+};
+use crate::event::{ApaceShellEvent, ApaceShellProxy, create_waker};
 
 // Ignore safe_area_insets on macOS because we don't want to avoid
 // drawing in the titlebar.
@@ -84,8 +83,8 @@ pub struct View<Rend: WindowRenderer> {
     pub proxy: ApaceShellProxy,
     pub window: Arc<dyn Window>,
 
-    /// The state of the keyboard modifiers (ctrl, shift, etc). Wingy/Tao don't track these for us so we
-    /// need to store them in order to have access to them when processing keypress events
+    /// The state of the keyboard modifiers (ctrl, shift, etc). Wingy/Tao don't track these for us
+    /// so we need to store them in order to have access to them when processing keypress events
     pub theme_override: Option<Theme>,
     pub keyboard_modifiers: Modifiers,
     pub buttons: MouseEventButtons,
@@ -95,12 +94,12 @@ pub struct View<Rend: WindowRenderer> {
     ///
     /// This serves two purposes:
     /// - Multi-touch: it is cloned (cheaply, via [`Arc`]) into every dispatched
-    ///   [`ApacePointerEvent`] so that touch events can report all concurrent
-    ///   touches via their `touches` list.
+    ///   [`ApacePointerEvent`] so that touch events can report all concurrent touches via their
+    ///   `touches` list.
     /// - Cancellation detection: wingy signals a cancelled touch with a
-    ///   [`WindowEvent::PointerLeft`] that is *not* preceded by a
-    ///   [`WindowEvent::PointerButton`] with [`ElementState::Released`]. If a
-    ///   pointer is still in this list when it leaves, it was cancelled.
+    ///   [`WindowEvent::PointerLeft`] that is *not* preceded by a [`WindowEvent::PointerButton`]
+    ///   with [`ElementState::Released`]. If a pointer is still in this list when it leaves, it
+    ///   was cancelled.
     ///
     /// The events stored here always have an empty `active_pointers` list to
     /// avoid a reference cycle.
@@ -123,8 +122,8 @@ pub struct View<Rend: WindowRenderer> {
     /// Accessibility adapter for `accesskit`.
     pub accessibility: AccessibilityState,
 
-    // Calling request_redraw within a WindowEvent doesn't work on iOS. So on iOS we track the state
-    // with a boolean and call request_redraw in about_to_wait
+    // Calling request_redraw within a WindowEvent doesn't work on iOS. So on iOS we track the
+    // state with a boolean and call request_redraw in about_to_wait
     //
     // See https://github.com/rust-windowing/winit/issues/3406
     #[cfg(target_os = "ios")]
@@ -148,7 +147,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         event_loop: &dyn ActiveEventLoop,
         proxy: &ApaceShellProxy,
     ) -> Self {
-        // We create window as invisble and then later make window visible
+        // We create window as invisible and then later make window visible
         // after AccessKit has initialised to avoid AccessKit panics
         let is_visible = config.attributes.visible;
         // Capture the requested surface size before consuming `attributes`, so we can

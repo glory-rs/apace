@@ -3,26 +3,28 @@
 // the LICENSE-APACHE file).
 
 //! Cross-platform [AccessKit](github.com/AccessKit/accesskit) adapter similar to [accesskit_wingy](https://docs.rs/accesskit_wingy), but without depending on Wingy.
-//! This allows this crate to be used with any version of Wingy without needing a version of crate that matches the version of Wingy
-//! that you are using (this is particularly helpful for beta or git versions of Wingy that don't usually get an accesskit_wingy release).
+//! This allows this crate to be used with any version of Wingy without needing a version of crate
+//! that matches the version of Wingy that you are using (this is particularly helpful for beta or
+//! git versions of Wingy that don't usually get an accesskit_wingy release).
 //!
 //! **WARNING:** The AccessKit developers [have noted](https://github.com/AccessKit/accesskit/pull/656#issuecomment-3706315306) that the approaches used by both this crates and accesskit_wingy may not be the
-//! optimal way to implement AccessKit, so use this crate at your own risk. But if you would otherwise be using accesskit_wingy then
-//! this crate has no additional caveats (except that it requires little bit of extra boilerplate code.)
+//! optimal way to implement AccessKit, so use this crate at your own risk. But if you would
+//! otherwise be using accesskit_wingy then this crate has no additional caveats (except that it
+//! requires little bit of extra boilerplate code.)
 //!
 //! ## Example usage
 //!
-//! Based on Wingy `0.31.0-beta.2`'s `Window` and `WindowEvent` types but could be adapted for other versions of Wingy.
+//! Based on Wingy `0.31.0-beta.2`'s `Window` and `WindowEvent` types but could be adapted for other
+//! versions of Wingy.
 //!
 //! ```rust
+//! use std::sync::Arc;
+//!
 //! use accesskit::Rect;
 //! use apace_accesskit::{Adapter, EventHandler, WindowEvent as AccessKitEvent};
 //! use raw_window_handle::HasWindowHandle;
-//! use std::sync::Arc;
-//! use wingy_core::{
-//!     event::WindowEvent,
-//!     window::{Window, WindowId},
-//! };
+//! use wingy_core::event::WindowEvent;
+//! use wingy_core::window::{Window, WindowId};
 //!
 //! /// State of the accessibility node tree and platform adapter.
 //! pub struct AccessibilityState {
@@ -89,10 +91,12 @@
 //!
 //! The following only applies on Linux/Unix:
 //!
-//! While this crate's API is purely blocking, it internally spawns asynchronous tasks on an executor.
+//! While this crate's API is purely blocking, it internally spawns asynchronous tasks on an
+//! executor.
 //!
 //! - If you use tokio, make sure to enable the `tokio` feature of this crate.
-//! - If you use another async runtime or if you don't use one at all, the default feature will suit your needs.
+//! - If you use another async runtime or if you don't use one at all, the default feature will suit
+//!   your needs.
 
 #[cfg(all(
     feature = "accesskit_unix",
@@ -129,7 +133,6 @@ use std::sync::Arc;
 use accesskit::{
     ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, Rect, TreeUpdate,
 };
-
 #[cfg(target_os = "android")]
 use android_activity::AndroidApp;
 #[cfg(not(target_os = "android"))]

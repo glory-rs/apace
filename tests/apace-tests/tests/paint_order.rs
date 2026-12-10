@@ -1,13 +1,14 @@
 //! CSS 2.1 Appendix E: all positioned descendants with z-index: auto share
 //! one paint level (step 8) and paint in tree order among themselves.
 
+use std::sync::Arc;
+
 use anyrender::render_to_buffer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_paint::paint_scene;
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn center_pixel(html: &str) -> [u8; 3] {
     let mut doc = HtmlDocument::from_html(

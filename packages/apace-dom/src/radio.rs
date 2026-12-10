@@ -1,7 +1,10 @@
 //! Live radio association. No registry of retired controls or group history.
-use crate::{BaseDocument, local_name, node::SpecialElementData, traversal::TreeTraverser};
 use apace_traits::node_id::NodeId;
 use style_dom::ElementState;
+
+use crate::node::SpecialElementData;
+use crate::traversal::TreeTraverser;
+use crate::{BaseDocument, local_name};
 
 impl BaseDocument {
     fn check_kind(&self, id: NodeId) -> Option<&str> {

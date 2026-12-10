@@ -6,8 +6,9 @@
 //! optional, in which case the ranges are positional) and `<range>` is either a single
 //! number or `<min>-<max>`.
 
-use regex::Regex;
 use std::sync::LazyLock;
+
+use regex::Regex;
 
 static META_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<meta\s[^>]*>"#).unwrap());
 static NAME_FUZZY_RE: LazyLock<Regex> =

@@ -12,6 +12,17 @@ on:
 permissions:
   contents: read
 jobs:
+  spelling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.release_ref || github.sha }}
+          persist-credentials: false
+      - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+        with:
+          config: typos.toml
   windows:
     name: validate-windows
     runs-on: windows-latest
@@ -41,16 +52,21 @@ jobs:
           python-version: '3.13'
       - name: Prepare compiler and storage
         run: |
-          rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+          rustup toolchain install 1.99.0 --profile minimal --component clippy
           if ($LASTEXITCODE) { throw 'Toolchain installation failed' }
-          rustup default 1.95.0
+          rustup toolchain install nightly --profile minimal --component rustfmt
+          if ($LASTEXITCODE) { throw 'Nightly rustfmt installation failed' }
+          rustup default 1.99.0
           python scripts/library_lockfiles.py
           if ($LASTEXITCODE) { throw 'Library dependency resolution failed' }
       - name: Validate source
         run: |
           python -m unittest discover -s scripts -p "test_*.py"
           if ($LASTEXITCODE) { throw 'Release tooling tests failed' }
-          cargo fmt --all -- --check
+          $metadata = cargo +nightly metadata --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Formatting workspace metadata failed' }
+          $packages = foreach ($package in $metadata.packages) { '--package'; $package.name }
+          cargo +nightly fmt @packages -- --check
           if ($LASTEXITCODE) { throw 'Formatting failed' }
       # Reviewed upstream development dependencies may use Git revisions. Keep
       # the strict publication checks on release tags; release.py also enforces

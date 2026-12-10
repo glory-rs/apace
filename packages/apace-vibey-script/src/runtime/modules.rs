@@ -10,7 +10,8 @@ use boa_engine::module::{Module, ModuleLoader, ModuleRequest, Referrer};
 use boa_engine::{Context, JsError, JsNativeError, JsResult, Source};
 use url::Url;
 
-use super::{ScriptRuntime, events::report_js_error};
+use super::ScriptRuntime;
+use super::events::report_js_error;
 use crate::fetch::{FetchError, ScriptFetcher, document_may_load};
 
 /// A [`ModuleLoader`] which fetches ES module imports synchronously via the

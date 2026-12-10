@@ -1,16 +1,15 @@
 //! Resolve style and layout
 
-use apace_traits::node_id::NodeId;
 use std::cell::RefCell;
 
 use apace_debug_timer::apace_debug_timer;
+use apace_traits::node_id::NodeId;
 use kurbo::{Affine, Rect};
 use parley::LayoutContext;
-use selectors::Element as _;
-use style::dom::TDocument;
-
 #[cfg(feature = "parallel-construct")]
 use rayon::prelude::*;
+use selectors::Element as _;
+use style::dom::TDocument;
 
 // FIXME: static thread_local FontCtx isn't necessarily correct in multi-document context.
 // Should use thread_local crate with ThreadLocal value store in the Document.
@@ -20,21 +19,17 @@ thread_local! {
 
 use takia::AvailableSpace;
 
-use crate::{
-    BaseDocument,
-    document::DocumentFlags,
-    layout::{
-        LayoutPassState,
-        construct::{
-            ConstructionTask, ConstructionTaskData, ConstructionTaskResult,
-            ConstructionTaskResultData, LayoutChildren, collect_layout_children,
-        },
-        damage::{ALL_DAMAGE, CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC},
-        inline::build_inline_layout_into,
-    },
-    node::TextBrush,
-    profile::Phase,
+use crate::BaseDocument;
+use crate::document::DocumentFlags;
+use crate::layout::LayoutPassState;
+use crate::layout::construct::{
+    ConstructionTask, ConstructionTaskData, ConstructionTaskResult, ConstructionTaskResultData,
+    LayoutChildren, collect_layout_children,
 };
+use crate::layout::damage::{ALL_DAMAGE, CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC};
+use crate::layout::inline::build_inline_layout_into;
+use crate::node::TextBrush;
+use crate::profile::Phase;
 
 impl BaseDocument {
     /// Restyle the tree and then relayout it
@@ -350,7 +345,7 @@ impl BaseDocument {
                 damage.remove(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
                 // damage.insert(RestyleDamage::RELAYOUT | RestyleDamage::REPAINT);
             } else {
-                //if damage.contains(CONSTRUCT_DESCENDENT) {
+                // if damage.contains(CONSTRUCT_DESCENDENT) {
                 let layout_children = doc.nodes[node_id].layout_children.borrow_mut().take();
                 if let Some(layout_children) = layout_children {
                     for child_id in layout_children.iter().copied() {
@@ -452,8 +447,8 @@ impl BaseDocument {
                         LAYOUT_CTX.set(Some(layout_ctx));
                     }
 
-                    // If layout doesn't contain any inline boxes, then it is safe to populate the content_widths
-                    // cache during this parallelized stage.
+                    // If layout doesn't contain any inline boxes, then it is safe to populate the
+                    // content_widths cache during this parallelized stage.
                     // if layout.layout.inline_boxes().is_empty() {
                     //     layout.content_widths();
                     // }
@@ -481,10 +476,12 @@ impl BaseDocument {
         self.deferred_construction_nodes.clear();
     }
 
-    /// Walk the nodes now that they're properly styled and transfer their styles to the takia style system
+    /// Walk the nodes now that they're properly styled and transfer their styles to the takia style
+    /// system
     ///
     /// TODO: update takia to use an associated type instead of slab key
-    /// TODO: update takia to support traited styles so we don't even need to rely on takia for storage
+    /// TODO: update takia to support traited styles so we don't even need to rely on takia for
+    /// storage
     pub fn resolve_layout(&mut self) {
         let size = self.stylist.device().au_viewport_size();
 

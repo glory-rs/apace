@@ -3,13 +3,14 @@
 //! never for overflow: hidden. At rest nothing is painted, like other
 //! overlay scrollbar UIs.
 
+use std::sync::Arc;
+
 use anyrender::render_to_buffer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use apace_dom::{DocumentConfig, ScrollBehavior};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_paint::paint_scene;
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 const BLUE: [u8; 3] = [0, 0, 255];
 

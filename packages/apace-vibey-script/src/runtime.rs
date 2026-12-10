@@ -10,13 +10,13 @@ use apace_dom::BaseDocument;
 use boa_engine::{Context, Finalize, JsResult, Source, Trace};
 use boa_runtime::Console;
 use boa_runtime::console::{ConsoleState, Logger};
+use bootstrap::{BOOTSTRAP_JS, GEOMETRY_JS};
+use events::report_js_error;
+use modules::ApaceModuleLoader;
 use url::Url;
 
 use crate::fetch::ScriptFetcher;
 use crate::state::{DomCtx, ReadyState};
-use bootstrap::{BOOTSTRAP_JS, GEOMETRY_JS};
-use events::report_js_error;
-use modules::ApaceModuleLoader;
 
 mod bootstrap;
 mod css;
@@ -90,10 +90,10 @@ impl ScriptRuntime {
         //
         // Deliberately NOT registered:
         // - TimeoutExtension: apace-vibey-script has its own setTimeout/setInterval/
-        //   requestAnimationFrame implementation integrated with the document's
-        //   event loop and timer thread
-        // - FetchExtension/AbortControllerExtension: fetch should go through
-        //   the embedder's net provider, not an internal HTTP client
+        //   requestAnimationFrame implementation integrated with the document's event loop and
+        //   timer thread
+        // - FetchExtension/AbortControllerExtension: fetch should go through the embedder's net
+        //   provider, not an internal HTTP client
         boa_runtime::register_extensions(
             (
                 boa_runtime::extensions::Base64Extension,

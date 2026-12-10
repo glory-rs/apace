@@ -1,8 +1,15 @@
 //! Load first CLI argument as a url. Fallback to google.com if no CLI argument is provided.
 
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
 use anyrender::{PaintScene as _, render_to_buffer};
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use apace_dom::{DocumentConfig, util::Color};
+use apace_dom::DocumentConfig;
+use apace_dom::util::Color;
 use apace_html::HtmlDocument;
 use apace_net::Provider;
 use apace_paint::paint_scene;
@@ -10,13 +17,6 @@ use apace_traits::shell::{ColorScheme, Viewport};
 use peniko::Fill;
 use peniko::kurbo::Rect;
 use reqwest::Url;
-use std::sync::Arc;
-use std::{
-    fs::File,
-    io::Write,
-    path::{Path, PathBuf},
-    time::Instant,
-};
 
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:60.0) Gecko/20100101 Firefox/81.0";
 

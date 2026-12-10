@@ -1,18 +1,14 @@
 //! An implementation for Html5ever's sink trait, allowing us to parse HTML into a DOM.
 
-use html5ever::ParseOpts;
-use html5ever::tokenizer::TokenizerOpts;
-use html5ever::tree_builder::TreeBuilderOpts;
 use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell, RefMut};
 
 use apace_dom::node::Attribute;
 use apace_dom::{DocumentMutator, HtmlParserProvider, NodeId};
-use html5ever::{
-    QualName,
-    tendril::{StrTendril, TendrilSink},
-    tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink},
-};
+use html5ever::tendril::{StrTendril, TendrilSink};
+use html5ever::tokenizer::TokenizerOpts;
+use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeBuilderOpts, TreeSink};
+use html5ever::{ParseOpts, QualName};
 
 /// Convert an html5ever Attribute which uses tendril for its value to a apace Attribute
 /// which uses String.
@@ -157,8 +153,9 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
             .read_from(&mut html.as_bytes())
             .unwrap();
 
-        // html5ever creates a new fragment root node under the document node and parses the nodes into that fragment root.
-        // So here we move the children of the fragment root to element_id and then drop the fragment root.
+        // html5ever creates a new fragment root node under the document node and parses the nodes
+        // into that fragment root. So here we move the children of the fragment root to element_id
+        // and then drop the fragment root.
         let document_id = mutr.doc.root_node().id;
         let fragment_root_id = mutr.last_child_id(document_id).unwrap();
         let child_ids = mutr.child_ids(fragment_root_id);
@@ -243,8 +240,8 @@ impl<'m, 'doc> TreeSink for DocumentHtmlParser<'m, 'doc> {
     fn append_before_sibling(&self, sibling_id: &Self::Handle, new_node: NodeOrText<Self::Handle>) {
         match new_node {
             NodeOrText::AppendNode(id) => self.mutr().insert_nodes_before(*sibling_id, &[id]),
-            // If content to append is text, first attempt to append it to the node before sibling_node
-            // Else create a new text node and insert it before sibling_node
+            // If content to append is text, first attempt to append it to the node before
+            // sibling_node Else create a new text node and insert it before sibling_node
             NodeOrText::AppendText(text) => {
                 let previous_sibling_id = self.mutr().previous_sibling_id(*sibling_id);
                 let has_appended = if let Some(id) = previous_sibling_id {

@@ -1,10 +1,9 @@
 //! Element scrolling and argument conversion shared with Window.
 
-use crate::dom::to_rust_string;
-use crate::dom::{dom_ctx, this_node_id};
 use apace_dom::{NodeId, ScrollBehavior, ScrollLogicalPosition};
-use boa_engine::{Context, JsResult, JsValue};
-use boa_engine::{JsNativeError, js_string};
+use boa_engine::{Context, JsNativeError, JsResult, JsValue, js_string};
+
+use crate::dom::{dom_ctx, this_node_id, to_rust_string};
 
 // === Scrolling ===
 

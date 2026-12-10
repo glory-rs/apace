@@ -1,8 +1,10 @@
+use std::sync::{Arc, Mutex};
+
+use apace_traits::net::{NetHandler, NetProvider, Request};
+
 use crate::net::{Resource, ResourceLoadResponse};
 use crate::util::ImageType;
 use crate::{Attribute, BaseDocument, DocumentConfig, ImageLoadStatus, NodeId, qual_name};
-use apace_traits::net::{NetHandler, NetProvider, Request};
-use std::sync::{Arc, Mutex};
 #[derive(Default)]
 struct Provider(Mutex<Vec<Box<dyn NetHandler>>>);
 impl NetProvider for Provider {

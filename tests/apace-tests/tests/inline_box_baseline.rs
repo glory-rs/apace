@@ -5,10 +5,11 @@
 //! the `system-fonts` feature (enabled by default when testing the whole
 //! workspace) text measures 0x0 and the assertions pass vacuously.
 
+use std::sync::Arc;
+
 use apace_dom::{DocumentConfig, FontContext};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn layout_doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(

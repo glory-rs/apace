@@ -5,7 +5,6 @@ mod keyboard;
 mod pointer;
 mod wheel;
 
-use crate::util::Point;
 use apace_traits::events::{DomEvent, DomEventData, PointerCoords, UiEvent};
 pub use driver::{EventDriver, EventHandler, NoopEventHandler};
 use focus::generate_focus_events;
@@ -14,10 +13,10 @@ use keyboard::{KeyboardOrTextInputEvent, handle_key_or_input_event};
 pub(crate) use pointer::DragMode;
 use pointer::{handle_click, handle_pointerdown, handle_pointermove, handle_pointerup};
 pub(crate) use wheel::WheelGesture;
-
 use wheel::handle_wheel;
 
 use crate::BaseDocument;
+use crate::util::Point;
 
 fn adjust_coords_for_subdocument(
     coords: &mut PointerCoords,

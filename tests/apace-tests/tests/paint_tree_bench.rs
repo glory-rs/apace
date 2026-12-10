@@ -2,13 +2,14 @@
 //!
 //! Run with: `cargo test -p apace-tests --release --test paint_tree_bench -- --ignored --nocapture`
 
+use std::fmt::Write as _;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use anyrender::NullScenePainter;
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::fmt::Write as _;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 const WIDTH: u32 = 1200;
 const HEIGHT: u32 = 800;

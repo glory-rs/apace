@@ -354,7 +354,7 @@ fn elements_from_point(
     Ok(JsArray::from_iter(wrappers, context).into())
 }
 
-/// A `DOMException` for an unparseable selector, per the spec for
+/// A `DOMException` for an unparsable selector, per the spec for
 /// `querySelector` and friends
 fn invalid_selector_error(context: &mut Context, selector: &str) -> boa_engine::JsError {
     super::dom_exception(

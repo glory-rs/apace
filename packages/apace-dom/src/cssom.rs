@@ -7,7 +7,10 @@
 //! style rules, `@keyframes`, ...). An empty path denotes the stylesheet's own
 //! top-level rule list.
 
+use apace_traits::node_id::NodeId;
 use cssparser::Parser;
+// For `SelectorList::to_css_string`
+use cssparser::ToCss as _;
 use selectors::matching::QuirksMode;
 use selectors::parser::{ParseRelative, SelectorList};
 use style::font_face::FontFaceRule;
@@ -27,10 +30,6 @@ use style::stylesheets::{
     Origin, OriginSet, RulesMutateError, StylesheetInDocument,
 };
 use style_traits::{CssStringWriter, ParsingMode, ToCss};
-// For `SelectorList::to_css_string`
-use cssparser::ToCss as _;
-
-use apace_traits::node_id::NodeId;
 
 use crate::BaseDocument;
 use crate::net::StylesheetLoader;

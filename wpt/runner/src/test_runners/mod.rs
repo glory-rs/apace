@@ -1,16 +1,15 @@
 use std::collections::HashMap;
-use std::sync::LazyLock;
-use std::time::Duration;
-use std::{fs, sync::Arc, time::Instant};
+use std::fs;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use apace_dom::traversal::TreeTraverser;
 use apace_dom::{BaseDocument, Document as _, DocumentConfig};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_vibey_script::ScriptDocument;
+use harness_test::WptScriptFetcher;
 use log::{debug, warn};
 use regex::Regex;
-
-use harness_test::WptScriptFetcher;
 
 use crate::test_variants::is_xml;
 use crate::{SubtestCounts, TestFlags, TestKind, TestStatus, ThreadCtx};

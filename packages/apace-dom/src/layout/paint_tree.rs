@@ -8,20 +8,21 @@
 //! memoised per geometry generation, so replaying a cached list for a clean
 //! subtree can never paint or hit-test a box where layout no longer puts it.
 
-use apace_traits::node_id::NodeId;
 use std::cell::Cell;
 use std::ops::Range;
+
+use apace_traits::node_id::NodeId;
+use style::properties::generated::longhands::position::computed_value::T as Position;
+use style::selector_parser::RestyleDamage;
+use style::values::computed::Float;
+use style::values::specified::box_::DisplayInside;
 use stylo_takia::CopyStyleGetters;
+use takia::{Point, Rect};
 use thin_vec::ThinVec;
 
 use crate::layout::damage::ALL_DAMAGE;
 use crate::tree::NodeTree;
 use crate::{BaseDocument, Node};
-use style::properties::generated::longhands::position::computed_value::T as Position;
-use style::selector_parser::RestyleDamage;
-use style::values::computed::Float;
-use style::values::specified::box_::DisplayInside;
-use takia::{Point, Rect};
 
 /// Offset of the hoisted child `child_id` from the border box of its
 /// stacking-context root `sc_root_id`, excluding the child's own

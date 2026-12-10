@@ -1,35 +1,27 @@
-use apace_traits::node_id::NodeId;
 use core::str;
 use std::sync::Arc;
-use stylo_takia::CopyStyleGetters;
 
+use apace_traits::node_id::NodeId;
 use markup5ever::{QualName, local_name, ns};
 use parley::StyleProperty;
-use style::{
-    computed_values::position::T as PositionProperty,
-    data::ElementData as StyloElementData,
-    shared_lock::StylesheetGuards,
-    values::{
-        computed::{Content, ContentItem, Display, Float},
-        specified::box_::{DisplayInside, DisplayOutside},
-    },
-};
+use style::computed_values::position::T as PositionProperty;
+use style::data::ElementData as StyloElementData;
+use style::shared_lock::StylesheetGuards;
+use style::values::computed::{Content, ContentItem, Display, Float};
+use style::values::specified::box_::{DisplayInside, DisplayOutside};
+use stylo_takia::CopyStyleGetters;
 use thin_vec::ThinVec;
 
-use crate::{
-    BaseDocument, ElementData, Node, NodeData,
-    layout::damage::{
-        CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC, sort_layout_children_by_order,
-    },
-    node::{NodeFlags, NodeKind, SpecialElementData, TextInputData, TextLayout},
-    qual_name, stylo_to_parley,
-    traversal::iter_children_and_pseudos,
+use super::damage::ALL_DAMAGE;
+use super::list::collect_list_item_children;
+use super::replaced::is_inline_box_element;
+use super::table::build_table_context;
+use crate::layout::damage::{
+    CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC, sort_layout_children_by_order,
 };
-
-use super::{
-    damage::ALL_DAMAGE, list::collect_list_item_children, replaced::is_inline_box_element,
-    table::build_table_context,
-};
+use crate::node::{NodeFlags, NodeKind, SpecialElementData, TextInputData, TextLayout};
+use crate::traversal::iter_children_and_pseudos;
+use crate::{BaseDocument, ElementData, Node, NodeData, qual_name, stylo_to_parley};
 
 const DUMMY_NAME: QualName = qual_name!("div", html);
 
@@ -304,7 +296,8 @@ struct FlowClassification {
     all_inline: bool,
     all_out_of_flow: bool,
     has_contents: bool,
-    /// An in-flow inline-level child that is laid out in an anonymous block (text, or an inline box without block content).
+    /// An in-flow inline-level child that is laid out in an anonymous block (text, or an inline
+    /// box without block content).
     has_inline_level: bool,
 }
 
@@ -467,7 +460,7 @@ fn collect_layout_children_with_wrap(
         if matches!(tag_name, "svg") {
             let outer_html = doc.get_node(container_node_id).unwrap().svg_source();
 
-            // Remove contruction damage from subtree
+            // Remove construction damage from subtree
             doc.iter_subtree_mut(container_node_id, |id: NodeId, doc: &mut BaseDocument| {
                 doc.nodes[id].remove_damage(CONSTRUCT_BOX | CONSTRUCT_DESCENDENT | CONSTRUCT_FC);
             });
@@ -496,7 +489,7 @@ fn collect_layout_children_with_wrap(
             return;
         }
 
-        //Only ol tags have start and reversed attributes
+        // Only ol tags have start and reversed attributes
         let (mut index, reversed) = if tag_name == "ol" {
             (
                 el.attr_parsed(local_name!("start"))
@@ -510,7 +503,7 @@ fn collect_layout_children_with_wrap(
         collect_list_item_children(doc, &mut index, reversed, container_node_id);
     }
 
-    // Skip further construction if the node has no children or psuedo-children
+    // Skip further construction if the node has no children or pseudo-children
     {
         let node = &doc.nodes[container_node_id];
         if node.children.is_empty() && node.before().is_none() && node.after().is_none() {
@@ -645,8 +638,9 @@ fn collect_layout_children_with_wrap(
                     .and_then(|el| el.inline_layout_data.take());
                 let layout = existing_layout.unwrap_or_else(|| Box::new(TextLayout::new()));
 
-                // Queue node for inline layout construction. Deferring construction of inline layouts to a
-                // dedicated phase allows us to multithread the expensive text shaping step.
+                // Queue node for inline layout construction. Deferring construction of inline
+                // layouts to a dedicated phase allows us to multithread the expensive text shaping
+                // step.
                 doc.deferred_construction_nodes.push(ConstructionTask {
                     node_id: container_node_id,
                     data: ConstructionTaskData::InlineLayout(layout),
@@ -659,8 +653,8 @@ fn collect_layout_children_with_wrap(
                 return;
             }
 
-            // If the children are either all inline or all block then simply return the regular children
-            // as the layout children
+            // If the children are either all inline or all block then simply return the regular
+            // children as the layout children
             if classification.all_block & !classification.has_contents {
                 return push_non_whitespace_children_and_pseudos(
                     &mut out.children,
@@ -728,7 +722,7 @@ fn flush_pseudo_elements(doc: &mut BaseDocument, node_id: NodeId) {
         (1, before_style, before_node_id),
         (0, after_style, after_node_id),
     ] {
-        // Delete psuedo element if it exists but shouldn't
+        // Delete pseudo element if it exists but shouldn't
         if let (Some(pe_node_id), None) = (pe_node_id, &pe_style) {
             doc.remove_and_drop_pe(pe_node_id);
             let node = &mut doc.nodes[node_id];
@@ -771,7 +765,7 @@ fn flush_pseudo_elements(doc: &mut BaseDocument, node_id: NodeId) {
             doc.pending_style_image_nodes.push(new_node_id);
         }
 
-        // Else: Update psuedo element
+        // Else: Update pseudo element
         if let (Some(pe_node_id), Some(pe_style)) = (pe_node_id, pe_style) {
             // Sync the pseudo-element's text node with its `content` style, which
             // may have changed (e.g. `details[open] summary::after { content: ... }`).
@@ -844,7 +838,8 @@ enum ChildFlow {
     FlexOrGrid,
 }
 
-/// Handles the cases where there are text nodes or inline nodes that need to be wrapped in an anonymous block node
+/// Handles the cases where there are text nodes or inline nodes that need to be wrapped in an
+/// anonymous block node
 fn collect_complex_layout_children(
     doc: &mut BaseDocument,
     container_node_id: NodeId,
@@ -873,8 +868,8 @@ fn collect_complex_layout_children(
 
         let is_whitespace_node = doc.nodes[child_id].is_whitespace_node();
 
-        // Skip comment nodes. Note that we do *not* skip `Display::None` nodes as they may need to be hidden.
-        // Takia knows how to deal with `Display::None` children.
+        // Skip comment nodes. Note that we do *not* skip `Display::None` nodes as they may need to
+        // be hidden. Takia knows how to deal with `Display::None` children.
         //
         // Also hide all-whitespace flexbox children as these should be ignored
         if child_node_kind == NodeKind::Comment
@@ -1003,7 +998,7 @@ fn create_checkbox_input(doc: &mut BaseDocument, input_element_id: NodeId) {
 
 /// Find and return the "layout_children" (inline boxes) for an inline layout
 /// without actually constructing the layout. This allows us to defer the expensive
-/// construction of the Parley layout (which invokes text shaping) to a paralell phase.
+/// construction of the Parley layout (which invokes text shaping) to a parallel phase.
 pub(crate) fn find_inline_layout_embedded_boxes(
     doc: &mut BaseDocument,
     inline_context_root_node_id: NodeId,
@@ -1031,7 +1026,7 @@ pub(crate) fn find_inline_layout_embedded_boxes(
                 (DisplayOutside::Inline, DisplayInside::Flow) => doc.nodes[child_id]
                     .element_data()
                     .is_some_and(|el| !is_inline_box_element(&el.name.local)),
-                (_, _) => false,
+                (..) => false,
             };
             if do_recurse {
                 // This child is flattened into the ancestor's inline context,
@@ -1114,7 +1109,7 @@ pub(crate) fn find_inline_layout_embedded_boxes(
                         }
                     }
                     // Inline box
-                    (_, _) => {
+                    (..) => {
                         layout_children.push(node_id);
                     }
                 };

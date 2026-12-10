@@ -1,10 +1,10 @@
 //! Code related to writing a report in "WPT Report" format
 
-use std::{path::Path, process::Command};
-use wptreport::{
-    reports::wpt_report::{self, StandardRunInfo, WptRunInfo},
-    wpt_report::WptReport,
-};
+use std::path::Path;
+use std::process::Command;
+
+use wptreport::reports::wpt_report::{self, StandardRunInfo, WptRunInfo};
+use wptreport::wpt_report::WptReport;
 
 use crate::{TestKind, TestResult, TestStatus};
 

@@ -1,10 +1,12 @@
 //! Request/completion leases bound the entire pipeline, including errors.
-use crate::{ResourceLimits, document::DocumentEvent};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Poll, Waker};
+
+use crate::ResourceLimits;
+use crate::document::DocumentEvent;
 
 #[derive(Clone)]
 pub(crate) struct DocumentSender {
@@ -264,11 +266,10 @@ impl Drop for Reserve {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Weak;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
-    use std::sync::{
-        Weak,
-        atomic::{AtomicUsize, Ordering},
-    };
     struct Wake {
         pool: Weak<RequestPool>,
         count: Arc<AtomicUsize>,

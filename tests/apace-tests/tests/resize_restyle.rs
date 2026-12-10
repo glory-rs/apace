@@ -2,11 +2,12 @@
 //! invalidated for origins whose media query results changed and for elements
 //! whose styles use viewport units (vw/vh/etc).
 
+use std::sync::Arc;
+
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
 use markup5ever::{QualName, local_name, ns};
-use std::sync::Arc;
 
 const HTML: &str = r#"<!DOCTYPE html>
 <html><head><style>

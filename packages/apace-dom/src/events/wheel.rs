@@ -1,7 +1,5 @@
-use apace_traits::{
-    events::{ApaceWheelEvent, ApaceWheelPhase, ApaceWheelSource, DomEvent},
-    node_id::NodeId,
-};
+use apace_traits::events::{ApaceWheelEvent, ApaceWheelPhase, ApaceWheelSource, DomEvent};
+use apace_traits::node_id::NodeId;
 
 use crate::BaseDocument;
 

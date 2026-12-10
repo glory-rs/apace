@@ -23,8 +23,8 @@ pub fn main() {
 
     // Create the Wingy application and window
     let event_loop = create_default_event_loop();
-    let (proxy, reciever) = ApaceShellProxy::new(event_loop.create_proxy());
-    let mut application = ApaceApplication::new(proxy, reciever);
+    let (proxy, receiver) = ApaceShellProxy::new(event_loop.create_proxy());
+    let mut application = ApaceApplication::new(proxy, receiver);
     let renderer = VelloWindowRenderer::new();
     let window = WindowConfig::new(Box::new(doc), renderer);
     application.add_window(window);

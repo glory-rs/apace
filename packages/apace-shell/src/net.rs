@@ -29,9 +29,10 @@ mod data_uri_net_provider {
     //!
     //! Provides an implementation of the [`apace_traits::net::NetProvider`] trait.
 
+    use std::sync::Arc;
+
     use apace_traits::net::{Bytes, NetHandler, NetProvider, NetWaker, Request};
     use data_url::DataUrl;
-    use std::sync::Arc;
 
     pub struct DataUriNetProvider {
         #[allow(unused)]
@@ -52,11 +53,13 @@ mod data_uri_net_provider {
             match request.url.scheme() {
                 "data" => {
                     let Ok(data_url) = DataUrl::process(request.url.as_str()) else {
-                        // callback.call(doc_id, Err(Some(String::from("Failed to parse data uri"))));
+                        // callback.call(doc_id, Err(Some(String::from("Failed to parse data
+                        // uri"))));
                         return;
                     };
                     let Ok(decoded) = data_url.decode_to_vec() else {
-                        // callback.call(doc_id, Err(Some(String::from("Failed to decode data uri"))));
+                        // callback.call(doc_id, Err(Some(String::from("Failed to decode data
+                        // uri"))));
                         return;
                     };
                     let bytes = Bytes::from(decoded.0);

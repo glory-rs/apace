@@ -1,15 +1,12 @@
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
 use apace_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use data_url::DataUrl;
 use log::{debug, warn};
-use std::{
-    collections::HashMap,
-    panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-};
 
 static REQUEST_ID: AtomicUsize = AtomicUsize::new(0);
 
@@ -222,8 +219,9 @@ impl<T> InternalQueue<T> {
     }
 
     pub fn for_each(&self, mut cb: impl FnMut(T)) {
-        // Note: we use a temporary Vec here so that the mutex is unlocked prior to any of the callbacks being called.
-        // This prevents the mutex from being poisoned if any of the callbacks panic, allowing it to be reused for further tests.
+        // Note: we use a temporary Vec here so that the mutex is unlocked prior to any of the
+        // callbacks being called. This prevents the mutex from being poisoned if any of the
+        // callbacks panic, allowing it to be reused for further tests.
         let mut requests = self.requests.lock().unwrap_or_else(|err| err.into_inner());
         let completed: Vec<Result<T, ()>> = requests
             .extract_if(|_, req| !matches!(req.status, RequestStatus::InProgress))

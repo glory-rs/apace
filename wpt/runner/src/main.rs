@@ -1,6 +1,17 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+use std::cell::RefCell;
+use std::fmt::Display;
+use std::fs::File;
+use std::io::{BufWriter, IsTerminal, Write, stdout};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{self, Path, PathBuf};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant, SystemTime};
+use std::{env, fs};
+
 use anyrender::ImageRenderer as _;
 #[cfg(feature = "gpu")]
 use anyrender_vello::VelloImageRenderer;
@@ -10,33 +21,19 @@ use apace_dom::net::Resource;
 use apace_traits::navigation::{DummyNavigationProvider, NavigationProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
 use atomic_float::AtomicF64;
+use bitflags::bitflags;
+use log::{error, info};
+use owo_colors::OwoColorize;
 use panic_backtrace::StashedPanicInfo;
 use parley::FontContext;
+use rayon::prelude::*;
+use regex::Regex;
 use report::{generate_expectations, generate_report};
 use supports_hyperlinks::Stream as HyperlinkStream;
 use terminal_link::Link;
 use test_runners::{SubtestResult, process_test_file};
 use thread_local::ThreadLocal;
 use url::Url;
-
-use rayon::prelude::*;
-use regex::Regex;
-
-use bitflags::bitflags;
-use log::{error, info};
-use owo_colors::OwoColorize;
-use std::cell::RefCell;
-use std::fmt::Display;
-use std::fs::File;
-use std::io::{BufWriter, IsTerminal, Write, stdout};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{self, Path, PathBuf};
-use std::sync::Arc;
-use std::sync::LazyLock;
-use std::sync::atomic::Ordering;
-use std::sync::atomic::{AtomicU32, AtomicUsize};
-use std::time::{Duration, Instant, SystemTime};
-use std::{env, fs};
 
 mod test_runners;
 
@@ -334,7 +331,7 @@ struct ThreadCtx {
     font_ctx: FontContext,
     buffers: Buffers,
 
-    // Things that aren't really thread-specifc, but are convenient to store here
+    // Things that aren't really thread-specific, but are convenient to store here
     link_re: Regex,
     rel_re: Regex,
     href_re: Regex,

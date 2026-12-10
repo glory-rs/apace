@@ -2,10 +2,11 @@
 //! coalesced: they accumulate on the document and are applied to the stylist
 //! as a single device rebuild at the start of the next resolve.
 
+use std::sync::Arc;
+
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 const HTML: &str = r#"<!DOCTYPE html>
 <html><head><style>

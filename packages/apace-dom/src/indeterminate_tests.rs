@@ -1,6 +1,7 @@
-use crate::{Attribute, BaseDocument, DocumentConfig, UserAgentStylesheet, qual_name};
 use apace_traits::shell::Viewport;
 use style_dom::ElementState;
+
+use crate::{Attribute, BaseDocument, DocumentConfig, UserAgentStylesheet, qual_name};
 
 #[test]
 fn mixed_property_is_independent_preserved_on_attach_and_invalidates_related_selectors() {

@@ -3,10 +3,11 @@
 //! container whose only content is an inline-level pseudo gets an inline formatting
 //! context (and a baseline from it) rather than the pseudo as a block-level child.
 
+use std::sync::Arc;
+
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn layout_doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(

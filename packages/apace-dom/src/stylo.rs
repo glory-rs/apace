@@ -1,32 +1,28 @@
 //! Enable the dom to participate in styling by servo
-//!
 
-use apace_traits::node_id::NodeId;
 use std::ptr::NonNull;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
-use stylo_takia::CopyStyleGetters;
 
-use crate::StyleThreading;
-use crate::layout::damage::compute_layout_damage;
-use crate::node::Node;
-use crate::node::NodeData;
+use apace_traits::node_id::NodeId;
 use markup5ever::{LocalName, LocalNameStaticSet, Namespace, NamespaceStaticSet, local_name, ns};
+use selectors::attr::{AttrSelectorOperation, NamespaceConstraint};
 use selectors::bloom::BLOOM_HASH_MASK;
-use selectors::{
-    Element, OpaqueElement,
-    attr::{AttrSelectorOperation, NamespaceConstraint},
-    matching::{ElementSelectorFlags, MatchingContext, VisitedHandlingMode},
-    sink::Push,
-};
+use selectors::matching::{ElementSelectorFlags, MatchingContext, VisitedHandlingMode};
+use selectors::sink::Push;
+use selectors::{Element, OpaqueElement};
 use style::CaseSensitivityExt;
-use style::animation::AnimationSetKey;
-use style::animation::AnimationState;
+use style::animation::{AnimationSetKey, AnimationState};
 use style::applicable_declarations::ApplicableDeclarationBlock;
 use style::bloom::each_relevant_element_hash;
 use style::color::AbsoluteColor;
 use style::data::{ElementDataMut, ElementDataRef};
 use style::global_style_data::STYLE_THREAD_POOL;
+use stylo_takia::CopyStyleGetters;
+
+use crate::StyleThreading;
+use crate::layout::damage::compute_layout_damage;
+use crate::node::{Node, NodeData};
 
 /// Serialises `Parallel` style traversals across documents. Stylo's per-worker
 /// caches (`StyleSharingCache`, `StyleBloom`) live in native thread-locals that
@@ -34,38 +30,31 @@ use style::global_style_data::STYLE_THREAD_POOL;
 /// flight on the shared pool at once panic with `already mutably borrowed`
 /// (<https://github.com/DioxusLabs/blitz/issues/430>).
 static PARALLEL_TRAVERSAL_LOCK: Mutex<()> = Mutex::new(());
+use style::Atom;
+use style::context::{
+    QuirksMode, RegisteredSpeculativePainter, RegisteredSpeculativePainters, SharedStyleContext,
+    StyleContext, ThreadLocalStyleContext,
+};
+use style::dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot};
+use style::global_style_data::GLOBAL_STYLE_DATA;
 use style::invalidation::element::restyle_hints::RestyleHint;
-use style::properties::ComputedValues;
-use style::properties::{Importance, PropertyDeclaration};
-use style::rule_tree::CascadeLevel;
-use style::rule_tree::CascadeOrigin;
-use style::selector_parser::PseudoElement;
-use style::selector_parser::RestyleDamage;
+use style::properties::{
+    ComputedValues, Importance, PropertyDeclaration, PropertyDeclarationBlock,
+};
+use style::rule_tree::{CascadeLevel, CascadeOrigin};
+use style::selector_parser::{NonTSPseudoClass, PseudoElement, RestyleDamage, SelectorImpl};
+use style::servo_arc::{Arc, ArcBorrow};
+use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
 use style::stylesheets::layer_rule::LayerOrder;
 use style::stylesheets::scope_rule::ImplicitScopeRoot;
-use style::values::AtomString;
-use style::values::specified::{NoCalcPercentage, XLang};
-use style::{
-    Atom,
-    context::{
-        QuirksMode, RegisteredSpeculativePainter, RegisteredSpeculativePainters,
-        SharedStyleContext, StyleContext, ThreadLocalStyleContext,
-    },
-    dom::{LayoutIterator, NodeInfo, OpaqueNode, TDocument, TElement, TNode, TShadowRoot},
-    global_style_data::GLOBAL_STYLE_DATA,
-    properties::PropertyDeclarationBlock,
-    selector_parser::{NonTSPseudoClass, SelectorImpl},
-    servo_arc::{Arc, ArcBorrow},
-    shared_lock::{Locked, SharedRwLock, StylesheetGuards},
-    stylist::RuleInclusion,
-    thread_state::ThreadState,
-    traversal::{DomTraversal, resolve_style},
-    traversal_flags::TraversalFlags,
-    values::{AtomIdent, GenericAtomIdent},
-};
-use style_dom::ElementState;
-
+use style::stylist::RuleInclusion;
+use style::thread_state::ThreadState;
+use style::traversal::{DomTraversal, resolve_style};
+use style::traversal_flags::TraversalFlags;
 use style::values::computed::text::TextAlign as StyloTextAlign;
+use style::values::specified::{NoCalcPercentage, XLang};
+use style::values::{AtomIdent, AtomString, GenericAtomIdent};
+use style_dom::ElementState;
 
 impl crate::document::BaseDocument {
     pub fn resolve_stylist(&mut self, now: f64) {
@@ -306,8 +295,9 @@ impl crate::document::BaseDocument {
 
 /// A handle to a node that Servo's style traits are implemented against
 ///
-/// Since ApaceNodes are not persistent (IE we don't keep the pointers around between frames), we choose to just implement
-/// the tree structure in the nodes themselves, and temporarily give out pointers during the layout phase.
+/// Since ApaceNodes are not persistent (IE we don't keep the pointers around between frames), we
+/// choose to just implement the tree structure in the nodes themselves, and temporarily give out
+/// pointers during the layout phase.
 type ApaceNode<'a> = &'a Node;
 
 impl<'a> TDocument for ApaceNode<'a> {
@@ -398,8 +388,8 @@ impl<'a> TNode for ApaceNode<'a> {
         true
     }
 
-    // I think this is the same as parent_node only in the cases when the direct parent is not a real element, forcing us
-    // to travel upwards
+    // I think this is the same as parent_node only in the cases when the direct parent is not a
+    // real element, forcing us to travel upwards
     //
     // For the sake of this demo, we're just going to return the parent node ann
     fn traversal_parent(&self) -> Option<Self::ConcreteElement> {
@@ -438,13 +428,14 @@ impl selectors::Element for ApaceNode<'_> {
     type Impl = SelectorImpl;
 
     fn opaque(&self) -> selectors::OpaqueElement {
-        // This correctly uses a unique id for the OpaqueElement (unlike using a pointer to the "slot")
-        // However, it makes it impossible for us to "rehydrate" the OpaqueElement back into an actual Element
-        // which is required to implement the `implicit_scope_for_sheet_in_shadow_root` method below
+        // This correctly uses a unique id for the OpaqueElement (unlike using a pointer to the
+        // "slot") However, it makes it impossible for us to "rehydrate" the OpaqueElement back into
+        // an actual Element which is required to implement the
+        // `implicit_scope_for_sheet_in_shadow_root` method below
         //
-        // We should see if selectors will accept a PR that allows us to use 128bits for the OpaqueElement. Or
-        // find some other solution that will enable "rehydration". This is required to enable and use the
-        // Shadow DOM functionality in Stylo.
+        // We should see if selectors will accept a PR that allows us to use 128bits for the
+        // OpaqueElement. Or find some other solution that will enable "rehydration". This is
+        // required to enable and use the Shadow DOM functionality in Stylo.
         let non_null =
             NonNull::new((self.id.as_u64() as usize).wrapping_add(1) as *mut ()).unwrap();
         OpaqueElement::from_ptr(non_null)
@@ -609,7 +600,7 @@ impl selectors::Element for ApaceNode<'_> {
             None => None,
         };
 
-        pseudo.is_some_and(|psuedo| psuedo == *pe)
+        pseudo.is_some_and(|pseudo| pseudo == *pe)
     }
 
     fn apply_selector_flags(&self, flags: ElementSelectorFlags) {
@@ -1235,7 +1226,8 @@ impl<'a> TElement for ApaceNode<'a> {
                 let is_cell = *tag == local_name!("td") || *tag == local_name!("th");
                 let ignoring_zero = is_cell || (is_width && *tag == local_name!("table"));
                 if let Some(size) = parse_size_attr(value, ignoring_zero) {
-                    use style::values::generics::{NonNegative, length::Size};
+                    use style::values::generics::NonNegative;
+                    use style::values::generics::length::Size;
                     let size = Size::LengthPercentage(NonNegative(size));
                     push_style(if is_width {
                         PropertyDeclaration::Width(size)
@@ -1301,7 +1293,8 @@ impl<'a> TElement for ApaceNode<'a> {
                                 BorderSideWidth::from_px(0.0),
                             ));
                         } else if size > 1 {
-                            use style::values::generics::{NonNegative, length::Size};
+                            use style::values::generics::NonNegative;
+                            use style::values::generics::length::Size;
                             use style::values::specified::LengthPercentage;
                             let height =
                                 LengthPercentage::Length(NoCalcLength::from_px((size - 2) as f32));
@@ -1322,7 +1315,8 @@ impl<'a> TElement for ApaceNode<'a> {
                 && (*name == local_name!("width") || *name == local_name!("height"))
             {
                 if let Some(size) = parse_svg_size_attr(value) {
-                    use style::values::generics::{NonNegative, length::Size};
+                    use style::values::generics::NonNegative;
+                    use style::values::generics::length::Size;
                     let size = Size::LengthPercentage(NonNegative(size));
                     push_style(if *name == local_name!("width") {
                         PropertyDeclaration::Width(size)
@@ -1426,7 +1420,8 @@ impl<'a> TElement for ApaceNode<'a> {
         &self,
         _display: &style::values::specified::Display,
     ) -> euclid::default::Size2D<Option<app_units::Au>> {
-        // FIXME: Implement container queries. For now this effectively disables them without panicking.
+        // FIXME: Implement container queries. For now this effectively disables them without
+        // panicking.
         Default::default()
     }
 
@@ -1677,9 +1672,10 @@ fn sync_pseudo_element_styles(
 /// dedicated storage on the node: the URLs referenced by the new style differ
 /// from the image data currently stored on the node.
 fn needs_style_image_flush(node: &Node, style: &ComputedValues) -> bool {
-    use crate::node::ImageResourceData;
     use style::url::ComputedUrl;
     use style::values::computed::image::Image;
+
+    use crate::node::ImageResourceData;
 
     fn out_of_sync(style_images: &[Image], stored: &[Option<ImageResourceData>]) -> bool {
         if style_images.len() != stored.len() {

@@ -1,5 +1,7 @@
 //! Dragging an overlay scrollbar thumb scrolls the container.
 
+use std::sync::Arc;
+
 use apace_dom::{DocumentConfig, EventDriver, NodeId, NoopEventHandler, ScrollBehavior};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::events::{
@@ -7,8 +9,6 @@ use apace_traits::events::{
     PointerDetails, UiEvent,
 };
 use apace_traits::shell::{ColorScheme, Viewport};
-
-use std::sync::Arc;
 
 fn pointer_event(x: f32, y: f32, buttons: MouseEventButtons) -> ApacePointerEvent {
     ApacePointerEvent {

@@ -3,12 +3,12 @@ use apace_traits::events::{
 };
 use apace_traits::shell::ColorScheme;
 use keyboard_types::{Code, Key, Modifiers, NamedKey};
-use wingy::event::KeyEvent as WingyKeyEvent;
-use wingy::event::{ButtonSource, ElementState};
-use wingy::event::{Ime, PointerKind, PointerSource};
-use wingy::keyboard::Key as WingyKey;
-use wingy::keyboard::ModifiersState as WingyModifiers;
-use wingy::keyboard::PhysicalKey as WingyPhysicalKey;
+use wingy::event::{
+    ButtonSource, ElementState, Ime, KeyEvent as WingyKeyEvent, PointerKind, PointerSource,
+};
+use wingy::keyboard::{
+    Key as WingyKey, ModifiersState as WingyModifiers, PhysicalKey as WingyPhysicalKey,
+};
 use wingy::window::Theme;
 
 pub(crate) fn theme_to_color_scheme(theme: Theme) -> ColorScheme {

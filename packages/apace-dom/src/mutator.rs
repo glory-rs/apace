@@ -1,8 +1,15 @@
-use apace_traits::node_id::NodeId;
-use markup5ever::LocalName;
 use std::collections::HashSet;
 use std::mem;
 use std::ops::{Deref, DerefMut, Range};
+
+use apace_traits::node_id::NodeId;
+use apace_traits::shell::Viewport;
+use markup5ever::LocalName;
+use selectors::matching::ElementSelectorFlags;
+use style::Atom;
+use style::invalidation::element::restyle_hints::RestyleHint;
+use style::stylesheets::OriginSet;
+use thin_vec::ThinVec;
 
 use crate::layout::damage::ALL_DAMAGE;
 use crate::net::{ImageHandler, ResourceHandler, StylesheetHandler};
@@ -12,12 +19,6 @@ use crate::util::ImageType;
 use crate::{
     Attribute, BaseDocument, Document, ElementData, Node, NodeData, QualName, local_name, qual_name,
 };
-use apace_traits::shell::Viewport;
-use selectors::matching::ElementSelectorFlags;
-use style::Atom;
-use style::invalidation::element::restyle_hints::RestyleHint;
-use style::stylesheets::OriginSet;
-use thin_vec::ThinVec;
 
 macro_rules! tag_and_attr {
     ($tag:tt, $attr:tt) => {
@@ -229,7 +230,8 @@ impl DocumentMutator<'_> {
 
         let text = match node.data {
             NodeData::Text(ref mut text) => text,
-            // TODO: otherwise this is basically element.textContent which is a bit different - need to parse as html
+            // TODO: otherwise this is basically element.textContent which is a bit different - need
+            // to parse as html
             _ => return,
         };
 
@@ -1706,16 +1708,13 @@ impl Drop for ViewportMut<'_> {
 
 #[cfg(test)]
 mod test {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use apace_traits::shell::{ColorScheme, ShellProvider, Viewport};
     use style::media_queries::MediaType;
     use style::servo_arc::Arc as ServoArc;
     use style_dom::ElementState;
-
-    use std::sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    };
-
-    use apace_traits::shell::{ColorScheme, ShellProvider, Viewport};
 
     use super::{DocumentMutator, NodeId};
     use crate::{Attribute, BaseDocument, DocumentConfig, ElementData, NodeData, qual_name};
@@ -2379,10 +2378,11 @@ mod test {
             boxes(fresh),
             "incremental layout differs from a fresh layout of the mutated document"
         );
-        for (i, ((name, _, inc), (_, _, fre))) in incremental.iter().zip(fresh).enumerate() {
+        for (i, ((name, _, inc), (_, _, fresh_values))) in incremental.iter().zip(fresh).enumerate()
+        {
             let differing: Vec<String> = crate::resolved_style_property_names()
                 .iter()
-                .zip(inc.iter().zip(fre))
+                .zip(inc.iter().zip(fresh_values))
                 .filter(|(_, (a, b))| a != b)
                 .map(|(property, (a, b))| format!("{property}: {a:?} vs {b:?}"))
                 .collect();

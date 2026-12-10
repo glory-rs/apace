@@ -1,16 +1,13 @@
 use euclid::default::Rect;
 use kurbo::{Affine, Vec2};
-use style::{
-    properties::generated::style_structs::Box as BoxStyleStruct,
-    values::{
-        computed::{CSSPixelLength, Rotate},
-        generics::transform::{Scale, Translate},
-    },
-};
+use style::properties::generated::style_structs::Box as BoxStyleStruct;
+use style::values::computed::{CSSPixelLength, Rotate};
+use style::values::generics::transform::{Scale, Translate};
 
 // 6. Current Transformation Matrix
 //
-// The transformation matrix is computed from the transform, transform-origin, translate, rotate, scale, and offset properties as follows:
+// The transformation matrix is computed from the transform, transform-origin, translate, rotate,
+// scale, and offset properties as follows:
 //
 //   - Start with the identity matrix.
 //   - Translate by the computed X, Y, and Z values of transform-origin.
@@ -43,7 +40,7 @@ pub fn resolve_2d_transform(
             Some(angle.radians64() * z.signum() as f64)
         }
         // TODO: support 3D transforms
-        Rotate::Rotate3D(_, _, _, _) => None,
+        Rotate::Rotate3D(..) => None,
     };
 
     let scale_transform = match &box_styles.scale {

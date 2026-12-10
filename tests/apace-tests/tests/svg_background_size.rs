@@ -6,6 +6,8 @@
 //! positioning area rather than painted at its `viewBox` pixel size (the bug
 //! that made the crowdsupply.com `.navbar-logo` render at ~2x).
 
+use std::sync::Arc;
+
 use anyrender::render_to_buffer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 use apace_dom::DocumentConfig;
@@ -13,7 +15,6 @@ use apace_dom::node::{ImageData, SvgImageData};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_paint::paint_scene;
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 /// Renders a 100x100 div whose `background` is set to the given shorthand and
 /// whose loaded background image is the provided SVG source. Returns the pixel

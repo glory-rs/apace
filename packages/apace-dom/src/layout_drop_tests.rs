@@ -1,5 +1,6 @@
-use crate::{Attribute, BaseDocument, DocumentConfig, NodeId, UserAgentStylesheet, qual_name};
 use apace_traits::shell::Viewport;
+
+use crate::{Attribute, BaseDocument, DocumentConfig, NodeId, UserAgentStylesheet, qual_name};
 
 fn class(value: &str) -> Vec<Attribute> {
     vec![Attribute {

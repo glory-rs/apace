@@ -2,17 +2,16 @@
 //! child toggles the `open` attribute of its <details> ancestor, and the
 //! user-agent stylesheet hides everything except that summary while closed.
 
+use std::sync::Arc;
+
 use apace_dom::{Document, DocumentConfig, NodeId};
 use apace_html::{HtmlDocument, HtmlProvider};
-use apace_traits::{
-    events::{
-        ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
-    },
-    shell::{ColorScheme, Viewport},
+use apace_traits::events::{
+    ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point, PointerCoords,
+    PointerDetails, UiEvent,
 };
+use apace_traits::shell::{ColorScheme, Viewport};
 use markup5ever::local_name;
-use std::sync::Arc;
 
 fn doc(html: &str) -> HtmlDocument {
     doc_scaled(html, 1.0)

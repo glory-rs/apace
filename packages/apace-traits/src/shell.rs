@@ -14,8 +14,8 @@ pub enum ImePurpose {
 // TODO: fill out with meaningful errors
 pub struct ClipboardError;
 
-/// Abstraction over windowing / operating system ("shell") functionality that allows a Apace document
-/// to access that functionality without depending on a specific shell environment.
+/// Abstraction over windowing / operating system ("shell") functionality that allows a Apace
+/// document to access that functionality without depending on a specific shell environment.
 pub trait ShellProvider: Send + Sync + 'static {
     fn set_ime_purpose(&self, purpose: ImePurpose) {
         let _ = purpose;

@@ -3,28 +3,25 @@
 //!
 //! Masks are applied by:
 //!
-//!  1. Pushing an isolation layer (clipped to the mask painting area) before the
-//!     element is painted
+//!  1. Pushing an isolation layer (clipped to the mask painting area) before the element is painted
 //!  2. Painting the element (and its descendants) as normal
-//!  3. Pushing a `Compose::DestIn` layer and drawing the mask image layers into it,
-//!     which multiplies the alpha of the already-painted element by the alpha of
-//!     the mask
+//!  3. Pushing a `Compose::DestIn` layer and drawing the mask image layers into it, which
+//!     multiplies the alpha of the already-painted element by the alpha of the mask
 //!  4. Popping both layers
 //!
 //! The mask image layers themselves are positioned/sized/repeated using the same
 //! code as `background-image` layers (see `background.rs`), as the `mask-*` and
 //! `background-*` properties share computed value types.
-use crate::render::background::get_cyclic;
-
-use super::background::ImageLayerStyles;
-use super::{ALMOST_OPAQUE, ElementCx};
 use anyrender::PaintScene;
 use peniko::{BlendMode, Compose, Fill, Mix};
 use style::properties::generated::longhands::mask_composite::single_value::computed_value::T as StyloMaskComposite;
 use style::values::generics::image::GenericImage;
-
 #[cfg(feature = "tracing")]
 use tracing::warn;
+
+use super::background::ImageLayerStyles;
+use super::{ALMOST_OPAQUE, ElementCx};
+use crate::render::background::get_cyclic;
 
 impl ElementCx<'_, '_> {
     /// Whether the element has any CSS `mask-image` layers

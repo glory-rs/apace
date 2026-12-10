@@ -1,7 +1,8 @@
+use std::sync::Arc;
+
 use apace_dom::{DocumentConfig, NodeData, NodeId};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn document() -> HtmlDocument {
     HtmlDocument::from_html(

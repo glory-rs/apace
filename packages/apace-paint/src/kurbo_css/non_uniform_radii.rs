@@ -1,5 +1,6 @@
-use kurbo::Vec2;
 use std::ops::{Mul, MulAssign};
+
+use kurbo::Vec2;
 
 /// Radii for each corner of a non-uniform rounded rectangle.
 ///

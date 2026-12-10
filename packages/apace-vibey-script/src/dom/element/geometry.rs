@@ -1,12 +1,11 @@
 //! Layout-dependent element dimensions and bounding rectangles.
 
-use crate::dom::node_or_null;
-use crate::dom::{dom_ctx, this_node_id};
 use apace_dom::NodeId;
-use boa_engine::js_string;
 use boa_engine::object::{JsObject, ObjectInitializer};
 use boa_engine::property::Attribute as PropAttribute;
-use boa_engine::{Context, JsResult, JsValue};
+use boa_engine::{Context, JsResult, JsValue, js_string};
+
+use crate::dom::{dom_ctx, node_or_null, this_node_id};
 
 // === Geometry ===
 

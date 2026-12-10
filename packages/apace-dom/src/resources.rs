@@ -1,7 +1,9 @@
 //! Bounded document resources. Local patch for long-lived virtualized views.
 use std::collections::HashMap;
 
-use crate::{BaseDocument, NodeId, node::ImageData, util::ImageType};
+use crate::node::ImageData;
+use crate::util::ImageType;
+use crate::{BaseDocument, NodeId};
 #[cfg(test)]
 #[path = "image_observation_tests.rs"]
 mod image_observation_tests;

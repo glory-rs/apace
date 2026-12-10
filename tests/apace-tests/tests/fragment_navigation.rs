@@ -1,17 +1,16 @@
 //! Fragment navigation: resolving a URL fragment (the `#...` part) to an element
 //! and scrolling the viewport to it.
 
-use apace_dom::{Document, DocumentConfig, FontContext, ScrollBehavior, ScrollLogicalPosition};
-use apace_html::{HtmlDocument, HtmlProvider};
-use apace_traits::{
-    events::{
-        ApacePointerEvent, ApacePointerId, ApaceWheelDelta, ApaceWheelEvent, MouseEventButton,
-        MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent,
-    },
-    shell::{ColorScheme, Viewport},
-};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use apace_dom::{Document, DocumentConfig, FontContext, ScrollBehavior, ScrollLogicalPosition};
+use apace_html::{HtmlDocument, HtmlProvider};
+use apace_traits::events::{
+    ApacePointerEvent, ApacePointerId, ApaceWheelDelta, ApaceWheelEvent, MouseEventButton,
+    MouseEventButtons, Point, PointerCoords, PointerDetails, UiEvent,
+};
+use apace_traits::shell::{ColorScheme, Viewport};
 
 fn layout_doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(

@@ -1,8 +1,9 @@
+use std::sync::Arc;
+
 use accesskit::{Node as AccessKitNode, Role};
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 use test_that::prelude::*;
 
 #[test]

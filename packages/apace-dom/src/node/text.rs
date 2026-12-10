@@ -1,8 +1,6 @@
-use apace_traits::{
-    events::{ApaceImeEvent, ApaceKeyEvent},
-    node_id::NodeId,
-    shell::ShellProvider,
-};
+use apace_traits::events::{ApaceImeEvent, ApaceKeyEvent};
+use apace_traits::node_id::NodeId;
+use apace_traits::shell::ShellProvider;
 use keyboard_types::{Key, Modifiers, NamedKey};
 use parley::{ContentWidths, FontContext, LayoutContext};
 
@@ -798,7 +796,8 @@ impl TextInputData {
                     return Some(GeneratedTextInputEvent::Submit);
                 }
             }
-            // Inserts a newline character without invoking the field editor’s normal handling to end editing.
+            // Inserts a newline character without invoking the field editor’s normal handling to
+            // end editing.
             "insertNewlineIgnoringFieldEditor:" => {
                 driver.insert_or_replace_selection("\n");
                 return Some(GeneratedTextInputEvent::Input);
@@ -873,7 +872,8 @@ impl TextInputData {
                 driver.delete_word();
                 return Some(GeneratedTextInputEvent::Input);
             }
-            // Deletes the current selection, placing it in a temporary buffer, such as the Clipboard.
+            // Deletes the current selection, placing it in a temporary buffer, such as the
+            // Clipboard.
             "yank:" => {
                 if let Some(text) = driver.editor.selected_text() {
                     let _ = shell_provider.set_clipboard_text(text.to_owned());

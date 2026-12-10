@@ -4,10 +4,11 @@
 //! factor exactly once, while linear components (scale/rotate/skew factors)
 //! are not scaled.
 
+use std::sync::Arc;
+
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn doc_for(css: &str, scale: f32) -> HtmlDocument {
     let html = format!(

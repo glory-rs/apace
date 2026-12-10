@@ -1,4 +1,57 @@
-use crate::NodeTree;
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, Bound, HashMap, HashSet};
+use std::ops::{Deref, DerefMut};
+use std::rc::Rc;
+use std::str::FromStr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{
+    Arc, LazyLock, Mutex, MutexGuard, Once, OnceLock, RwLockReadGuard, RwLockWriteGuard,
+};
+use std::task::{Context as TaskContext, Waker};
+
+use apace_traits::devtools::DevtoolSettings;
+use apace_traits::events::{DomEvent, HitResult, UiEvent};
+use apace_traits::navigation::{DummyNavigationProvider, NavigationProvider};
+use apace_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request};
+use apace_traits::node_id::NodeId;
+use apace_traits::shell::{DummyShellProvider, ShellProvider, Viewport};
+use bitflags::bitflags;
+use cursor_icon::CursorIcon;
+use linebender_resource_handle::Blob;
+use markup5ever::{LocalName, local_name};
+use parley::{FontContext, PlainEditorDriver};
+use selectors::Element;
+use selectors::matching::QuirksMode;
+use smallvec::SmallVec;
+use style::Atom;
+use style::animation::DocumentAnimationSet;
+use style::attr::{AttrIdentifier, AttrValue};
+use style::computed_value_flags::ComputedValueFlags;
+use style::data::{ElementData as StyloElementData, ElementStyles};
+use style::device::Device;
+use style::dom::{TDocument, TNode};
+use style::invalidation::element::restyle_hints::RestyleHint;
+use style::media_queries::{MediaList, MediaType};
+use style::properties::ComputedValues;
+use style::properties::style_structs::Font;
+use style::selector_parser::{ServoElementSnapshot, SnapshotMap};
+use style::servo_arc::Arc as ServoArc;
+use style::shared_lock::{SharedRwLock, StylesheetGuards};
+use style::stylesheets::{AllowImportRules, DocumentStyleSheet, Origin, Stylesheet};
+use style::stylist::Stylist;
+use style::values::GenericAtomIdent;
+use style::values::computed::UserSelect;
+use style::values::computed::ui::CursorKind;
+use style_dom::ElementState;
+use stylo_takia::CopyStyleGetters;
+use thin_vec::ThinVec;
+#[cfg(feature = "parallel-construct")]
+use thread_local::ThreadLocal;
+use url::Url;
+use web_time::Instant;
+
 use crate::events::{DragMode, WheelGesture, handle_dom_event};
 use crate::layout::construct::ConstructionTask;
 use crate::layout::damage::ALL_DAMAGE;
@@ -17,67 +70,12 @@ use crate::url::DocumentUrl;
 use crate::util::ImageType;
 use crate::{
     DEFAULT_CSS, DocumentConfig, DocumentMutator, DummyHtmlParserProvider, ElementData,
-    EventDriver, HtmlParserProvider, Node, NodeData, NoopEventHandler, StyleThreading,
+    EventDriver, HtmlParserProvider, Node, NodeData, NodeTree, NoopEventHandler, StyleThreading,
     TextNodeData,
 };
-use apace_traits::devtools::DevtoolSettings;
-use apace_traits::events::{DomEvent, HitResult, UiEvent};
-use apace_traits::navigation::{DummyNavigationProvider, NavigationProvider};
-use apace_traits::net::{AbortSignal, DummyNetProvider, NetProvider, Request};
-use apace_traits::node_id::NodeId;
-use apace_traits::shell::{DummyShellProvider, ShellProvider, Viewport};
-use bitflags::bitflags;
-use cursor_icon::CursorIcon;
-use linebender_resource_handle::Blob;
-use markup5ever::{LocalName, local_name};
-use parley::{FontContext, PlainEditorDriver};
-use selectors::{Element, matching::QuirksMode};
-use smallvec::SmallVec;
-use std::any::Any;
-use std::cell::RefCell;
-use std::collections::{BTreeMap, Bound, HashMap, HashSet};
-use std::ops::{Deref, DerefMut};
-use std::rc::Rc;
-use std::str::FromStr;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, channel};
-use std::sync::{
-    Arc, LazyLock, Mutex, MutexGuard, Once, OnceLock, RwLockReadGuard, RwLockWriteGuard,
-};
-use std::task::{Context as TaskContext, Waker};
-use style::Atom;
-use style::animation::DocumentAnimationSet;
-use style::attr::{AttrIdentifier, AttrValue};
-use style::computed_value_flags::ComputedValueFlags;
-use style::data::{ElementData as StyloElementData, ElementStyles};
-use style::invalidation::element::restyle_hints::RestyleHint;
-use style::media_queries::MediaType;
-use style::properties::ComputedValues;
-use style::properties::style_structs::Font;
-use style::selector_parser::ServoElementSnapshot;
-use style::servo_arc::Arc as ServoArc;
-use style::values::GenericAtomIdent;
-use style::values::computed::UserSelect;
-use style::values::computed::ui::CursorKind;
-use style::{
-    device::Device,
-    dom::{TDocument, TNode},
-    media_queries::MediaList,
-    selector_parser::SnapshotMap,
-    shared_lock::{SharedRwLock, StylesheetGuards},
-    stylesheets::{AllowImportRules, DocumentStyleSheet, Origin, Stylesheet},
-    stylist::Stylist,
-};
-use style_dom::ElementState;
-use stylo_takia::CopyStyleGetters;
-use thin_vec::ThinVec;
-use url::Url;
-use web_time::Instant;
 
-#[cfg(feature = "parallel-construct")]
-use thread_local::ThreadLocal;
-
-/// A user-agent stylesheet, parsed with a read-only lock so that it can be shared between documents.
+/// A user-agent stylesheet, parsed with a read-only lock so that it can be shared between
+/// documents.
 ///
 /// Documents with the same user-agent stylesheets (in the same order) also share Stylo's
 /// cached user-agent cascade data. `@import` rules are ignored.
@@ -316,7 +314,8 @@ pub struct BaseDocument {
     /// A slotmap-backed tree of nodes
     ///
     /// We pin the tree to a guarantee to the nodes it creates that the tree is stable in memory.
-    /// There is no way to create the tree - publicly or privately - that would invalidate that invariant.
+    /// There is no way to create the tree - publicly or privately - that would invalidate that
+    /// invariant.
     pub(crate) nodes: Box<NodeTree>,
 
     /// The id of the root node (a Document node)
@@ -358,7 +357,7 @@ pub struct BaseDocument {
     keyboard_focus: bool,
     /// The node which is currently active (if any)
     pub(crate) active_node_id: Option<NodeId>,
-    /// The node which recieved a mousedown event (if any)
+    /// The node which received a mousedown event (if any)
     pub(crate) mousedown_node_id: Option<NodeId>,
     /// The last time a mousedown was made (for double-click detection)
     pub(crate) last_mousedown_time: Option<Instant>,
@@ -414,7 +413,8 @@ pub struct BaseDocument {
     /// Nodes that contain custom widgets
     #[cfg(feature = "custom-widget")]
     pub(crate) custom_widget_nodes: HashSet<NodeId>,
-    /// Rendering resources allocated by custom widgets that should be deallocated during the next render
+    /// Rendering resources allocated by custom widgets that should be deallocated during the next
+    /// render
     #[cfg(feature = "custom-widget")]
     pub(crate) pending_resource_deallocations: Vec<anyrender::ResourceId>,
 
@@ -1059,18 +1059,15 @@ impl BaseDocument {
     /// This matches browser semantics (WebKit `hoveredElementDidDetach` /
     /// `elementInActiveChainDidDetach`, Blink `HoveredElementDetached` /
     /// `ActiveChainNodeDetached`):
-    /// - Hover and active retarget to the nearest surviving element ancestor
-    ///   as a *transient bridge*: the HOVER/ACTIVE element-state bits along
-    ///   the surviving chain stay lit (no one-frame gap in `:hover`/`:active`
-    ///   styling), and the subsequent hover diff can unset exactly the right
-    ///   bits. Hover is then re-resolved against the pointer position by
-    ///   [`Self::refresh_hover`] at the end of the next resolve pass (the
-    ///   analogue of WebKit's "fake mouse move"), which corrects the bridge
-    ///   value â€” including cases where the removed node overflowed its
-    ///   ancestor's box, so the ancestor was never truly under the pointer.
-    /// - Focus resets to the body (encoded as `None`), running blur
-    ///   side-effects (clearing focus element state and disabling IME for
-    ///   text inputs).
+    /// - Hover and active retarget to the nearest surviving element ancestor as a *transient
+    ///   bridge*: the HOVER/ACTIVE element-state bits along the surviving chain stay lit (no
+    ///   one-frame gap in `:hover`/`:active` styling), and the subsequent hover diff can unset
+    ///   exactly the right bits. Hover is then re-resolved against the pointer position by
+    ///   [`Self::refresh_hover`] at the end of the next resolve pass (the analogue of WebKit's
+    ///   "fake mouse move"), which corrects the bridge value â€” including cases where the removed
+    ///   node overflowed its ancestor's box, so the ancestor was never truly under the pointer.
+    /// - Focus resets to the body (encoded as `None`), running blur side-effects (clearing focus
+    ///   element state and disabling IME for text inputs).
     pub(crate) fn clear_interaction_state_for_removed_node(&mut self, node_id: NodeId) {
         if !self.nodes.contains_key(node_id) {
             return;
@@ -1261,7 +1258,8 @@ impl BaseDocument {
 
             if element.name.local == local_name!("link") {
                 if let Some(href) = element.attr(local_name!("href")) {
-                    // println!("Node {node_id} {href} {href_to_reload} {} {}", resolved_href.as_str(), resolved_href.as_str() == url_to_reload);
+                    // println!("Node {node_id} {href} {href_to_reload} {} {}",
+                    // resolved_href.as_str(), resolved_href.as_str() == url_to_reload);
                     if href == href_to_reload
                         && let Some(resolved_href) = self.resolve_url(href)
                     {
@@ -1457,7 +1455,7 @@ impl BaseDocument {
     pub fn handle_messages(&mut self) -> bool {
         self.tx.pool.observe();
         self.prune_resource_interests();
-        // Remove event Reciever from the Document so that we can process events
+        // Remove event Receiver from the Document so that we can process events
         // without holding a borrow to the Document
         let rx = self.rx.take().unwrap();
 
@@ -1469,7 +1467,7 @@ impl BaseDocument {
             processed += 1;
         }
 
-        // Put Reciever back
+        // Put Receiver back
         self.rx = Some(rx);
         if processed == 64 {
             self.shell_provider.request_redraw();
@@ -1484,7 +1482,8 @@ impl BaseDocument {
         }
     }
 
-    /// Whether the Document has pending requests for "critical" resources (that should block rendering)
+    /// Whether the Document has pending requests for "critical" resources (that should block
+    /// rendering)
     pub fn has_pending_critical_resources(&self) -> bool {
         !self.pending_critical_resources.is_empty()
     }
@@ -1745,7 +1744,8 @@ impl BaseDocument {
         self.snapshot_node_impl(node_id, Some(attr), true)
     }
 
-    /// Capture original attributes when upgrading a state-only snapshot for stylesheet invalidation.
+    /// Capture original attributes when upgrading a state-only snapshot for stylesheet
+    /// invalidation.
     pub fn snapshot_node(&mut self, node_id: NodeId) {
         self.snapshot_node_impl(node_id, None, true)
     }
@@ -3264,9 +3264,11 @@ impl AsMut<BaseDocument> for BaseDocument {
 
 #[cfg(test)]
 mod zoom_tests {
-    use super::*;
-    use apace_traits::shell::ColorScheme;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use apace_traits::shell::ColorScheme;
+
+    use super::*;
 
     #[derive(Default)]
     struct CountingShellProvider {
@@ -3300,9 +3302,10 @@ mod zoom_tests {
 
 #[cfg(test)]
 mod hover_state_tests {
+    use apace_traits::shell::ColorScheme;
+
     use super::*;
     use crate::{Attribute, qual_name};
-    use apace_traits::shell::ColorScheme;
 
     /// Build `<html><body style="margin:0"><div style="width:300px">some text
     /// <div style="height:50px"></div></div></body></html>` manually (the HTML
@@ -3401,9 +3404,10 @@ mod hover_state_tests {
 
 #[cfg(test)]
 mod hover_invalidation_tests {
+    use apace_traits::shell::ColorScheme;
+
     use super::*;
     use crate::{Attribute, QualName, qual_name};
-    use apace_traits::shell::ColorScheme;
 
     /// Build `<html><body style="margin:0"><div style="width:300px;height:100px">
     /// <span>text</span></div></body></html>` with a `div:hover` rule.
@@ -4088,9 +4092,10 @@ mod hover_invalidation_tests {
 
 #[cfg(test)]
 mod picture_display_tests {
+    use apace_traits::shell::ColorScheme;
+
     use super::*;
     use crate::qual_name;
-    use apace_traits::shell::ColorScheme;
 
     /// `<picture>` must generate a box (inline, as in browsers): the
     /// aspect-ratio wrapper pattern relies on it for its absolutely positioned
@@ -4123,9 +4128,10 @@ mod picture_display_tests {
 
 #[cfg(test)]
 mod inline_with_only_block_children_tests {
+    use apace_traits::shell::ColorScheme;
+
     use super::*;
     use crate::qual_name;
-    use apace_traits::shell::ColorScheme;
 
     #[test]
     fn inline_with_only_block_children_is_detected() {

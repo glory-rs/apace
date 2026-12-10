@@ -2,6 +2,7 @@
 //! text work and parallel worker totals must not be added to wall time.
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
 use web_time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

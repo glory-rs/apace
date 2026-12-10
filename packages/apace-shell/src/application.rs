@@ -1,21 +1,16 @@
-use crate::event::{ApaceShellEvent, ApaceShellProxy};
-
-use anyrender::WindowRenderer;
 use std::collections::HashMap;
 use std::sync::mpsc::Receiver;
+
+use anyrender::WindowRenderer;
 use wingy::application::ApplicationHandler;
+use wingy::data_transfer::{DataTransferSendBuilder, TypeHint};
 use wingy::event::WindowEvent;
-use wingy::event_loop::ActiveEventLoop;
-use wingy::window::WindowId;
-
-use wingy::{
-    data_transfer::{DataTransferSendBuilder, TypeHint},
-    event_loop::AsyncRequestSerial,
-};
-
+use wingy::event_loop::{ActiveEventLoop, AsyncRequestSerial};
 #[cfg(target_os = "macos")]
 use wingy::platform::macos::ApplicationHandlerExtMacOS;
+use wingy::window::WindowId;
 
+use crate::event::{ApaceShellEvent, ApaceShellProxy};
 use crate::{View, WindowConfig};
 
 pub struct ApaceApplication<Rend: WindowRenderer> {

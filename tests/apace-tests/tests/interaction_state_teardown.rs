@@ -3,26 +3,23 @@
 //! `hoveredElementDidDetach`/`elementInActiveChainDidDetach`, Blink
 //! `HoveredElementDetached`/`ActiveChainNodeDetached`):
 //!
-//! - hover/active retarget to the nearest surviving element ancestor as a
-//!   transient bridge, so the `:hover`/`:active` styling on the surviving
-//!   chain never gaps; hover is then re-resolved against the (cached) pointer
-//!   position at the end of the next resolve pass (the analogue of WebKit's
-//!   "fake mouse move"), correcting the bridge value. Simply nulling the ids
-//!   would orphan the element-state bits set along the ancestor chain,
-//!   leaving stale `:hover`/`:active` styling.
-//! - focus: resets to the body (encoded as `None`), running blur side-effects
-//!   (in particular disabling IME for text inputs).
+//! - hover/active retarget to the nearest surviving element ancestor as a transient bridge, so the
+//!   `:hover`/`:active` styling on the surviving chain never gaps; hover is then re-resolved
+//!   against the (cached) pointer position at the end of the next resolve pass (the analogue of
+//!   WebKit's "fake mouse move"), correcting the bridge value. Simply nulling the ids would orphan
+//!   the element-state bits set along the ancestor chain, leaving stale `:hover`/`:active` styling.
+//! - focus: resets to the body (encoded as `None`), running blur side-effects (in particular
+//!   disabling IME for text inputs).
+
+use std::sync::{Arc, Mutex};
 
 use apace_dom::{Document, DocumentConfig, NodeId};
 use apace_html::{HtmlDocument, HtmlProvider};
-use apace_traits::{
-    events::{
-        ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
-    },
-    shell::{ColorScheme, ShellProvider, Viewport},
+use apace_traits::events::{
+    ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point, PointerCoords,
+    PointerDetails, UiEvent,
 };
-use std::sync::{Arc, Mutex};
+use apace_traits::shell::{ColorScheme, ShellProvider, Viewport};
 
 #[derive(Default)]
 struct RecordingShell {

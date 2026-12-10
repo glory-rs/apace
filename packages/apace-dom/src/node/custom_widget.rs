@@ -1,12 +1,11 @@
 use std::any::Any;
 
 use anyrender::ResourceId;
-use apace_traits::events::UiEvent;
-pub use style::properties::ComputedValues as ComputedStyles;
 // use accesskit::Node as AccessKitNode;
 // use takia::{LayoutInput, LayoutOutput};
-
 pub use anyrender::{RenderContext, Scene};
+use apace_traits::events::UiEvent;
+pub use style::properties::ComputedValues as ComputedStyles;
 
 use crate::BaseDocument;
 use crate::layout::replaced::IntrinsicSizes;
@@ -45,7 +44,7 @@ impl BaseDocument {
 }
 
 /// A `RenderContext` that proxies resource registrations through to an inner `RenderContext`
-/// and also keeps track of the `ResourceId`s of all sucessfully registered resources so that
+/// and also keeps track of the `ResourceId`s of all successfully registered resources so that
 /// they can be automatically unregistered if the Widget's node is dropped.
 pub struct ProxyRenderContext<'widget, 'rend> {
     pub resource_ids: &'widget mut Vec<ResourceId>,
@@ -90,7 +89,8 @@ pub trait Widget {
 
     /// The renderer is active
     ///
-    /// `ctx` parameter can be downcast to get access to renderer-specific contexts (e.g. the WGPU Device and Queue)
+    /// `ctx` parameter can be downcast to get access to renderer-specific contexts (e.g. the WGPU
+    /// Device and Queue)
     fn can_create_surfaces(&mut self, render_ctx: &mut dyn RenderContext) {
         let _ = render_ctx;
     }

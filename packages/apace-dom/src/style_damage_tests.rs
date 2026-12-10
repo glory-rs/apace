@@ -1,7 +1,8 @@
-use crate::profile::{Phase, Profile};
-use crate::{Attribute, BaseDocument, DocumentConfig, UserAgentStylesheet, qual_name};
 use apace_traits::node_id::NodeId;
 use apace_traits::shell::Viewport;
+
+use crate::profile::{Phase, Profile};
+use crate::{Attribute, BaseDocument, DocumentConfig, UserAgentStylesheet, qual_name};
 
 fn fixture(incremental: bool) -> (BaseDocument, [NodeId; 5], Profile) {
     let mut doc = BaseDocument::new(DocumentConfig {

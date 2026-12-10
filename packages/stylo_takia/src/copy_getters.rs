@@ -1,7 +1,6 @@
 //! By-value getters for `Copy` computed values
 
-use style::properties::ComputedValues;
-use style::properties::longhands;
+use style::properties::{ComputedValues, longhands};
 
 macro_rules! copy_getters {
     ($($prop:ident: $clone:ident => $get:ident;)*) => {

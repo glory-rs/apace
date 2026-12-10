@@ -1,8 +1,8 @@
 use std::ops::{Deref, DerefMut};
 
-use crate::DocumentHtmlParser;
-
 use apace_dom::{BaseDocument, DocGuard, DocGuardMut, Document, DocumentConfig};
+
+use crate::DocumentHtmlParser;
 
 pub struct HtmlDocument {
     inner: BaseDocument,

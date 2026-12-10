@@ -89,14 +89,14 @@ impl BaseDocument {
         let layout = node.final_layout();
         println!("Layout:");
         println!(
-            "  x: {x} y: {y} w: {width} h: {height} overflow: l:{ol} r:{or} t:{ot} b:{ob}",
+            "  x: {x} y: {y} w: {width} h: {height} overflow: l:{ol} r:{or} t:{overflow_top} b:{ob}",
             x = layout.location.x,
             y = layout.location.y,
             width = layout.size.width,
             height = layout.size.height,
             ol = layout.scrollable_overflow_rect.left(),
             or = layout.scrollable_overflow_rect.right(),
-            ot = layout.scrollable_overflow_rect.top(),
+            overflow_top = layout.scrollable_overflow_rect.top(),
             ob = layout.scrollable_overflow_rect.bottom(),
         );
         println!(
@@ -157,10 +157,11 @@ impl BaseDocument {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{DocumentConfig, qual_name, takia_node_id};
     use apace_traits::shell::{ColorScheme, Viewport};
     use takia::{PrintTree, TraversePartialTree};
+
+    use super::*;
+    use crate::{DocumentConfig, qual_name, takia_node_id};
 
     #[test]
     fn prints_tree_from_shared_document_reference() {

@@ -8,7 +8,7 @@ documentation = "https://docs.rs/apace_debug_timer"
 license.workspace = true
 edition = "2021"
 
-rust-version = "1.95"
+rust-version = "1.99"
 
 [features]
 enable = []

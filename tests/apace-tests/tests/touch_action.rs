@@ -2,16 +2,15 @@
 //! element. `none` blocks panning on both axes, `pan-x`/`pan-y` restrict it to a single axis, and
 //! `auto`/`manipulation` permit panning on both axes. Mouse input is unaffected.
 
+use std::sync::Arc;
+
 use apace_dom::{Document, DocumentConfig};
 use apace_html::{HtmlDocument, HtmlProvider};
-use apace_traits::{
-    events::{
-        ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point,
-        PointerCoords, PointerDetails, UiEvent,
-    },
-    shell::{ColorScheme, Viewport},
+use apace_traits::events::{
+    ApacePointerEvent, ApacePointerId, MouseEventButton, MouseEventButtons, Point, PointerCoords,
+    PointerDetails, UiEvent,
 };
-use std::sync::Arc;
+use apace_traits::shell::{ColorScheme, Viewport};
 
 fn doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(

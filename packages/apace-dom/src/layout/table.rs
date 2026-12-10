@@ -1,11 +1,14 @@
-use apace_traits::node_id::NodeId;
-use std::{ops::Range, sync::Arc};
-use style::logical_geometry::WritingMode;
-use style::properties::ComputedValues;
-use stylo_takia::CopyStyleGetters;
+use std::ops::Range;
+use std::sync::Arc;
 
+use apace_traits::node_id::NodeId;
 use atomic_refcell::AtomicRefCell;
 use markup5ever::local_name;
+use style::Atom;
+use style::computed_values::border_collapse::T as BorderCollapse;
+use style::computed_values::table_layout::T as TableLayout;
+use style::logical_geometry::WritingMode;
+use style::properties::ComputedValues;
 use style::properties::style_structs::Border;
 use style::servo_arc::Arc as ServoArc;
 use style::typed_om::NumericBaseType;
@@ -13,23 +16,19 @@ use style::values::computed::calc::CalcPercentageLeaf;
 use style::values::computed::length_percentage::{
     CalcLengthPercentage, CalcNode, ComputedLeaf, Unpacked as UnpackedLengthPercentage,
 };
-use style::values::computed::{Length, LengthPercentage};
+use style::values::computed::{BorderStyle, Length, LengthPercentage};
 use style::values::generics::Optional;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
-use style::{
-    Atom, computed_values::border_collapse::T as BorderCollapse,
-    computed_values::table_layout::T as TableLayout, values::computed::BorderStyle,
-};
 use style_traits::values::specified::AllowedNumericType;
+use stylo_takia::CopyStyleGetters;
 use takia::{
     DetailedGridInfo, LayoutPartialTree as _, ResolveOrZero, TrackSizingFunction, style_helpers,
 };
 
-use crate::BaseDocument;
-use crate::layout::LayoutPassState;
-
 use super::damage::{CONSTRUCT_BOX, CONSTRUCT_DESCENDENT, CONSTRUCT_FC};
 use super::resolve_calc_value;
+use crate::BaseDocument;
+use crate::layout::LayoutPassState;
 
 pub struct TableTreeWrapper<'a, 'doc> {
     pub(crate) doc: &'a mut LayoutPassState<'doc>,
@@ -474,7 +473,8 @@ fn collect_columns(
                 .unwrap_or(1);
             let column: TrackSizingFunction = match style.size.width.tag() {
                 takia::CompactLength::LENGTH_TAG => {
-                    // A definite `max-width` clamps the column width; a zero width is treated as auto
+                    // A definite `max-width` clamps the column width; a zero width is treated as
+                    // auto
                     let mut width = style.size.width.value();
                     if style.max_size.width.into_raw().tag() == takia::CompactLength::LENGTH_TAG {
                         width = width.min(style.max_size.width.into_raw().value());
@@ -750,7 +750,7 @@ fn collect_table_cells(
         }
         DisplayInside::TableColumnGroup | DisplayInside::TableColumn | DisplayInside::Table => {
             node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
-            //Ignore
+            // Ignore
         }
         DisplayInside::None => {
             node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);

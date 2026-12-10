@@ -1,17 +1,13 @@
 use apace_traits::node_id::NodeId;
 use markup5ever::local_name;
 use parley::FontFamily;
+use style::computed_values::list_style_position::T as ListStylePosition;
 use style::computed_values::list_style_type::T as ListStyleType;
-use style::{
-    computed_values::list_style_position::T as ListStylePosition, counter_style::CounterStyle,
-};
+use style::counter_style::CounterStyle;
 use stylo_takia::CopyStyleGetters;
 
-use crate::{
-    BaseDocument,
-    node::{ListItemLayout, ListItemLayoutPosition, Marker},
-    stylo_to_parley,
-};
+use crate::node::{ListItemLayout, ListItemLayoutPosition, Marker};
+use crate::{BaseDocument, stylo_to_parley};
 
 pub(super) const BULLET_FONT_FAMILY: &str = "Bullet, monospace, sans-serif";
 
@@ -57,7 +53,7 @@ fn node_list_item_child(
         return None;
     }
 
-    //Break on container elements when already in a list
+    // Break on container elements when already in a list
     if node
         .element_data()
         .map(|element_data| {
@@ -189,14 +185,13 @@ fn build_alpha_marker(index: usize, str: &mut String) {
 
 #[cfg(test)]
 mod tests {
-    use crate::node::Marker;
-    use style::{
-        Atom,
-        counter_style::CounterStyle,
-        values::{CustomIdent, computed::ListStyleType},
-    };
+    use style::Atom;
+    use style::counter_style::CounterStyle;
+    use style::values::CustomIdent;
+    use style::values::computed::ListStyleType;
 
     use super::marker_for_style;
+    use crate::node::Marker;
 
     fn list_style(s: &str) -> ListStyleType {
         ListStyleType(CounterStyle::Name(CustomIdent(Atom::from(s))))

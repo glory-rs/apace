@@ -1,21 +1,21 @@
-use crate::CopyStyleGetters;
-use crate::convert;
-use crate::writing_mode::WritingModeExt;
+use std::ops::Deref;
+
 use bitflags::bitflags;
 use convert::stylo;
-use std::ops::Deref;
 use style::logical_geometry::WritingMode;
 use style::properties::ComputedValues;
 use style::values::CustomIdent;
-use style::{Atom, OwnedSlice};
-use takia::ResolveOrZero;
-
 #[cfg(feature = "grid")]
 use style::values::{
     computed::{GridTemplateAreas, LengthPercentage},
     generics::grid::{TrackListValue, TrackRepeat, TrackSize},
     specified::position::NamedArea,
 };
+use style::{Atom, OwnedSlice};
+use takia::ResolveOrZero;
+
+use crate::writing_mode::WritingModeExt;
+use crate::{CopyStyleGetters, convert};
 
 bitflags! {
     /// Flags for style information that Takia needs but which is not part of the
@@ -37,8 +37,10 @@ bitflags! {
     }
 }
 
-/// A wrapper struct for anything that `Deref`s to a [`stylo::ComputedValues`](ComputedValues) (can be pointed to by an `&` reference, [`Arc`](std::sync::Arc),
-/// [`Ref`](std::cell::Ref), etc). It implements [`takia`]'s [layout traits](takia::traits) and can used with Takia's [layout algorithms](takia::compute).
+/// A wrapper struct for anything that `Deref`s to a [`stylo::ComputedValues`](ComputedValues) (can
+/// be pointed to by an `&` reference, [`Arc`](std::sync::Arc), [`Ref`](std::cell::Ref), etc). It
+/// implements [`takia`]'s [layout traits](takia::traits) and can used with Takia's [layout
+/// algorithms](takia::compute).
 pub struct TakiaStyloStyle<T: Deref<Target = ComputedValues>> {
     /// The stylo style
     pub style: T,
@@ -48,8 +50,9 @@ pub struct TakiaStyloStyle<T: Deref<Target = ComputedValues>> {
     /// getters are expressed in (see [`crate::writing_mode`]). Defaults to the style's own.
     #[cfg(feature = "writing-mode")]
     pub layout_wm: WritingMode,
-    /// Whether `align-self` of this node is applied in the layout writing mode's inline axis (the node is an item
-    /// or out-of-flow child of a column flex container) rather than its block axis.
+    /// Whether `align-self` of this node is applied in the layout writing mode's inline axis (the
+    /// node is an item or out-of-flow child of a column flex container) rather than its block
+    /// axis.
     #[cfg(feature = "writing-mode")]
     pub align_axis_is_inline: bool,
     /// When set, percentages in `padding` resolve against this length instead of being passed to
@@ -387,8 +390,9 @@ impl<T: Deref<Target = ComputedValues>> TakiaStyloStyle<T> {
         convert::item_alignment(input, self.layout_wm().inline_left_is_end())
     }
 
-    /// How `left` resolves for content distributed along the layout writing mode's inline or block axis
-    /// (`None`: the block axis of a horizontal writing mode, where `left`/`right` behave as `start`).
+    /// How `left` resolves for content distributed along the layout writing mode's inline or block
+    /// axis (`None`: the block axis of a horizontal writing mode, where `left`/`right` behave as
+    /// `start`).
     #[inline]
     fn content_left_is_end(&self, main_is_inline: bool) -> Option<bool> {
         if main_is_inline {
@@ -431,7 +435,8 @@ impl<T: Deref<Target = ComputedValues>> TakiaStyloStyle<T> {
     }
 
     /// Inline-axis alignment of a block-level or out-of-flow box: `left`/`right` resolve to the
-    /// box's own `self-start`/`self-end`, which Takia maps back through [`direction`](Self::direction).
+    /// box's own `self-start`/`self-end`, which Takia maps back through
+    /// [`direction`](Self::direction).
     #[inline]
     fn oof_inline_item_alignment(&self, input: stylo::AlignFlags) -> Option<takia::AlignItems> {
         let layout_wm = self.layout_wm();
@@ -450,8 +455,8 @@ impl<T: Deref<Target = ComputedValues>> TakiaStyloStyle<T> {
         }
     }
 
-    /// Item alignment in the layout writing mode's block axis. With the feature on, `self-start`/`self-end`
-    /// are resolved here against
+    /// Item alignment in the layout writing mode's block axis. With the feature on,
+    /// `self-start`/`self-end` are resolved here against
     /// the node's own writing mode because Takia treats its block axis as having no direction.
     #[inline]
     fn block_item_alignment(&self, input: stylo::AlignFlags) -> Option<takia::AlignItems> {

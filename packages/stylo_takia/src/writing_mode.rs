@@ -1,4 +1,5 @@
-//! Mapping of physical styles into the inline/block axes of a writing mode (`writing-mode` feature).
+//! Mapping of physical styles into the inline/block axes of a writing mode (`writing-mode`
+//! feature).
 //!
 //! Takia is a horizontal-tb engine: `width`/x is the inline axis and `height`/+y the block axis.
 //! When a box has a vertical `writing-mode`, Apace runs Takia in that box's axes: Takia's x axis
@@ -42,7 +43,8 @@ pub trait WritingModeExt: Copy {
     /// Whether the `left` alignment keyword (line-left) is Takia's `end` in the inline axis.
     fn inline_left_is_end(self) -> bool;
 
-    /// Whether the physical `left` is Takia's `end` in the block axis (`vertical-rl`/`sideways-rl`).
+    /// Whether the physical `left` is Takia's `end` in the block axis
+    /// (`vertical-rl`/`sideways-rl`).
     fn block_left_is_end(self) -> bool;
 
     /// Whether the start edge of a box with writing mode `own` along `self`'s block axis is
@@ -50,7 +52,8 @@ pub trait WritingModeExt: Copy {
     /// orthogonal ones.
     fn block_start_is_reversed(self, own: WritingMode) -> bool;
 
-    /// Map a physical rect (`left`/`right`/`top`/`bottom` are the physical sides) into Takia's axes.
+    /// Map a physical rect (`left`/`right`/`top`/`bottom` are the physical sides) into Takia's
+    /// axes.
     fn logical_rect<T>(self, physical: takia::Rect<T>) -> takia::Rect<T>;
 
     /// Map a rect in Takia's axes back to physical sides (the inverse of [`logical_rect`]).

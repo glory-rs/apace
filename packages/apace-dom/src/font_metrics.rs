@@ -1,16 +1,16 @@
 use std::sync::{Arc, Mutex};
 
-use crate::stylo_to_parley;
 use app_units::Au;
 use parley::{FontContext, FontVariation};
 use skrifa::MetadataProvider as _;
 use skrifa::charmap::Charmap;
+use style::device::servo::FontMetricsProvider;
+use style::font_metrics::FontMetrics;
 use style::properties::style_structs::Font as FontStyles;
-use style::{
-    device::servo::FontMetricsProvider,
-    font_metrics::FontMetrics,
-    values::computed::{CSSPixelLength, font::QueryFontMetricsFlags},
-};
+use style::values::computed::CSSPixelLength;
+use style::values::computed::font::QueryFontMetricsFlags;
+
+use crate::stylo_to_parley;
 
 /// Query fontique for the fonts matching `font_styles` (family list and attributes).
 fn query_for_font_styles<'a>(
@@ -103,8 +103,8 @@ impl FontMetricsProvider for ApaceFontMetricsProvider {
             font
         }
 
-        /// Scales the advance the same way as Parley's shaped glyph advances (font units × size / upem)
-        /// rather than with skrifa's FreeType-compatible fixed-point scale, so that `ch`/`ic`
+        /// Scales the advance the same way as Parley's shaped glyph advances (font units × size /
+        /// upem) rather than with skrifa's FreeType-compatible fixed-point scale, so that `ch`/`ic`
         /// lengths exactly match the width of the corresponding laid-out text.
         fn advance_of(
             query: &mut Query,

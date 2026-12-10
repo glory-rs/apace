@@ -1,6 +1,7 @@
 //! One bounded presentation hint. It never becomes the editor's editable bytes.
-use super::TextBrush;
 use parley::{FontContext, LayoutContext, PlainEditor};
+
+use super::TextBrush;
 
 pub(super) struct Placeholder {
     pub text: String,

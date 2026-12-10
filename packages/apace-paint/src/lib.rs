@@ -17,7 +17,8 @@ mod text;
 use std::collections::HashMap;
 
 use anyrender::{PaintScene, Scene};
-use apace_dom::{BaseDocument, NodeId, util::Color};
+use apace_dom::util::Color;
+use apace_dom::{BaseDocument, NodeId};
 use render::ApaceDomPainter;
 
 const FONT_EMBOLDEN_ENABLED: bool = cfg!(any(
@@ -38,9 +39,10 @@ type CustomWidgetSceneMap = HashMap<(usize, NodeId), Scene>;
 /// This function assumes that the styles and layout in the [`BaseDocument`] are already
 /// resolved. Please ensure that this is the case before trying to paint.
 ///
-/// The implementation of [`PaintScene`] is responsible for handling the commands that are pushed into it.
-/// Generally this will involve executing them to draw a rasterized image/texture. But in some cases it may choose to
-/// transform them to a vector format (e.g. SVG/PDF) or serialize them in raw form for later use.
+/// The implementation of [`PaintScene`] is responsible for handling the commands that are pushed
+/// into it. Generally this will involve executing them to draw a rasterized image/texture. But in
+/// some cases it may choose to transform them to a vector format (e.g. SVG/PDF) or serialize them
+/// in raw form for later use.
 pub fn paint_scene(
     scene: &mut impl PaintScene,
     doc: &mut BaseDocument,
@@ -51,7 +53,8 @@ pub fn paint_scene(
     y_offset: u32,
 ) {
     // Run `.paint()` on every custom widget in the document (and all subdocuments) ahead of time.
-    // This helps us avoid borrow-checker issues as we recurse down the tree (`.paint()` require `&mut self`).
+    // This helps us avoid borrow-checker issues as we recurse down the tree (`.paint()` require
+    // `&mut self`).
     //
     // TODO: Take widget and sub-document visibility into account
     #[allow(unused_mut)]

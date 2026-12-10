@@ -1,7 +1,8 @@
 //! The CSS `line-break` property controls the soft wrap opportunities used for
 //! inline layout.
 
-use apace_dom::{BaseDocument, node::TextLayout};
+use apace_dom::BaseDocument;
+use apace_dom::node::TextLayout;
 use apace_test_harness::Harness;
 
 fn inline<'a>(doc: &'a BaseDocument, selector: &str) -> &'a TextLayout {

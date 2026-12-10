@@ -814,9 +814,10 @@ impl BaseDocument {
 
 #[cfg(test)]
 mod tests {
+    use apace_traits::shell::Viewport;
+
     use super::*;
     use crate::{DocumentConfig, UserAgentStylesheet, qual_name};
-    use apace_traits::shell::Viewport;
 
     fn fixture() -> (BaseDocument, NodeId) {
         let mut doc = BaseDocument::new(DocumentConfig {

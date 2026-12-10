@@ -4,8 +4,8 @@ use comrak::{Options, markdown_to_html_with_plugins, options};
 
 pub(crate) fn markdown_to_html(contents: String) -> String {
     let plugins = options::Plugins::default();
-    // let syntax_highligher = CustomSyntectAdapter(SyntectAdapter::new(Some("InspiredGitHub")));
-    // plugins.render.codefence_syntax_highlighter = Some(&syntax_highligher as _);
+    // let syntax_highlighter = CustomSyntectAdapter(SyntectAdapter::new(Some("InspiredGitHub")));
+    // plugins.render.codefence_syntax_highlighter = Some(&syntax_highlighter as _);
 
     let body_html = markdown_to_html_with_plugins(
         &contents,

@@ -1,6 +1,7 @@
+use std::cell::UnsafeCell;
 use std::fmt;
-use std::ops::Deref;
-use std::{cell::UnsafeCell, ops::DerefMut};
+use std::ops::{Deref, DerefMut};
+
 use style::data::{ElementDataMut, ElementDataRef, ElementDataWrapper};
 use style::servo_arc::Arc;
 
@@ -13,7 +14,8 @@ use crate::layout::damage::ALL_DAMAGE;
 /// Safety relies on:
 ///   - Regular static-borrow checking for regular access, and on:
 ///   - Stylo having exclusive access to nodes during style traversals
-///   - Stylo's thread-safe traversal model: `init`/`clear` only happen during exclusive-access phases
+///   - Stylo's thread-safe traversal model: `init`/`clear` only happen during exclusive-access
+///     phases
 pub struct StyloData {
     inner: UnsafeCell<Option<ElementDataWrapper>>,
 }

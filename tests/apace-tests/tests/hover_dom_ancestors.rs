@@ -2,10 +2,11 @@
 //! elements that the box tree skips (e.g. `display:contents` wrappers, inline
 //! ancestors of an atomic inline box) still match.
 
+use std::sync::Arc;
+
 use apace_dom::{DocumentConfig, NodeId};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn make_doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(

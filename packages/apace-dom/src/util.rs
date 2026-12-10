@@ -1,8 +1,10 @@
-use crate::node::{Node, NodeData};
+use std::borrow::Cow;
+
 use color::{AlphaColor, Srgb};
 use keyboard_types::Modifiers;
-use std::borrow::Cow;
 use style::color::AbsoluteColor;
+
+use crate::node::{Node, NodeData};
 
 #[cfg(target_os = "macos")]
 pub(crate) const ACTION_MOD: Modifiers = Modifiers::META;
@@ -41,6 +43,7 @@ pub fn decode_font_bytes(bytes: &[u8]) -> Cow<'_, [u8]> {
 
 #[cfg(feature = "svg")]
 use std::sync::{Arc, LazyLock};
+
 #[cfg(feature = "svg")]
 use usvg::fontdb;
 #[cfg(feature = "svg")]
@@ -134,12 +137,12 @@ pub fn walk_tree(indent: usize, node: &Node) {
             } else {
                 println!("/>");
             }
-        } // NodeData::Doctype {
-          //     ref name,
-          //     ref public_id,
-          //     ref system_id,
-          // } => println!("<!DOCTYPE {} \"{}\" \"{}\">", name, public_id, system_id),
-          // NodeData::ProcessingInstruction { .. } => unreachable!(),
+        } /* NodeData::Doctype {
+           *     ref name,
+           *     ref public_id,
+           *     ref system_id,
+           * } => println!("<!DOCTYPE {} \"{}\" \"{}\">", name, public_id, system_id),
+           * NodeData::ProcessingInstruction { .. } => unreachable!(), */
     }
 
     if !node.children.is_empty() {

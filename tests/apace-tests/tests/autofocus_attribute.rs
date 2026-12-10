@@ -2,9 +2,10 @@
 //! element when it is inserted. "false" is ignored because Dioxus writes
 //! `autofocus: false` as that string.
 
+use std::sync::Arc;
+
 use apace_dom::DocumentConfig;
 use apace_html::{HtmlDocument, HtmlProvider};
-use std::sync::Arc;
 
 fn focussed_id(attr: &str) -> Option<String> {
     let html = format!(
@@ -25,17 +26,17 @@ fn focussed_id(attr: &str) -> Option<String> {
 }
 
 #[test]
-fn bare_autofocus_focusses_element() {
+fn bare_autofocus_focuses_element() {
     assert_eq!(focussed_id("autofocus"), Some("target".into()));
 }
 
 #[test]
-fn empty_autofocus_focusses_element() {
+fn empty_autofocus_focuses_element() {
     assert_eq!(focussed_id(r#"autofocus="""#), Some("target".into()));
 }
 
 #[test]
-fn true_autofocus_focusses_element() {
+fn true_autofocus_focuses_element() {
     assert_eq!(focussed_id(r#"autofocus="true""#), Some("target".into()));
 }
 

@@ -3,7 +3,6 @@
 // the LICENSE-APACHE file).
 
 use accesskit::{ActionHandler, ActivationHandler, DeactivationHandler, Rect, TreeUpdate};
-
 #[cfg(target_os = "android")]
 use android_activity::AndroidApp;
 #[cfg(not(target_os = "android"))]

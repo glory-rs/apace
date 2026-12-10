@@ -1,7 +1,9 @@
+use std::cell::Cell;
+use std::sync::Arc;
+
 use anyrender::{Filter, PaintScene};
 use kurbo::{Affine, Shape};
 use peniko::{BlendMode, Fill};
-use std::{cell::Cell, sync::Arc};
 
 const LAYER_LIMIT: u32 = 1024;
 
@@ -103,10 +105,12 @@ impl LayerManager {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use anyrender::{Scene, recording::RenderCommand};
+    use anyrender::Scene;
+    use anyrender::recording::RenderCommand;
     use kurbo::Rect;
     use peniko::{Compose, Mix};
+
+    use super::*;
 
     #[test]
     fn blend_layers_are_not_replaced_by_clips() {

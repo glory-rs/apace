@@ -3,10 +3,11 @@
 //! mutation dropped (e.g. a `position: fixed; z-index: 10` status bar hoisted
 //! into the root stacking context).
 
+use std::sync::Arc;
+
 use apace_dom::{BaseDocument, DocumentConfig, NodeId};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn make_doc(html: &str) -> HtmlDocument {
     let mut doc = HtmlDocument::from_html(

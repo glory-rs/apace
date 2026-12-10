@@ -3,10 +3,11 @@
 //! overflow rect computed by their own layout algorithm, so that `scrollWidth`
 //! / `scrollHeight` report their overflowing content.
 
+use std::sync::Arc;
+
 use apace_dom::{DocumentConfig, ScrollBehavior};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 #[test]
 fn inline_flex_scroller_reports_overflowing_items() {

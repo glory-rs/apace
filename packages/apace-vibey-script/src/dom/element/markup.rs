@@ -1,9 +1,9 @@
 //! Element text, HTML serialization, template content, and style access.
 
-use crate::dom::{dom_ctx, this_node_id};
-use crate::dom::{js_str, node_wrapper, to_rust_string};
 use boa_engine::object::JsObject;
 use boa_engine::{Context, JsResult, JsValue};
+
+use crate::dom::{dom_ctx, js_str, node_wrapper, this_node_id, to_rust_string};
 
 pub(super) fn get_inner_text(
     this: &JsValue,

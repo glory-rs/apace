@@ -8,10 +8,11 @@
 //! layout parent links do not exist at all before the first layout pass, which
 //! is when `autofocus` fires.
 
+use std::sync::Arc;
+
 use apace_dom::{DocumentConfig, NodeId, QualName, local_name, ns};
 use apace_html::{HtmlDocument, HtmlProvider};
 use apace_traits::shell::{ColorScheme, Viewport};
-use std::sync::Arc;
 
 fn make_doc(html: &str) -> HtmlDocument {
     HtmlDocument::from_html(

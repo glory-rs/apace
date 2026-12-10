@@ -17,12 +17,8 @@ mod window;
 #[cfg(feature = "accessibility")]
 mod accessibility;
 
-pub use crate::application::ApaceApplication;
-pub use crate::event::{ApaceShellEvent, ApaceShellProxy};
-pub use crate::window::{View, WindowConfig};
-
-#[cfg(feature = "data-uri")]
-pub use crate::net::DataUriNetProvider;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 #[cfg(all(
     feature = "file-dialog",
@@ -38,8 +34,6 @@ pub use crate::net::DataUriNetProvider;
 ))]
 use apace_traits::shell::FileDialogFilter;
 use apace_traits::shell::{ImePurpose, ShellProvider};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use wingy::cursor::{Cursor, CursorIcon};
 use wingy::dpi::{LogicalPosition, LogicalSize};
 pub use wingy::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
@@ -48,6 +42,12 @@ use wingy::window::{
     ImeCapabilities, ImeEnableRequest, ImeHint, ImePurpose as WindowImePurpose, ImeRequest,
     ImeRequestData,
 };
+
+pub use crate::application::ApaceApplication;
+pub use crate::event::{ApaceShellEvent, ApaceShellProxy};
+#[cfg(feature = "data-uri")]
+pub use crate::net::DataUriNetProvider;
+pub use crate::window::{View, WindowConfig};
 
 #[derive(Default)]
 pub struct Config {
