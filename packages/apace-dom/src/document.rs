@@ -355,6 +355,7 @@ pub struct BaseDocument {
     pub(crate) last_client_pointer_position: Option<takia::Point<f32>>,
     /// The node which is currently focussed (if any)
     pub(crate) focus_node_id: Option<NodeId>,
+    keyboard_focus: bool,
     /// The node which is currently active (if any)
     pub(crate) active_node_id: Option<NodeId>,
     /// The node which recieved a mousedown event (if any)
@@ -565,6 +566,7 @@ impl BaseDocument {
             hover_node_is_text: false,
             last_client_pointer_position: None,
             focus_node_id: None,
+            keyboard_focus: true,
             active_node_id: None,
             mousedown_node_id: None,
             has_active_animations: false,
@@ -1980,16 +1982,20 @@ impl BaseDocument {
     }
 
     pub fn focus_next_node(&mut self) -> Option<NodeId> {
-        let focussed_node_id = self.get_focussed_node_id()?;
-        let id = self.next_node(&self.nodes[focussed_node_id], |node| node.is_focussable())?;
+        let start = self
+            .focus_node_id
+            .map_or_else(|| self.root_node(), |id| &self.nodes[id]);
+        let id = self.next_node(start, Node::is_focussable)?;
         self.set_focus_to(id);
         Some(id)
     }
 
     /// Move focus to the previous focussable node in the document
     pub fn focus_prev_node(&mut self) -> Option<NodeId> {
-        let focussed_node_id = self.get_focussed_node_id()?;
-        let id = self.prev_node(&self.nodes[focussed_node_id], |node| node.is_focussable())?;
+        let start = self
+            .focus_node_id
+            .map_or_else(|| self.root_node(), |id| &self.nodes[id]);
+        let id = self.prev_node(start, Node::is_focussable)?;
         self.set_focus_to(id);
         Some(id)
     }
@@ -2011,6 +2017,27 @@ impl BaseDocument {
     pub fn set_mousedown_node_id(&mut self, node_id: Option<NodeId>) {
         self.mousedown_node_id = node_id.and_then(|id| self.nearest_non_anonymous_ancestor(id));
     }
+
+    pub(crate) fn set_keyboard_focus(&mut self, keyboard: bool) {
+        if self.keyboard_focus == keyboard {
+            return;
+        }
+        self.keyboard_focus = keyboard;
+        // A pointer press controls the next focus change. It leaves an
+        // existing indicator alone if focus stays on the same element.
+        if keyboard
+            && let Some(id) = self.focus_node_id
+            && !self.nodes[id]
+                .element_state()
+                .contains(ElementState::FOCUSRING)
+        {
+            self.snapshot_node_and(id, ElementState::FOCUSRING, |node| {
+                node.set_focus_ring(true);
+                node.mark_ancestors_dirty();
+            });
+            self.shell_provider.request_redraw();
+        }
+    }
     pub fn set_focus_to(&mut self, focus_node_id: NodeId) -> bool {
         let Some(focus_node_id) = self.nearest_non_anonymous_ancestor(focus_node_id) else {
             return false;
@@ -2021,6 +2048,10 @@ impl BaseDocument {
         if !self.nodes[focus_node_id].flags.is_in_document() {
             return false;
         }
+        let show_ring = self.keyboard_focus
+            || self.nodes[focus_node_id]
+                .element_data()
+                .is_some_and(|element| element.text_input_data().is_some());
         let old_path = self.maybe_node_element_ancestors(self.focus_node_id);
         let new_path = self.maybe_node_element_ancestors(Some(focus_node_id));
 
@@ -2040,7 +2071,10 @@ impl BaseDocument {
         self.snapshot_node_and(
             focus_node_id,
             ElementState::FOCUS | ElementState::FOCUSRING,
-            |node| node.focus(shell_provider),
+            |node| {
+                node.focus(shell_provider);
+                node.set_focus_ring(show_ring);
+            },
         );
 
         self.focus_node_id = Some(focus_node_id);
@@ -3705,6 +3739,99 @@ mod hover_invalidation_tests {
                 "turn={turn}, wrap={wrap}, height={height}"
             );
         }
+    }
+
+    #[test]
+    fn native_focus_visible_follows_input_and_restyles_existing_focus() {
+        use apace_traits::events::{
+            ApaceKeyEvent, ApacePointerEvent, ApacePointerId, KeyState, MouseEventButton,
+            MouseEventButtons, PointerCoords,
+        };
+
+        let mut doc = BaseDocument::new(DocumentConfig {
+            viewport: Some(Viewport::new(400, 200, 1.0, ColorScheme::Light)),
+            ..Default::default()
+        });
+        doc.add_user_agent_stylesheet(UserAgentStylesheet::parse(
+            "html,body{margin:0} button,input{display:block;width:100px;height:36px;background-color:white} button:focus-visible,input:focus-visible{background-color:rgb(1,2,3)}",
+        ));
+        let root = doc.root_node().id;
+        let mut m = doc.mutate();
+        let html = m.create_element(qual_name!("html"), vec![]);
+        let body = m.create_element(qual_name!("body"), vec![]);
+        let a = m.create_element(qual_name!("button"), vec![]);
+        let b = m.create_element(qual_name!("button"), vec![]);
+        let input = m.create_element(qual_name!("input"), vec![]);
+        m.append_children(root, &[html]);
+        m.append_children(html, &[body]);
+        m.append_children(body, &[a, b, input]);
+        drop(m);
+        doc.resolve(0.);
+
+        let key = |doc: &mut BaseDocument, name: &str| {
+            doc.handle_ui_event(UiEvent::KeyDown(ApaceKeyEvent {
+                key: name.parse().unwrap(),
+                code: Default::default(),
+                modifiers: Default::default(),
+                location: Default::default(),
+                is_auto_repeating: false,
+                is_composing: false,
+                state: KeyState::Pressed,
+                text: None,
+            }));
+        };
+        let click = |doc: &mut BaseDocument, id| {
+            let rect = doc.get_client_bounding_rect(id).unwrap();
+            let (x, y) = (rect.x as f32 + 12., rect.y as f32 + 12.);
+            let mut event = ApacePointerEvent {
+                id: ApacePointerId::Mouse,
+                is_primary: true,
+                coords: PointerCoords {
+                    page_x: x,
+                    page_y: y,
+                    client_x: x,
+                    client_y: y,
+                    screen_x: x,
+                    screen_y: y,
+                },
+                button: MouseEventButton::Main,
+                buttons: MouseEventButtons::Primary,
+                mods: Default::default(),
+                details: Default::default(),
+                element: Default::default(),
+                active_pointers: Default::default(),
+            };
+            doc.handle_ui_event(UiEvent::PointerDown(event.clone()));
+            event.buttons = MouseEventButtons::empty();
+            doc.handle_ui_event(UiEvent::PointerUp(event));
+        };
+        let check = |doc: &mut BaseDocument, focused, visible| {
+            doc.resolve(0.);
+            assert_eq!(doc.get_focussed_node_id(), Some(focused));
+            for id in [a, b, input] {
+                let color = if id == focused && visible {
+                    "rgb(1, 2, 3)"
+                } else {
+                    "rgb(255, 255, 255)"
+                };
+                assert_eq!(doc.resolved_style_value(id, "background-color"), color);
+            }
+        };
+
+        key(&mut doc, "Tab");
+        check(&mut doc, a, true);
+        click(&mut doc, a);
+        check(&mut doc, a, true);
+        click(&mut doc, b);
+        check(&mut doc, b, false);
+        key(&mut doc, "a");
+        check(&mut doc, b, true);
+        click(&mut doc, input);
+        check(&mut doc, input, true);
+        assert!(doc.set_focus_to(a));
+        check(&mut doc, a, false);
+        key(&mut doc, "Tab");
+        check(&mut doc, b, true);
     }
 
     #[test]

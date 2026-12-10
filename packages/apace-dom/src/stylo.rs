@@ -555,7 +555,9 @@ impl selectors::Element for ApaceNode<'_> {
             NonTSPseudoClass::FocusWithin => {
                 self.element_state().contains(ElementState::FOCUS_WITHIN)
             }
-            NonTSPseudoClass::FocusVisible => false,
+            NonTSPseudoClass::FocusVisible => {
+                self.element_state().contains(ElementState::FOCUSRING)
+            }
             NonTSPseudoClass::Fullscreen => false,
             NonTSPseudoClass::Hover => self.element_state().contains(ElementState::HOVER),
             NonTSPseudoClass::Lang(_) => false,

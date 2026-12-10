@@ -812,6 +812,12 @@ impl Node {
         }
     }
 
+    pub(crate) fn set_focus_ring(&mut self, visible: bool) {
+        if let Some(data) = self.element_data_mut() {
+            data.element_state.set(ElementState::FOCUSRING, visible);
+        }
+    }
+
     pub fn blur(&mut self, shell_provider: Arc<dyn ShellProvider>) {
         if let Some(data) = self.element_data_mut() {
             data.element_state

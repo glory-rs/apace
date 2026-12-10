@@ -4,6 +4,7 @@ use apace_traits::events::{
     UiEvent,
 };
 use apace_traits::node_id::NodeId;
+use keyboard_types::{Key, Modifiers, NamedKey};
 use std::collections::VecDeque;
 
 pub trait EventHandler {
@@ -184,6 +185,7 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
                 hover_node_id = self.handle_pointer_move(event);
             }
             UiEvent::PointerDown(event) => {
+                self.doc.inner_mut().set_keyboard_focus(false);
                 hover_node_id = self.handle_pointer_move(event);
                 let mut doc = self.doc.inner_mut();
                 doc.active_node();
@@ -210,6 +212,23 @@ impl<'doc, Handler: EventHandler> EventDriver<'doc, Handler> {
             UiEvent::PointerLeave(event) => {
                 self.handle_pointer_leave(event);
                 hover_node_id = None;
+            }
+            UiEvent::KeyDown(event)
+                if !event
+                    .modifiers
+                    .intersects(Modifiers::ALT | Modifiers::CONTROL | Modifiers::META)
+                    && !matches!(
+                        event.key,
+                        Key::Named(
+                            NamedKey::Alt
+                                | NamedKey::AltGraph
+                                | NamedKey::Control
+                                | NamedKey::Meta
+                                | NamedKey::Shift
+                        )
+                    ) =>
+            {
+                self.doc.inner_mut().set_keyboard_focus(true);
             }
             _ => {}
         };

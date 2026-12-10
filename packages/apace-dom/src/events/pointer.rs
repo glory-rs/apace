@@ -384,7 +384,7 @@ pub(crate) fn handle_pointermove<F: FnMut(DomEvent)>(
 
 pub(crate) fn handle_pointerdown(
     doc: &mut BaseDocument,
-    _target: NodeId,
+    target: NodeId,
     x: f32,
     y: f32,
     button: MouseEventButton,
@@ -506,6 +506,25 @@ pub(crate) fn handle_pointerdown(
                 doc.shell_provider.request_redraw();
             } else {
                 doc.clear_text_selection();
+            }
+            if button == MouseEventButton::Main
+                && let Some(button) =
+                    std::iter::successors(Some(target), |id| doc.nodes[*id].parent).find(|id| {
+                        let node = &doc.nodes[*id];
+                        node.is_focussable()
+                            && node.element_data().is_some_and(|element| {
+                                element.name.local == local_name!("button")
+                                    && !element.has_attr(local_name!("disabled"))
+                            })
+                    })
+            {
+                generate_focus_events(
+                    doc,
+                    &mut |doc| {
+                        doc.set_focus_to(button);
+                    },
+                    dispatch_event,
+                );
             }
         }
         ClickTarget::TextInput {
@@ -776,7 +795,16 @@ pub(crate) fn handle_click(
                     if let Some(form_owner) = doc.controls_to_form.get(&node_id) {
                         doc.submit_form(*form_owner, node_id);
                     }
+                    if doc.nodes[node_id]
+                        .data
+                        .is_element_with_tag_name(&local_name!("button"))
+                    {
+                        break 'matched true;
+                    }
                 }
+                // A button took focus on pointer down. Do not treat its click
+                // as clicking the background and clear that focus.
+                local_name!("button") => break 'matched true,
                 #[cfg(feature = "file-input")]
                 local_name!("input") if el.attr(local_name!("type")) == Some("file") => {
                     use crate::qual_name;
