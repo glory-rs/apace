@@ -11,14 +11,14 @@
 mod application;
 mod convert_events;
 mod event;
+mod ime;
 mod net;
 mod window;
 
 #[cfg(feature = "accessibility")]
 mod accessibility;
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[cfg(all(
     feature = "file-dialog",
@@ -37,11 +37,8 @@ use apace_traits::shell::{ImePurpose, ShellProvider};
 use wingy::cursor::{Cursor, CursorIcon};
 use wingy::dpi::{LogicalPosition, LogicalSize};
 pub use wingy::event_loop::{ControlFlow, EventLoop, EventLoopProxy};
+use wingy::window::ImeRequestData;
 pub use wingy::window::Window;
-use wingy::window::{
-    ImeCapabilities, ImeEnableRequest, ImeHint, ImePurpose as WindowImePurpose, ImeRequest,
-    ImeRequestData,
-};
 
 pub use crate::application::ApaceApplication;
 pub use crate::event::{ApaceShellEvent, ApaceShellProxy};
@@ -92,14 +89,7 @@ pub struct ApaceShellProvider {
     window: Arc<dyn Window>,
     proxy: ApaceShellProxy,
     doc_id: usize,
-    ime_password: AtomicBool,
-    ime_enabled: AtomicBool,
-    ime_area: Mutex<Option<[f32; 4]>>,
-    #[cfg(any(
-        target_os = "ios",
-        all(target_os = "android", feature = "android-game-activity")
-    ))]
-    ime_context: Mutex<Option<(String, usize, usize)>>,
+    ime: ime::Ime,
 }
 impl ApaceShellProvider {
     pub fn new(window: Arc<dyn Window>, proxy: ApaceShellProxy, doc_id: usize) -> Self {
@@ -107,36 +97,17 @@ impl ApaceShellProvider {
             window,
             proxy,
             doc_id,
-            ime_password: AtomicBool::new(false),
-            ime_enabled: AtomicBool::new(false),
-            ime_area: Mutex::new(None),
-            #[cfg(any(
-                target_os = "ios",
-                all(target_os = "android", feature = "android-game-activity")
-            ))]
-            ime_context: Mutex::new(None),
+            ime: ime::Ime::default(),
         }
-    }
-    fn ime_data(&self) -> ImeRequestData {
-        let purpose = if self.ime_password.load(Ordering::Relaxed) {
-            WindowImePurpose::Password
-        } else {
-            WindowImePurpose::Normal
-        };
-        ImeRequestData::default().with_hint_and_purpose(ImeHint::NONE, purpose)
     }
 }
 
 impl ShellProvider for ApaceShellProvider {
     fn set_ime_purpose(&self, purpose: ImePurpose) {
-        let password = purpose == ImePurpose::Password;
-        if self.ime_password.swap(password, Ordering::Relaxed) != password
-            && self.ime_enabled.load(Ordering::Relaxed)
-        {
-            let _ = self
-                .window
-                .request_ime_update(ImeRequest::Update(self.ime_data()));
-        }
+        self.ime
+            .update(ime::purpose(purpose == ImePurpose::Password), |request| {
+                self.window.request_ime_update(request)
+            });
     }
     fn request_redraw(&self) {
         self.proxy.send_event(ApaceShellEvent::RequestRedraw {
@@ -159,73 +130,27 @@ impl ShellProvider for ApaceShellProvider {
         self.window.set_title(&title);
     }
     fn set_ime_enabled(&self, is_enabled: bool) {
-        *self.ime_area.lock().unwrap() = None;
-        #[cfg(any(
-            target_os = "ios",
-            all(target_os = "android", feature = "android-game-activity")
-        ))]
-        {
-            *self.ime_context.lock().unwrap() = None;
-        }
-        if is_enabled {
-            let data = self.ime_data().with_cursor_area(
-                LogicalPosition::new(0., 0.).into(),
-                LogicalSize::new(0., 0.).into(),
-            );
-            #[cfg(any(
-                target_os = "ios",
-                all(target_os = "android", feature = "android-game-activity")
-            ))]
-            let data = data.with_surrounding_text(
-                wingy::window::ImeSurroundingText::new(String::new(), 0, 0).unwrap(),
-            );
-            let capabilities = ImeCapabilities::new()
-                .with_hint_and_purpose()
-                .with_cursor_area();
-            #[cfg(any(
-                target_os = "ios",
-                all(target_os = "android", feature = "android-game-activity")
-            ))]
-            let capabilities = capabilities.with_surrounding_text();
-            let result = self.window.request_ime_update(ImeRequest::Enable(
-                ImeEnableRequest::new(capabilities, data).unwrap(),
-            ));
-            self.ime_enabled.store(result.is_ok(), Ordering::Relaxed);
-        } else {
-            self.ime_enabled.store(false, Ordering::Relaxed);
-            let _ = self.window.request_ime_update(ImeRequest::Disable);
-        }
+        self.ime.set_enabled(
+            is_enabled,
+            || self.window.ime_capabilities(),
+            |request| self.window.request_ime_update(request),
+        );
     }
+
     fn set_ime_cursor_area(&self, x: f32, y: f32, width: f32, height: f32) {
-        if !self.ime_enabled.load(Ordering::Relaxed) {
-            return;
-        }
-        {
-            let mut previous = self.ime_area.lock().unwrap();
-            let area = [x, y, width, height];
-            if *previous == Some(area) {
-                return;
-            }
-            *previous = Some(area);
-        }
-        // Release the cache lock before asking the windowing system to update.
-        let _ = self.window.request_ime_update(ImeRequest::Update(
+        self.ime.update(
             ImeRequestData::default().with_cursor_area(
                 LogicalPosition::new(x, y).into(),
                 LogicalSize::new(width, height).into(),
             ),
-        ));
+            |request| self.window.request_ime_update(request),
+        );
     }
 
     fn invalidate_ime_context(&self) {
-        #[cfg(any(
-            target_os = "ios",
-            all(target_os = "android", feature = "android-game-activity")
-        ))]
-        {
-            *self.ime_context.lock().unwrap() = None;
-        }
+        self.ime.invalidate_context();
     }
+
     fn supports_ime_surrounding_text(&self) -> bool {
         cfg!(any(
             target_os = "ios",
@@ -237,28 +162,12 @@ impl ShellProvider for ApaceShellProvider {
             target_os = "ios",
             all(target_os = "android", feature = "android-game-activity")
         ))]
+        if let Ok(context) = wingy::window::ImeSurroundingText::new(text.to_owned(), cursor, anchor)
         {
-            if !self.ime_enabled.load(Ordering::Relaxed) {
-                return;
-            }
-            let Ok(context) =
-                wingy::window::ImeSurroundingText::new(text.to_owned(), cursor, anchor)
-            else {
-                return;
-            };
-            {
-                let mut previous = self.ime_context.lock().unwrap();
-                if previous
-                    .as_ref()
-                    .is_some_and(|(s, c, a)| s == text && *c == cursor && *a == anchor)
-                {
-                    return;
-                }
-                *previous = Some((text.to_owned(), cursor, anchor));
-            }
-            let _ = self.window.request_ime_update(ImeRequest::Update(
+            self.ime.update(
                 ImeRequestData::default().with_surrounding_text(context),
-            ));
+                |request| self.window.request_ime_update(request),
+            );
         }
         #[cfg(not(any(
             target_os = "ios",
