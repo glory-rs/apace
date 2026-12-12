@@ -12,6 +12,7 @@ rust-version.workspace = true
 
 [dependencies]
 atomic_refcell = { workspace = true }
+event-listener = "5.4.2"
 http = { workspace = true }
 url = { workspace = true }
 bytes = { workspace = true }

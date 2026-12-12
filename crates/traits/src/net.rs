@@ -205,7 +205,8 @@ impl AbortController {
     ///
     /// <https://developer.mozilla.org/en-US/docs/Web/API/AbortController/abort>
     pub fn abort(self) {
-        self.signal.0.store(true, Ordering::SeqCst);
+        self.signal.0.aborted.store(true, Ordering::SeqCst);
+        self.signal.0.event.notify(usize::MAX);
     }
 }
 
@@ -215,7 +216,13 @@ impl AbortController {
 ///
 /// <https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal>
 #[derive(Debug, Default, Clone)]
-pub struct AbortSignal(Arc<AtomicBool>);
+pub struct AbortSignal(Arc<AbortState>);
+
+#[derive(Debug, Default)]
+struct AbortState {
+    aborted: AtomicBool,
+    event: event_listener::Event,
+}
 
 impl AbortSignal {
     /// The aborted read-only property returns a value that indicates whether
@@ -224,6 +231,16 @@ impl AbortSignal {
     ///
     /// <https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/aborted>
     pub fn aborted(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.aborted.load(Ordering::SeqCst)
+    }
+
+    /// Wait for cancellation. Dropping this future unregisters its listener.
+    pub async fn cancelled(&self) {
+        // Register first so cancellation between the check and the await cannot
+        // leave a request asleep. Notifications are shared by all requests.
+        let listener = self.0.event.listen();
+        if !self.aborted() {
+            listener.await;
+        }
     }
 }
