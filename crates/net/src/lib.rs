@@ -18,10 +18,85 @@ use tokio::sync::Semaphore;
 
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:60.0) Gecko/20100101 Firefox/81.0";
 
-/// Matches real browsers' per-origin cap of 6.
+/// Host names share six slots across schemes and ports. Redirects stay
+/// charged to the host on the initial request.
 const PER_HOST_MAX_CONCURRENT: usize = 6;
 
-type HostLimits = Arc<Mutex<HashMap<String, Arc<Semaphore>>>>;
+type HostLimits = Arc<Limits>;
+
+struct Limits {
+    active: Arc<Semaphore>,
+    waiting: Semaphore,
+    hosts: Mutex<HashMap<String, Host>>,
+}
+
+struct Host {
+    slots: Arc<Semaphore>,
+    users: usize,
+}
+
+// Count both holders and waiters. Cancellation can drop the registration
+// at either await, before a complete Permit exists.
+struct Registration {
+    limits: HostLimits,
+    name: String,
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        let mut hosts = self.limits.hosts.lock().unwrap();
+        let host = hosts.get_mut(&self.name).unwrap();
+        host.users -= 1;
+        if host.users == 0 {
+            hosts.remove(&self.name);
+        }
+    }
+}
+
+struct Permit {
+    _active: tokio::sync::OwnedSemaphorePermit,
+    _local: Option<(tokio::sync::OwnedSemaphorePermit, Registration)>,
+}
+
+impl Limits {
+    fn new(active: usize, waiting: usize) -> HostLimits {
+        Arc::new(Self {
+            active: Arc::new(Semaphore::new(active)),
+            waiting: Semaphore::new(waiting),
+            hosts: Mutex::new(HashMap::new()),
+        })
+    }
+
+    async fn acquire(self: &Arc<Self>, host: Option<&str>) -> Result<Permit, ProviderError> {
+        let _queue = self
+            .waiting
+            .try_acquire()
+            .map_err(|_| ProviderError::Busy)?;
+        // A saturated host must never hold a provider slot while queued.
+        let local = if let Some(name) = host {
+            let slots = {
+                let mut hosts = self.hosts.lock().unwrap();
+                let entry = hosts.entry(name.to_owned()).or_insert_with(|| Host {
+                    slots: Arc::new(Semaphore::new(PER_HOST_MAX_CONCURRENT)),
+                    users: 0,
+                });
+                entry.users += 1;
+                entry.slots.clone()
+            };
+            let registration = Registration {
+                limits: self.clone(),
+                name: name.to_owned(),
+            };
+            Some((slots.acquire_owned().await.unwrap(), registration))
+        } else {
+            None
+        };
+        Ok(Permit {
+            _active: self.active.clone().acquire_owned().await.unwrap(),
+            _local: local,
+        })
+    }
+}
 
 #[cfg(feature = "cache")]
 type Client = reqwest_middleware::ClientWithMiddleware;
@@ -117,7 +192,7 @@ impl Provider {
         Self {
             client,
             waker,
-            per_host_limits: Arc::new(Mutex::new(HashMap::new())),
+            per_host_limits: Limits::new(32, 256),
             #[cfg(feature = "cache")]
             cache_manager,
         }
@@ -164,7 +239,21 @@ impl Provider {
                 // `Url::to_file_path` does not exist on wasm32-unknown-unknown.
                 #[cfg(target_arch = "wasm32")]
                 let path = request.url.path();
-                let file_content = std::fs::read(path)?;
+                let permit = per_host_limits.acquire(None).await?;
+                // Keep the permit inside the task. Dropping the caller cannot
+                // cancel a blocking OS read that is already running.
+                #[cfg(not(target_arch = "wasm32"))]
+                let file_content = tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    std::fs::read(path)
+                })
+                .await
+                .map_err(std::io::Error::other)??;
+                #[cfg(target_arch = "wasm32")]
+                let file_content = {
+                    let _permit = permit;
+                    std::fs::read(path)?
+                };
                 Ok((request.url.to_string(), Bytes::from(file_content)))
             }
             _ => Self::fetch_http(client, request, per_host_limits).await,
@@ -176,23 +265,7 @@ impl Provider {
         request: Request,
         per_host_limits: HostLimits,
     ) -> Result<(String, Bytes), ProviderError> {
-        // Acquire a per-host permit, held for the duration of the request, to
-        // keep total in-flight requests per origin bounded.
-        let host_key = request
-            .url
-            .host_str()
-            .map(str::to_owned)
-            .unwrap_or_default();
-        let semaphore = {
-            let mut map = per_host_limits.lock().unwrap();
-            map.entry(host_key)
-                .or_insert_with(|| Arc::new(Semaphore::new(PER_HOST_MAX_CONCURRENT)))
-                .clone()
-        };
-        let _permit = semaphore
-            .acquire()
-            .await
-            .expect("per-host semaphore was closed");
+        let _permit = per_host_limits.acquire(request.url.host_str()).await?;
 
         let mut req = client
             .request(request.method, request.url)
@@ -357,6 +430,7 @@ where
 
 #[derive(Debug)]
 pub enum ProviderError {
+    Busy,
     Abort,
     Io(std::io::Error),
     DataUrl(data_url::DataUrlError),
@@ -373,6 +447,7 @@ pub enum ProviderError {
 impl std::fmt::Display for ProviderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Busy => write!(f, "request queue is full"),
             Self::Abort => write!(f, "request aborted"),
             Self::Io(e) => write!(f, "io error: {e}"),
             Self::DataUrl(e) => write!(f, "data url error: {e:?}"),
@@ -525,6 +600,45 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         drop(listener);
         assert!(fetch(&format!("http://{addr}/missing.css")).is_err());
+    }
+
+    #[test]
+    fn waiting_requests_release_their_queue_and_host_slots_on_drop() {
+        use std::task::{Context, Poll, Waker};
+        let limits = Limits::new(PER_HOST_MAX_CONCURRENT + 1, 2);
+        let mut cx = Context::from_waker(Waker::noop());
+        let take = |name| {
+            let Poll::Ready(Ok(permit)) = Box::pin(limits.acquire(Some(name)))
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+            else {
+                panic!("expected an immediately available slot");
+            };
+            permit
+        };
+        let held = (0..PER_HOST_MAX_CONCURRENT)
+            .map(|_| take("a"))
+            .collect::<Vec<_>>();
+        let mut waiting_host = Box::pin(limits.acquire(Some("a")));
+        assert!(waiting_host.as_mut().poll(&mut cx).is_pending());
+        let other = take("b");
+        let mut waiting_global = Box::pin(limits.acquire(Some("c")));
+        assert!(waiting_global.as_mut().poll(&mut cx).is_pending());
+        assert!(matches!(
+            Box::pin(limits.acquire(Some("d"))).as_mut().poll(&mut cx),
+            Poll::Ready(Err(ProviderError::Busy))
+        ));
+        drop(waiting_global);
+        drop(waiting_host);
+        assert_eq!(limits.waiting.available_permits(), 2);
+        assert_eq!(limits.hosts.lock().unwrap().len(), 2);
+        drop(other);
+        drop(held);
+        assert!(limits.hosts.lock().unwrap().is_empty());
+        assert_eq!(
+            limits.active.available_permits(),
+            PER_HOST_MAX_CONCURRENT + 1
+        );
     }
 
     #[test]
