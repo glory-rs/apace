@@ -71,45 +71,55 @@ pub struct TableCell {
     style: takia::Style<Atom>,
 }
 
-/// Tracks the current column position while walking the table's cells, so that
-/// cells are assigned the same columns Takia's dense auto-placement will give them
-/// (skipping columns still occupied by rowspan cells from earlier rows).
+// Takia limits the positive half of its grid to 10,000 tracks per axis.
+// Bound both the explicit templates and the placements before converting to
+// its signed line numbers. Cells outside this range have no distinct track.
+const MAX_TRACKS: usize = 10_000;
+const MAX_COLSPAN: usize = 1_000;
+
+fn table_span(value: Option<&str>, max: usize) -> usize {
+    let Some(value) = value else { return 1 };
+    let digits = value
+        .trim_ascii_start()
+        .strip_prefix('+')
+        .unwrap_or(value.trim_ascii_start());
+    digits
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0, |n, digit| (n * 10 + usize::from(digit - b'0')).min(max))
+        .max(1)
+}
+
+/// The first row that may reuse each column. Starting a row is constant time.
 #[derive(Debug, Default)]
 struct ColumnCursor {
-    /// The column the next cell in the current row will be placed in
-    col: u16,
-    /// The total number of columns seen so far
-    num_columns: u16,
-    /// For each column, the number of further rows it is occupied by a rowspan cell
-    rowspans: Vec<u16>,
+    col: usize,
+    free_at: Vec<usize>,
 }
 
 impl ColumnCursor {
-    fn start_row(&mut self) {
-        self.col = 0;
-        for remaining in self.rowspans.iter_mut() {
-            *remaining = remaining.saturating_sub(1);
+    /// Find a contiguous run in source order and reserve it for the complete
+    /// row span. A later narrow cell must not backfill a gap we skipped.
+    fn place(&mut self, row: usize, colspan: usize, rowspan: usize) -> Option<u16> {
+        loop {
+            let end = self.col.checked_add(colspan)?;
+            if end > MAX_TRACKS {
+                self.col = MAX_TRACKS;
+                return None;
+            }
+            if self.free_at.len() < end {
+                self.free_at.resize(end, 0);
+            }
+            let run = &mut self.free_at[self.col..end];
+            if let Some(offset) = run.iter().rposition(|&free| free > row) {
+                self.col += offset + 1;
+                continue;
+            }
+            run.fill(row + rowspan);
+            let column = self.col;
+            self.col = end;
+            return Some(column as u16);
         }
-    }
-
-    /// Advance past occupied columns, returning the column of the next cell
-    fn next_free(&mut self) -> u16 {
-        while self.rowspans.get(self.col as usize).is_some_and(|r| *r > 0) {
-            self.col += 1;
-        }
-        self.col
-    }
-
-    fn place(&mut self, colspan: u16, rowspan: u16) {
-        let end = self.col + colspan;
-        if self.rowspans.len() < end as usize {
-            self.rowspans.resize(end as usize, 0);
-        }
-        for remaining in &mut self.rowspans[self.col as usize..end as usize] {
-            *remaining = rowspan - 1;
-        }
-        self.col = end;
-        self.num_columns = self.num_columns.max(end);
     }
 }
 
@@ -206,7 +216,6 @@ pub(crate) fn build_table_context(
     let mut cells: Vec<TableCell> = Vec::new();
     let mut oof_children: Vec<(NodeId, takia::Position)> = Vec::new();
     let mut rows: Vec<TableRow> = Vec::new();
-    let mut row = 0u16;
     let mut cursor = ColumnCursor::default();
 
     let wm = table_wm(doc, table_root_node_id);
@@ -220,12 +229,6 @@ pub(crate) fn build_table_context(
 
     let mut style = table_takia_style(&stylo_styles, wm);
     style.item_is_table = true;
-    // Use `dense` row-flow so that each cell scans the row from its
-    // leftmost column for the first free track. Without `dense`,
-    // `place_definite_secondary_axis_item` keeps a per-item secondary
-    // cursor across rows, which means cells in later rows do not
-    // backfill columns freed up by rowspan cells from earlier rows.
-    style.grid_auto_flow = takia::GridAutoFlow::RowDense;
     style.grid_auto_columns = Vec::new();
     style.grid_auto_rows = Vec::new();
 
@@ -279,7 +282,6 @@ pub(crate) fn build_table_context(
                 wm,
                 is_fixed,
                 border_collapse,
-                &mut row,
                 &mut cursor,
                 &mut cells,
                 &mut oof_children,
@@ -297,7 +299,7 @@ pub(crate) fn build_table_context(
     };
     // Trailing `<col>` columns which contain no cells and have no definite width
     // (i.e. would be zero-width) are dropped, so they don't add border-spacing.
-    while column_sizes.len() > cursor.num_columns as usize
+    while column_sizes.len() > cursor.free_at.len()
         && column_sizes
             .last()
             .is_some_and(|c| c.min.into_raw().tag() == takia::CompactLength::AUTO_TAG)
@@ -305,8 +307,8 @@ pub(crate) fn build_table_context(
         column_sizes.pop();
         columns.pop();
     }
-    let num_columns = cursor.num_columns.max(column_sizes.len() as u16);
-    column_sizes.resize(num_columns as usize, remaining_column);
+    let num_columns = cursor.free_at.len().max(column_sizes.len());
+    column_sizes.resize(num_columns, remaining_column);
     if is_fixed {
         // In the fixed table layout algorithm, percentage column widths resolve against
         // the table's content width minus the horizontal border-spacing between columns,
@@ -466,11 +468,8 @@ fn collect_columns(
         }
         DisplayInside::TableColumn => {
             let style = table_takia_style(&node.primary_styles().unwrap(), wm);
-            let span: u16 = node
-                .attr(local_name!("span"))
-                .and_then(|val| val.parse::<u16>().ok())
-                .map(|v| v.max(1))
-                .unwrap_or(1);
+            let span = table_span(node.attr(local_name!("span")), MAX_COLSPAN)
+                .min(MAX_TRACKS - columns.len());
             let column: TrackSizingFunction = match style.size.width.tag() {
                 takia::CompactLength::LENGTH_TAG => {
                     // A definite `max-width` clamps the column width; a zero width is treated as
@@ -518,7 +517,6 @@ fn collect_table_cells(
     wm: WritingMode,
     is_fixed: bool,
     border_collapse: BorderCollapse,
-    row: &mut u16,
     cursor: &mut ColumnCursor,
     cells: &mut Vec<TableCell>,
     oof_children: &mut Vec<(NodeId, takia::Position)>,
@@ -568,7 +566,6 @@ fn collect_table_cells(
                     wm,
                     is_fixed,
                     border_collapse,
-                    row,
                     cursor,
                     cells,
                     oof_children,
@@ -587,8 +584,10 @@ fn collect_table_cells(
         }
         DisplayInside::TableRow => {
             node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
-            *row += 1;
-            cursor.start_row();
+            if rows.len() == MAX_TRACKS {
+                return;
+            }
+            cursor.col = 0;
 
             let height = node.primary_styles().and_then(|style| {
                 let height = apace_stylo_takia::convert::dimension(style.get_height());
@@ -609,7 +608,6 @@ fn collect_table_cells(
                     wm,
                     is_fixed,
                     border_collapse,
-                    row,
                     cursor,
                     cells,
                     oof_children,
@@ -622,20 +620,15 @@ fn collect_table_cells(
             doc.nodes[node_id].children = children;
         }
         DisplayInside::TableCell => {
-            // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+            let row = rows.len().saturating_sub(1);
+            let colspan = table_span(node.attr(local_name!("colspan")), MAX_COLSPAN);
+            let rowspan = table_span(node.attr(local_name!("rowspan")), MAX_TRACKS - row);
+            let Some(col) = cursor.place(row, colspan, rowspan) else {
+                node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+                return;
+            };
             let stylo_style = &node.primary_styles().unwrap();
-            let colspan: u16 = node
-                .attr(local_name!("colspan"))
-                .and_then(|val| val.parse().ok())
-                .unwrap_or(1);
-            let rowspan: u16 = node
-                .attr(local_name!("rowspan"))
-                .and_then(|val| val.parse::<u16>().ok())
-                .map(|v| v.clamp(1, 65534))
-                .unwrap_or(1);
             let mut style = table_takia_style(stylo_style, wm);
-            let col = cursor.next_free();
-
             // In the collapsed borders model the borders are laid out as gutters between
             // the cells (see the table's `gap`) rather than as part of the cells
             if border_collapse == BorderCollapse::Collapse {
@@ -656,7 +649,7 @@ fn collect_table_cells(
             // Column widths from `<col>` elements take precedence over cell widths
             let col_needs_width =
                 (col as usize) >= columns.len() || columns[col as usize].max.is_auto();
-            if *row == 1 && col_needs_width {
+            if row == 0 && col_needs_width {
                 let column: TrackSizingFunction = match style.size.width.tag() {
                     takia::CompactLength::LENGTH_TAG => {
                         let len = style.size.width.value();
@@ -707,18 +700,14 @@ fn collect_table_cells(
             // The margin properties do not apply to table-internal elements
             style.margin = takia::Rect::ZERO.map(style_helpers::length);
 
-            // Let Takia auto-place the column. Combined with
-            // `grid_auto_flow: RowDense` set on the table root, each cell
-            // scans from the first track in its row for a free position,
-            // which makes cells automatically skip columns occupied by
-            // rowspan cells from earlier rows.
+            // Use the same origin for layout, column sizing and background painting.
             style.grid_column = takia::Line {
-                start: style_helpers::auto(),
-                end: style_helpers::span(colspan),
+                start: style_helpers::line(col as i16 + 1),
+                end: style_helpers::span(colspan as u16),
             };
             style.grid_row = takia::Line {
-                start: style_helpers::line(*row as i16),
-                end: style_helpers::span(rowspan),
+                start: style_helpers::line(row as i16 + 1),
+                end: style_helpers::span(rowspan as u16),
             };
             if rowspan == 1 && style.size.height.tag() == takia::CompactLength::LENGTH_TAG {
                 if let Some(row) = rows.last_mut() {
@@ -729,12 +718,10 @@ fn collect_table_cells(
             style.size.width = style_helpers::auto();
             cells.push(TableCell {
                 node_id,
-                row: row.saturating_sub(1),
+                row: row as u16,
                 column: col,
                 style,
             });
-
-            cursor.place(colspan, rowspan);
         }
         DisplayInside::Flow
         | DisplayInside::FlowRoot
@@ -849,5 +836,44 @@ impl takia::LayoutGridContainer for TableTreeWrapper<'_, '_> {
         detailed_grid_info: DetailedGridInfo<Atom>,
     ) {
         *self.ctx.computed_grid_info.borrow_mut() = Some(detailed_grid_info);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn column_reservations_expire_on_the_first_unoccupied_row() {
+        let mut cursor = ColumnCursor::default();
+        assert_eq!(cursor.place(0, 1, 1), Some(0));
+        assert_eq!(cursor.place(0, 1, 2), Some(1));
+        assert_eq!(cursor.place(0, 1, 3), Some(2));
+        cursor.col = 0;
+        assert_eq!(cursor.place(1, 2, 1), Some(3));
+        assert_eq!(cursor.place(1, 1, 1), Some(5));
+        cursor.col = 0;
+        assert_eq!(cursor.place(2, 2, 1), Some(0));
+        assert_eq!(cursor.place(2, 1, 1), Some(3));
+        cursor.col = 0;
+        assert_eq!(cursor.place(3, 3, 1), Some(0));
+    }
+
+    #[test]
+    fn spans_and_accumulated_columns_stay_within_the_grid() {
+        assert_eq!(table_span(None, MAX_COLSPAN), 1);
+        assert_eq!(table_span(Some("0"), MAX_COLSPAN), 1);
+        assert_eq!(table_span(Some("  +2"), MAX_COLSPAN), 2);
+        assert_eq!(
+            table_span(Some("99999999999999999999999"), MAX_COLSPAN),
+            MAX_COLSPAN
+        );
+        assert_eq!(table_span(Some("65534"), MAX_TRACKS - 9999), 1);
+        let mut cursor = ColumnCursor::default();
+        for col in (0..MAX_TRACKS).step_by(MAX_COLSPAN) {
+            assert_eq!(cursor.place(0, MAX_COLSPAN, 1), Some(col as u16));
+        }
+        assert_eq!(cursor.place(0, 1, 1), None);
+        assert_eq!(cursor.free_at.len(), MAX_TRACKS);
     }
 }
