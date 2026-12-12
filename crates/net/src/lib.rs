@@ -3,8 +3,7 @@
 //! Provides an implementation of the [`apace_traits::net::NetProvider`] trait.
 
 use std::collections::HashMap;
-use std::marker::PhantomData;
-use std::pin::Pin;
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
@@ -71,6 +70,25 @@ where
     F::Output: Send + 'static,
 {
     tokio::spawn(fut);
+}
+
+async fn cancellable<T>(
+    signal: Option<AbortSignal>,
+    fetch: impl Future<Output = Result<T, ProviderError>>,
+) -> Result<T, ProviderError> {
+    let Some(signal) = signal else {
+        return fetch.await;
+    };
+    let mut cancelled = pin!(signal.cancelled());
+    let mut fetch = pin!(fetch);
+    std::future::poll_fn(|cx| {
+        if cancelled.as_mut().poll(cx).is_ready() {
+            Poll::Ready(Err(ProviderError::Abort))
+        } else {
+            fetch.as_mut().poll(cx)
+        }
+    })
+    .await
 }
 
 pub struct Provider {
@@ -226,132 +244,59 @@ impl Provider {
         })
     }
 
+    /// One cancellation boundary covers admission, response headers and body
+    /// reads for the async, callback and document APIs.
+    fn start(
+        &self,
+        mut request: Request,
+    ) -> impl Future<Output = Result<(String, Bytes), ProviderError>> + use<> {
+        let client = self.client.clone();
+        let per_host_limits = self.per_host_limits.clone();
+        async move {
+            #[cfg(feature = "tracing")]
+            let url = request.url.to_string();
+            let signal = request.signal.take();
+            let fetch = Self::fetch_inner(client, request, per_host_limits);
+            let result = cancellable(signal, fetch).await;
+
+            #[cfg(feature = "tracing")]
+            match &result {
+                Err(error) => tracing::error!(url = url.as_str(), ?error, "Error fetching"),
+                Ok(_) => tracing::info!(url = url.as_str(), "Success fetching"),
+            }
+            result
+        }
+    }
+
     #[allow(clippy::type_complexity)]
     pub fn fetch_with_callback(
         &self,
         request: Request,
         callback: Box<dyn FnOnce(Result<(String, Bytes), ProviderError>) + Send + Sync + 'static>,
     ) {
-        #[cfg(feature = "tracing")]
-        let url = request.url.to_string();
-
-        let client = self.client.clone();
-        let per_host_limits = self.per_host_limits.clone();
-        spawn(async move {
-            let result = Self::fetch_inner(client, request, per_host_limits).await;
-
-            #[cfg(feature = "tracing")]
-            if let Err(e) = &result {
-                #[cfg(feature = "tracing")]
-                tracing::error!(url = url.as_str(), error = ?e, "Fetching");
-            } else {
-                #[cfg(feature = "tracing")]
-                tracing::info!(url = url.as_str(), "Success fetching");
-            }
-
-            callback(result);
-        });
+        let fetch = self.start(request);
+        spawn(async move { callback(fetch.await) });
     }
 
     pub async fn fetch_async(&self, request: Request) -> Result<(String, Bytes), ProviderError> {
-        #[cfg(feature = "tracing")]
-        let url = request.url.to_string();
-
-        let client = self.client.clone();
-        let per_host_limits = self.per_host_limits.clone();
-        let result = Self::fetch_inner(client, request, per_host_limits).await;
-
-        #[cfg(feature = "tracing")]
-        if let Err(e) = &result {
-            #[cfg(feature = "tracing")]
-            tracing::error!(url = url.as_str(), error = ?e, "Fetching");
-        } else {
-            #[cfg(feature = "tracing")]
-            tracing::info!(url = url.as_str(), "Success fetching");
-        }
-
-        result
+        self.start(request).await
     }
 }
 
 impl NetProvider for Provider {
-    fn fetch(&self, doc_id: usize, mut request: Request, handler: Box<dyn NetHandler>) {
-        let client = self.client.clone();
-        let per_host_limits = self.per_host_limits.clone();
-
-        #[cfg(feature = "tracing")]
-        tracing::info!(url = request.url.as_str(), "Fetching");
-
+    fn fetch(&self, doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
+        let url = request.url.to_string();
         let waker = self.waker.clone();
-        spawn(async move {
-            let url = request.url.to_string();
-
-            let signal = request.signal.take();
-            let result = if let Some(signal) = signal {
-                AbortFetch::new(
-                    signal,
-                    Box::pin(
-                        async move { Self::fetch_inner(client, request, per_host_limits).await },
-                    ),
-                )
-                .await
-            } else {
-                Self::fetch_inner(client, request, per_host_limits).await
-            };
-
-            match result {
-                Ok((response_url, bytes)) => {
-                    handler.bytes(response_url, bytes);
-                    #[cfg(feature = "tracing")]
-                    tracing::info!(url = url.as_str(), "Success fetching");
+        self.fetch_with_callback(
+            request,
+            Box::new(move |result| {
+                match result {
+                    Ok((response_url, bytes)) => handler.bytes(response_url, bytes),
+                    Err(error) => handler.error(url, error.to_string()),
                 }
-                Err(e) => {
-                    #[cfg(feature = "tracing")]
-                    tracing::error!(url = url.as_str(), error = ?e, "Error fetching");
-                    handler.error(url, e.to_string());
-                }
-            };
-            waker.wake(doc_id);
-        });
-    }
-}
-
-struct AbortFetch<F, T> {
-    signal: AbortSignal,
-    future: F,
-    _rt: PhantomData<T>,
-}
-
-impl<F, T> AbortFetch<F, T> {
-    fn new(signal: AbortSignal, future: F) -> Self {
-        Self {
-            signal,
-            future,
-            _rt: PhantomData,
-        }
-    }
-}
-
-impl<F, T> Future for AbortFetch<F, T>
-where
-    F: Future + Unpin + 'static,
-    F::Output: Into<Result<T, ProviderError>> + 'static,
-    T: Unpin,
-{
-    type Output = Result<T, ProviderError>;
-
-    fn poll(
-        mut self: std::pin::Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Self::Output> {
-        if self.signal.aborted() {
-            return Poll::Ready(Err(ProviderError::Abort));
-        }
-
-        match Pin::new(&mut self.future).poll(cx) {
-            Poll::Ready(output) => Poll::Ready(output.into()),
-            Poll::Pending => Poll::Pending,
-        }
+                waker.wake(doc_id);
+            }),
+        );
     }
 }
 
@@ -506,6 +451,92 @@ mod tests {
                 .expect("fetch must complete")
                 .expect("handler must be called, not dropped")
         })
+    }
+
+    #[test]
+    fn one_abort_wakes_every_pending_request_and_unregisters_dropped_requests() {
+        use std::task::{Context, Wake, Waker};
+
+        #[derive(Default)]
+        struct Notified(AtomicBool);
+        impl Wake for Notified {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let controller = apace_traits::net::AbortController::default();
+        let slots = tokio::sync::Semaphore::new(2);
+        let mut requests = Vec::new();
+        for _ in 0..4 {
+            // Two stalled reads and two queued requests, with no transport wake.
+            let mut fetch = Box::pin(cancellable(Some(controller.signal.clone()), async {
+                let _permit = slots.acquire().await.unwrap();
+                std::future::pending::<Result<(), ProviderError>>().await
+            }));
+            let notified = Arc::new(Notified::default());
+            let waker = Waker::from(notified.clone());
+            assert!(
+                fetch
+                    .as_mut()
+                    .poll(&mut Context::from_waker(&waker))
+                    .is_pending()
+            );
+            requests.push((fetch, notified));
+        }
+        assert_eq!(slots.available_permits(), 0);
+        let (retired, old) = requests.pop().unwrap();
+        drop(retired);
+        controller.abort();
+        assert!(!old.0.load(Ordering::SeqCst));
+        assert!(
+            requests
+                .iter()
+                .all(|(_, notified)| notified.0.load(Ordering::SeqCst))
+        );
+        for (mut fetch, _) in requests {
+            assert!(matches!(
+                fetch.as_mut().poll(&mut Context::from_waker(Waker::noop())),
+                Poll::Ready(Err(ProviderError::Abort))
+            ));
+        }
+        assert_eq!(slots.available_permits(), 2);
+    }
+
+    #[test]
+    fn pre_cancelled_requests_abort_on_every_entry_point() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let provider = Provider::new(None);
+            let controller = apace_traits::net::AbortController::default();
+            let request = Request::get("data:text/plain,unused".parse().unwrap())
+                .signal(controller.signal.clone());
+            controller.abort();
+            assert!(matches!(
+                provider.fetch_async(request.clone()).await,
+                Err(ProviderError::Abort)
+            ));
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            provider.fetch_with_callback(
+                request.clone(),
+                Box::new(move |result| tx.send(result).unwrap()),
+            );
+            assert!(matches!(rx.await.unwrap(), Err(ProviderError::Abort)));
+
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            provider.fetch(
+                42,
+                request,
+                Box::new(Handler {
+                    tx,
+                    completed: Arc::new(AtomicBool::new(false)),
+                }),
+            );
+            assert_eq!(rx.await.unwrap().unwrap_err(), "request aborted");
+        });
     }
 
     #[test]
