@@ -55,6 +55,7 @@ pub struct WindowConfig<Rend: WindowRenderer> {
     doc: Box<dyn Document>,
     pub(crate) attributes: WindowAttributes,
     renderer: Rend,
+    group_sink: Option<apace_paint::WindowGroupSink<Rend>>,
 }
 
 impl<Rend: WindowRenderer> WindowConfig<Rend> {
@@ -71,7 +72,14 @@ impl<Rend: WindowRenderer> WindowConfig<Rend> {
             doc,
             attributes,
             renderer,
+            group_sink: None,
         }
+    }
+
+    /// Install a group sink before the first frame, including resume.
+    pub fn with_group_sink(mut self, sink: apace_paint::WindowGroupSink<Rend>) -> Self {
+        self.group_sink = Some(sink);
+        self
     }
 }
 
@@ -220,7 +228,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         Self {
             renderer: config.renderer,
             paint_cache: PaintCache::with_display_lists(),
-            group_sink: None,
+            group_sink: config.group_sink,
             frame_profile: FrameProfile::default(),
             waker: None,
             animation_timer: None,
@@ -428,6 +436,11 @@ impl<Rend: WindowRenderer> View<Rend> {
     /// Opt in to consuming validated display lists on this window.
     pub fn set_group_sink(&mut self, sink: apace_paint::WindowGroupSink<Rend>) {
         self.group_sink = Some(sink);
+    }
+
+    /// Restore ordinary PaintScene replay on subsequent frames.
+    pub fn clear_group_sink(&mut self) {
+        self.group_sink = None;
     }
 
     pub fn redraw(&mut self) {

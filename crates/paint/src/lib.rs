@@ -24,6 +24,7 @@ pub use render::cache::{PaintCache, PaintStats};
 
 /// A sink returns true only when it has consumed the entire immutable list.
 /// Returning false requests ordinary PaintScene replay at the current position.
+/// A declining sink must not emit any commands into the scene.
 pub type GroupSink<S> = fn(&mut S, &std::sync::Arc<Scene>, kurbo::Vec2) -> bool;
 
 /// Optional group sink for all lifetimes of a window's scene painter.
