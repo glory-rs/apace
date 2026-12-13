@@ -57,7 +57,7 @@ struct Stamp {
 }
 
 struct List {
-    scene: Scene,
+    scene: std::sync::Arc<Scene>,
     clips: u32,
     glyphs: usize,
 }
@@ -124,6 +124,17 @@ impl ApaceDomPainter<'_, '_> {
         Some(delta)
     }
 
+    fn plain_text_root(&self, node: &apace_dom::Node) -> bool {
+        node.flags.is_inline_root()
+            && node.before().is_none()
+            && node.after().is_none()
+            && !node.children.is_empty()
+            && node
+                .children
+                .iter()
+                .all(|&child| self.dom.tree()[child].is_text_node())
+    }
+
     // Preorder plus child counts captures both membership and structure.
     fn validate_group(
         &self,
@@ -160,15 +171,7 @@ impl ApaceDomPainter<'_, '_> {
             let text_version = if node.flags.is_inline_root() || el.inline_layout_data.is_some() {
                 // Only plain text belonging to this inline root. Styled spans,
                 // pseudo content, selection and editing remain live.
-                if !node.flags.is_inline_root()
-                    || node.before().is_some()
-                    || node.after().is_some()
-                    || node.children.is_empty()
-                    || !node
-                        .children
-                        .iter()
-                        .all(|&child| self.dom.tree()[child].is_text_node())
-                {
+                if !self.plain_text_root(node) {
                     return None;
                 }
                 Some(self.dom.tree().subtree_paint_version(id))
@@ -248,7 +251,7 @@ impl List {
         );
         let mut scene = Scene::new();
         for &id in ids {
-            p.render_node(&mut scene, id, key.transform, key.clip);
+            p.render_node(&mut scene, None, id, key.transform, key.clip);
         }
         let mut clips = 0;
         let mut elements = 0;
@@ -275,7 +278,7 @@ impl List {
             }
         }
         Some(Self {
-            scene,
+            scene: std::sync::Arc::new(scene),
             clips,
             glyphs,
         })
@@ -329,9 +332,14 @@ impl ElementCx<'_, '_> {
             return (entry.roots, true);
         }
         let is_box = |id: NodeId| {
-            self.dom.tree()[id]
-                .element_data()
-                .is_some_and(|e| matches!(e.name.local.as_ref(), "div" | "span"))
+            let node = &self.dom.tree()[id];
+            // A complex inline root must not prevent adjacent boxes from
+            // forming their own group. Nested nodes are still validated below.
+            node.element_data().is_some_and(|e| {
+                matches!(e.name.local.as_ref(), "div" | "span")
+                    && ((!node.flags.is_inline_root() && e.inline_layout_data.is_none())
+                        || self.plain_text_root(node))
+            })
         };
         let first = is_box(ids[0]);
         // Walk unsupported runs once without allocating a transient list entry.
@@ -344,9 +352,10 @@ impl ElementCx<'_, '_> {
         (len, first && len >= 4)
     }
 
-    pub(super) fn replay_group(
+    pub(super) fn replay_group<S: PaintScene>(
         &self,
-        scene: &mut impl PaintScene,
+        scene: &mut S,
+        sink: Option<crate::GroupSink<S>>,
         ids: &[NodeId],
         transform: Affine,
         clip: Rect,
@@ -414,7 +423,10 @@ impl ElementCx<'_, '_> {
         if !self.layer_manager.reserve_clips(list.clips) {
             return false;
         }
-        list.replay(scene, delta.unwrap_or_default());
+        let delta = delta.unwrap_or_default();
+        if !sink.is_some_and(|submit| submit(scene, &list.scene, delta)) {
+            list.replay(scene, delta);
+        }
         cache.stats.update(|mut s| {
             if changed {
                 s.list_builds += 1;

@@ -269,3 +269,22 @@ glyphs. Alternating one label between Glory and World changed the owner
 version and triggered dependency checks for all groups. Only one group
 needed recording. The other 31 replayed 4,840 glyphs. The small box gain
 is sensitive to machine load. Measure end-to-end costs separately.
+
+## Optional group submission
+
+`PaintCache::paint_with_groups` accepts a typed sink for validated groups.
+`View::set_group_sink` installs it on a window across initial paint,
+redraw and resume. Normal callers of `paint` need no changes.
+
+The sink receives the current painter, an immutable `Arc<Scene>` and a
+translation relative to the original recording. The layer budget is
+already reserved. Return true only after consuming the complete group
+in paint order. Return false without emitting any commands to request
+the built-in replay. The cache owns the scene. A weak reference lets a
+renderer track identity without keeping retired paths or glyphs alive.
+Any replacement creates a fresh allocation. Validate destination offset
+and translation separately before skipping emission.
+
+Complex inline roots split sibling runs. Their live drawing stays between
+eligible groups on either side. Flattened styled text, custom content
+and active selections remain subject to the existing admission rules.

@@ -466,6 +466,50 @@ fn text_edit_only_rebuilds_its_group() {
 }
 
 #[test]
+fn nested_inline_boundary_preserves_both_adjacent_groups() {
+    let (mut doc, first) = cards(9, false);
+    let parent = doc.get_node(first).unwrap().parent.unwrap();
+    let middle = doc.get_node(parent).unwrap().children[4];
+    let mut m = doc.mutate();
+    let span = m.create_element(qual_name!("span", html), vec![]);
+    let text = m.create_text_node("live");
+    m.append_children(span, &[text]);
+    m.append_children(middle, &[span]);
+    drop(m);
+    doc.resolve(0.);
+    let mut cache = PaintCache::with_display_lists();
+    compare(&mut doc, &mut cache);
+    assert_eq!(cache.stats().list_builds, 2);
+    doc.mutate().set_node_text(text, "changed");
+    doc.resolve(0.);
+    compare(&mut doc, &mut cache);
+    assert_eq!(cache.stats().list_hits, 2);
+}
+
+#[test]
+fn group_sink_can_decline_or_consume_in_paint_order() {
+    fn accept(out: &mut Scene, group: &std::sync::Arc<Scene>, delta: kurbo::Vec2) -> bool {
+        assert_eq!(delta, kurbo::Vec2::ZERO);
+        out.commands.extend(group.commands.iter().cloned());
+        true
+    }
+    let (mut doc, ..) = labels(64);
+    let mut cache = PaintCache::with_display_lists();
+    let mut full = Scene::new();
+    paint_scene(&mut full, &mut doc, 1., 200, 160, 0, 0);
+    for sink in [
+        accept as apace_paint::GroupSink<Scene>,
+        |_, _, _| false,
+        accept,
+    ] {
+        let mut scene = Scene::new();
+        cache.paint_with_groups(&mut scene, &mut doc, 1., 200, 160, 0, 0, Some(sink));
+        assert!(scene.commands == full.commands);
+        assert_eq!(cache.stats().list_builds + cache.stats().list_hits, 2);
+    }
+}
+
+#[test]
 fn display_lists_track_text_edits_fonts_and_selection() {
     let (mut doc, first, text) = labels(8);
     let mut cache = PaintCache::with_display_lists();

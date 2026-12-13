@@ -22,6 +22,18 @@ use apace_dom::{BaseDocument, NodeId};
 use render::ApaceDomPainter;
 pub use render::cache::{PaintCache, PaintStats};
 
+/// A sink returns true only when it has consumed the entire immutable list.
+/// Returning false requests ordinary PaintScene replay at the current position.
+/// A declining sink must not emit any commands into the scene.
+pub type GroupSink<S> = fn(&mut S, &std::sync::Arc<Scene>, kurbo::Vec2) -> bool;
+
+/// Optional group sink for all lifetimes of a window's scene painter.
+pub type WindowGroupSink<R> = for<'a> fn(
+    &mut <R as anyrender::WindowRenderer>::ScenePainter<'a>,
+    &std::sync::Arc<Scene>,
+    kurbo::Vec2,
+) -> bool;
+
 const FONT_EMBOLDEN_ENABLED: bool = cfg!(any(
     feature = "font-embolden",
     all(feature = "apple-font-embolden", target_os = "macos"),
@@ -53,12 +65,14 @@ pub fn paint_scene(
     x_offset: u32,
     y_offset: u32,
 ) {
-    paint_inner(scene, doc, scale, width, height, x_offset, y_offset, None);
+    paint_inner(
+        scene, doc, scale, width, height, x_offset, y_offset, None, None,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_inner(
-    scene: &mut impl PaintScene,
+fn paint_inner<S: PaintScene>(
+    scene: &mut S,
     doc: &mut BaseDocument,
     scale: f64,
     width: u32,
@@ -66,6 +80,7 @@ fn paint_inner(
     x_offset: u32,
     y_offset: u32,
     cache: Option<&PaintCache>,
+    sink: Option<GroupSink<S>>,
 ) {
     // Run `.paint()` on every custom widget in the document (and all subdocuments) ahead of time.
     // This helps us avoid borrow-checker issues as we recurse down the tree (`.paint()` require
@@ -87,7 +102,7 @@ fn paint_inner(
         &custom_widget_scenes,
         cache,
     );
-    generator.paint_scene(scene);
+    generator.paint_scene(scene, sink);
 
     // println!(
     //     "Rendered using {} clips (depth: {}) (wanted: {})",
