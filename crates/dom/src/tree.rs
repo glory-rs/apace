@@ -41,6 +41,9 @@ pub struct NodeTree {
     // Coalesce writes between observations. Only painting opts into tracking.
     paint_observed: AtomicBool,
     paint_epoch: u64,
+    // Last single root rounded by Takia. A mutable node reference can
+    // change either layout, so only narrow writes can preserve this proof.
+    pub(crate) rounded_root: Option<NodeId>,
     /// Scroll offset of the viewport (the root element scrolls the viewport,
     /// so its offset lives here rather than on the node).
     viewport_scroll: crate::Point<f64>,
@@ -53,6 +56,7 @@ impl NodeTree {
             geometry_generation: AtomicU64::new(1),
             paint_observed: AtomicBool::new(false),
             paint_epoch: 0,
+            rounded_root: None,
             viewport_scroll: crate::Point::ZERO,
         }
     }
@@ -133,6 +137,7 @@ impl NodeTree {
 
     /// Get a mutable reference to the node with the given id, if it is still live.
     pub fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        self.rounded_root = None;
         self.invalidate_paint(id);
         self.map.get_mut(to_key(id))
     }
@@ -140,16 +145,28 @@ impl NodeTree {
     // Intermediate Takia coordinates are rewritten during layout. Painting
     // depends on the final rounded layout and resolved overflow instead.
     pub(crate) fn set_unrounded_layout(&mut self, id: NodeId, layout: takia::Layout) {
+        // Even on a cache hit Takia rewrites the root box.
+        if self.rounded_root != Some(id) || *self[id].unrounded_layout() != layout {
+            self.rounded_root = None;
+        }
         *self.map[to_key(id)].unrounded_layout_mut() = layout;
+    }
+
+    // Scrolling affects paint and geometry, never the rounded boxes.
+    pub(crate) fn scroll_offset_mut(&mut self, id: NodeId) -> Option<&mut crate::Point<f64>> {
+        self.invalidate_paint(id);
+        Some(self.map.get_mut(to_key(id))?.scroll_offset_mut())
     }
 
     /// Insert a node constructed with knowledge of its own id.
     pub(crate) fn insert_with_key(&mut self, f: impl FnOnce(NodeId) -> Node) -> NodeId {
+        self.rounded_root = None;
         to_id(self.map.insert_with_key(|key| f(to_id(key))))
     }
 
     /// Remove the node with the given id, returning it if it was still live.
     pub(crate) fn remove(&mut self, id: NodeId) -> Option<Node> {
+        self.rounded_root = None;
         self.invalidate_paint(id);
         self.map.remove(to_key(id))
     }
@@ -161,6 +178,7 @@ impl NodeTree {
 
     /// Iterate over all live `(NodeId, &mut Node)` pairs.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (NodeId, &mut Node)> {
+        self.rounded_root = None;
         let epoch = self.write_epoch();
         // An iterator may be dropped early, so invalidate all ancestors upfront.
         if epoch != 0 {
@@ -186,6 +204,7 @@ impl IndexMut<NodeId> for NodeTree {
     #[track_caller]
     #[inline]
     fn index_mut(&mut self, id: NodeId) -> &mut Node {
+        self.rounded_root = None;
         self.invalidate_paint(id);
         &mut self.map[to_key(id)]
     }

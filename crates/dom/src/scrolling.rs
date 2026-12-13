@@ -352,16 +352,16 @@ impl BaseDocument {
                 true
             }
             ScrollTarget::Node(node_id) => {
-                let Some(node) = self.nodes.get_mut(node_id) else {
+                let Some(current) = self.nodes.scroll_offset_mut(node_id) else {
                     return false;
                 };
 
-                let initial = *node.scroll_offset();
-                *node.scroll_offset_mut() = offset;
+                let initial = std::mem::replace(current, offset);
                 if offset == initial {
                     return false;
                 }
 
+                let node = &self.nodes[node_id];
                 let scroll_width = node.scroll_width();
                 let scroll_height = node.scroll_height();
                 let layout = *node.final_layout();

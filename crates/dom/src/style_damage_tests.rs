@@ -250,3 +250,52 @@ fn hidden_parent_disposal_retires_cached_layout_children_before_slot_reuse() {
         }
     }
 }
+
+#[cfg(not(feature = "writing-mode"))]
+#[test]
+fn scroll_preserves_rounded_boxes_but_layout_writes_retire_them() {
+    let mut doc = BaseDocument::new(DocumentConfig {
+        viewport: Some(Viewport::new(400, 300, 1., Default::default())),
+        incremental: Some(true),
+        ..Default::default()
+    });
+    doc.add_user_agent_stylesheet(UserAgentStylesheet::parse(
+        "html,body{margin:0;padding:0} body{height:60px;overflow:scroll} div{height:200px;width:50%}",
+    ));
+    let root = doc.root_node().id;
+    let mut m = doc.mutate();
+    let html = m.create_element(qual_name!("html", html), vec![]);
+    let body = m.create_element(qual_name!("body", html), vec![]);
+    let item = m.create_element(qual_name!("div", html), vec![]);
+    m.append_children(root, &[html]);
+    m.append_children(html, &[body]);
+    m.append_children(body, &[item]);
+    drop(m);
+    doc.resolve(0.);
+    assert_eq!(doc.nodes.rounded_root, Some(html));
+    let before = *doc.get_node(item).unwrap().final_layout();
+    let generation = doc.tree().geometry_generation();
+    doc.scroll_to(body, 0., 7., crate::ScrollBehavior::Instant);
+    assert!(doc.tree().geometry_generation() > generation);
+    assert_eq!(doc.nodes.rounded_root, Some(html));
+    doc.resolve(1.);
+    assert_eq!(doc.get_node(item).unwrap().final_layout(), &before);
+    doc.get_node_mut(item)
+        .unwrap()
+        .final_layout_mut()
+        .size
+        .height = 17.;
+    assert_eq!(doc.nodes.rounded_root, None);
+    doc.resolve(2.);
+    assert_eq!(doc.get_node(item).unwrap().final_layout(), &before);
+    doc.mutate()
+        .set_attribute(item, qual_name!("style"), "height:142.75px");
+    doc.resolve(3.);
+    assert_eq!(doc.get_node(item).unwrap().final_layout().size.height, 143.);
+    doc.viewport_mut().window_size = (620, 300);
+    doc.resolve(4.);
+    assert_eq!(doc.get_node(item).unwrap().final_layout().size.width, 310.);
+    doc.set_incremental_layout(false);
+    doc.resolve(5.);
+    assert_eq!(doc.nodes.rounded_root, None);
+}

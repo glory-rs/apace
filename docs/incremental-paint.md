@@ -288,3 +288,20 @@ and translation separately before skipping emission.
 Complex inline roots split sibling runs. Their live drawing stays between
 eligible groups on either side. Flattened styled text, custom content
 and active selections remain subject to the existing admission rules.
+
+## Reusing layout and visibility on scroll
+
+Incremental layout can retain the rounded boxes of a single root without
+top layers when writing mode support is disabled. Scrolling still updates
+paint and geometry invalidation. General mutable node access, insertion,
+removal, rebuilding layout children and changed Takia boxes invalidate
+reuse. A clean document and root can skip reconstructing layout children.
+Takia still runs to check the current constraints. Rewriting an identical
+root box preserves the previous rounding result.
+
+For a flat group of visible leaves with integral vertical geometry and
+translation only, record the largest top and smallest bottom in screen
+coordinates. A vertical integer translation keeps the entire group
+visible if those two edges remain within their respective clip limits.
+The normal context and version checks still apply. Other groups retain
+per-node validation or re-record when a translation cannot be proven.

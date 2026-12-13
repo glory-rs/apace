@@ -629,3 +629,22 @@ fn record_versions() {
         }
     }
 }
+
+#[test]
+fn display_lists_keep_both_visible_edges_until_a_leaf_leaves_the_clip() {
+    let (mut doc, id) = cards(8, false);
+    doc.add_user_agent_stylesheet(UserAgentStylesheet::parse("html{height:520px}"));
+    doc.mutate().set_style_property(id, "top", "120px");
+    let mut cache = PaintCache::with_display_lists();
+    compare(&mut doc, &mut cache);
+    for y in [1., 8., 16., 25., 0., 65., 71., 90., 128., 45., 22., 1., 0.] {
+        doc.set_viewport_scroll(apace_dom::Point { x: 0., y });
+        compare(&mut doc, &mut cache);
+    }
+    doc.mutate()
+        .set_style_property(id, "transform", "translateY(70px)");
+    for y in [0., 12., 60., 72., 11.5, 0.] {
+        doc.set_viewport_scroll(apace_dom::Point { x: 0., y });
+        compare(&mut doc, &mut cache);
+    }
+}

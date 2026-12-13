@@ -98,7 +98,17 @@ impl BaseDocument {
 
         // Fix up tree for layout (insert anonymous blocks as necessary, etc)
         let construct_span = self.profile_span(Phase::Construct);
-        self.resolve_layout_children();
+        let clean = self.incremental_layout
+            && self.nodes.rounded_root == Some(root_node_id)
+            && self.top_layers.is_empty()
+            && [self.root_node(), self.root_element()]
+                .into_iter()
+                .all(|node| {
+                    !node.has_damaged_descendants() && node.damage().is_some_and(|d| d.is_empty())
+                });
+        if !clean {
+            self.resolve_layout_children();
+        }
         #[cfg(debug_assertions)]
         self.assert_layout_parents_consistent();
         drop(construct_span);
@@ -116,6 +126,9 @@ impl BaseDocument {
         // Next we resolve layout with the data resolved by stlist
         let layout_span = self.profile_span(Phase::BoxLayout);
         self.resolve_layout();
+        // Transform resolution, paint-tree updates and damage cleanup borrow
+        // nodes mutably but leave Takia's boxes and layout topology intact.
+        let rounded_root = self.nodes.rounded_root.take();
         drop(layout_span);
         timer.record_time("layout");
         self.nodes.bump_geometry_generation();
@@ -158,6 +171,7 @@ impl BaseDocument {
         let doc_node_id = self.root_node().id;
         let cleanup_span = self.profile_span(Phase::Cleanup);
         self.clear_damage_and_dirty_flags(doc_node_id);
+        self.nodes.rounded_root = rounded_root;
         drop(cleanup_span);
         timer.record_time("c_damage");
 
@@ -287,6 +301,7 @@ impl BaseDocument {
 
     /// Ensure that the layout_children field is populated for all nodes
     pub fn resolve_layout_children(&mut self) {
+        self.nodes.rounded_root = None;
         resolve_layout_children_recursive(self, self.root_node().id);
         for index in 0..self.top_layers.len() {
             let id = self.top_layers[index].node_id;
@@ -517,7 +532,15 @@ impl BaseDocument {
         #[cfg(feature = "writing-mode")]
         state.physicalise_and_round_layout(root_element_id);
         #[cfg(not(feature = "writing-mode"))]
-        takia::round_layout(&mut state, root_element_id);
+        {
+            let root = crate::dom_node_id(root_element_id);
+            let single = state.incremental_layout && state.top_layers.is_empty();
+            if !single || state.nodes.rounded_root != Some(root) {
+                state.nodes.rounded_root = None;
+                takia::round_layout(&mut state, root_element_id);
+                state.nodes.rounded_root = single.then_some(root);
+            }
+        }
         for id in layers {
             let id = crate::takia_node_id(id);
             #[cfg(feature = "writing-mode")]
