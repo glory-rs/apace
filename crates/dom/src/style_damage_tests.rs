@@ -299,3 +299,94 @@ fn scroll_preserves_rounded_boxes_but_layout_writes_retire_them() {
     doc.resolve(5.);
     assert_eq!(doc.nodes.rounded_root, None);
 }
+
+#[cfg(not(feature = "writing-mode"))]
+#[test]
+fn repaint_reuses_boxes_until_a_selector_changes_sibling_layout() {
+    let (mut doc, [html, _, row, _, peer], _) = fixture(true);
+    doc.add_user_agent_stylesheet(UserAgentStylesheet::parse(
+        ".hot{background:red}.wide + .peer{left:240px}.hidden + .peer{display:none}",
+    ));
+    doc.resolve(0.);
+    let original = *doc.nodes[peer].final_layout();
+    let version = doc.nodes.subtree_paint_version(row);
+    doc.mutate()
+        .set_attribute(row, qual_name!("class"), "row hot");
+    assert_eq!(doc.nodes.rounded_root, Some(html));
+    doc.resolve_stylist(0.);
+    let damage = doc.propagate_damage_flags(html);
+    assert_eq!(damage, style::selector_parser::RestyleDamage::REPAINT);
+    assert_eq!(doc.nodes.rounded_root, Some(html));
+    doc.resolve(0.);
+    assert_ne!(doc.nodes.subtree_paint_version(row), version);
+    assert_eq!(*doc.nodes[peer].final_layout(), original);
+
+    for (class, left) in [("row wide", 240.), ("row", 200.), ("row hot wide", 240.)] {
+        doc.mutate().set_attribute(row, qual_name!("class"), class);
+        doc.resolve(0.);
+        assert_eq!(doc.get_client_bounding_rect(peer).unwrap().x, left);
+    }
+    doc.mutate()
+        .set_attribute(row, qual_name!("class"), "row hidden");
+    doc.resolve(0.);
+    assert_eq!(doc.nodes[peer].final_layout().size.width, 0.);
+    doc.mutate().clear_attribute(row, qual_name!("class"));
+    doc.resolve(0.);
+    assert_eq!(*doc.nodes[peer].final_layout(), original);
+}
+
+#[cfg(not(feature = "writing-mode"))]
+#[test]
+fn paint_properties_cannot_revive_layout_after_other_writes() {
+    let (mut doc, [html, _, row, _, peer], _) = fixture(true);
+    doc.mutate()
+        .set_style_property(row, "background-color", "blue");
+    assert_eq!(doc.nodes.rounded_root, Some(html));
+    doc.resolve(0.);
+    doc.mutate().remove_style_property(row, "background-color");
+    assert_eq!(doc.nodes.rounded_root, Some(html));
+    doc.resolve(0.);
+    let original = *doc.nodes[peer].final_layout();
+    doc.get_node_mut(peer)
+        .unwrap()
+        .final_layout_mut()
+        .size
+        .width = 1.;
+    doc.mutate()
+        .set_attribute(row, qual_name!("style"), "background:green");
+    assert_eq!(doc.nodes.rounded_root, None);
+    doc.resolve(0.);
+    assert_eq!(*doc.nodes[peer].final_layout(), original);
+    doc.mutate().set_style_property(row, "width", "93px");
+    doc.mutate()
+        .set_style_property(row, "background-color", "red");
+    doc.resolve(0.);
+    assert_eq!(doc.nodes[row].final_layout().size.width, 93.);
+    doc.mutate().remove_style_property(row, "width");
+    doc.resolve(0.);
+    assert_eq!(doc.nodes[row].final_layout().size.width, 160.);
+}
+
+#[test]
+fn paint_epoch_tracks_writes_across_idle_resolves() {
+    let (mut doc, [_, _, row, _, _], _) = fixture(true);
+    doc.resolve(0.);
+    let version = doc.tree().paint_epoch();
+    doc.resolve(1.);
+    assert_eq!(version, doc.tree().paint_epoch());
+    doc.mutate().set_attribute(row, qual_name!("class"), "hot");
+    doc.resolve(2.);
+    assert_ne!(version, doc.tree().paint_epoch());
+    assert!(doc.has_static_paint_sources());
+    let version = doc.tree().paint_epoch();
+    assert_eq!(
+        doc.set_paint_background(row, Some([1, 2, 3, 255])),
+        Some(true)
+    );
+    assert_ne!(version, doc.tree().paint_epoch());
+    let version = doc.tree().paint_epoch();
+    doc.mutate()
+        .create_element(qual_name!("canvas", html), vec![]);
+    assert_ne!(version, doc.tree().paint_epoch());
+    assert!(!doc.has_static_paint_sources());
+}

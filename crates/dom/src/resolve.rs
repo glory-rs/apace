@@ -101,11 +101,8 @@ impl BaseDocument {
         let clean = self.incremental_layout
             && self.nodes.rounded_root == Some(root_node_id)
             && self.top_layers.is_empty()
-            && [self.root_node(), self.root_element()]
-                .into_iter()
-                .all(|node| {
-                    !node.has_damaged_descendants() && node.damage().is_some_and(|d| d.is_empty())
-                });
+            && self.root_node().damage().is_some_and(|d| d.is_empty())
+            && self.root_element().damage().is_some();
         if !clean {
             self.resolve_layout_children();
         }

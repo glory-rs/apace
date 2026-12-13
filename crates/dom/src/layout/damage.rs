@@ -53,7 +53,26 @@ impl BaseDocument {
     /// without revisiting their DOM children. Damage inside an anonymous box
     /// also invalidates its cache by walking `layout_parent` upward.
     pub(crate) fn propagate_damage_flags(&mut self, node_id: NodeId) -> RestyleDamage {
+        // Propagation mutably borrows nodes even for paint-only updates.
+        // Keep the boxes only if every visited node permits it.
+        let rounded = self.nodes.rounded_root.take();
+        let mut paint_only = true;
+        let damage = self.propagate_subtree_damage(node_id, &mut paint_only);
+        if paint_only {
+            self.nodes.rounded_root = rounded;
+        }
+        damage
+    }
+
+    fn propagate_subtree_damage(
+        &mut self,
+        node_id: NodeId,
+        paint_only: &mut bool,
+    ) -> RestyleDamage {
         let Some(own_damage) = self.nodes[node_id].damage() else {
+            if self.nodes[node_id].has_damaged_descendants() {
+                *paint_only = false;
+            }
             return RestyleDamage::empty();
         };
         let mut damage = own_damage;
@@ -72,13 +91,13 @@ impl BaseDocument {
         let mut damage_from_children = RestyleDamage::empty();
         let children = std::mem::take(&mut self.nodes[node_id].children);
         for child in children.iter() {
-            damage_from_children |= self.propagate_damage_flags(*child);
+            damage_from_children |= self.propagate_subtree_damage(*child, paint_only);
         }
         if let Some(before_id) = self.nodes[node_id].before() {
-            damage_from_children |= self.propagate_damage_flags(before_id);
+            damage_from_children |= self.propagate_subtree_damage(before_id, paint_only);
         }
         if let Some(after_id) = self.nodes[node_id].after() {
-            damage_from_children |= self.propagate_damage_flags(after_id);
+            damage_from_children |= self.propagate_subtree_damage(after_id, paint_only);
         }
 
         // A child's `order` changed: this container re-collects (and so re-sorts)
@@ -131,8 +150,13 @@ impl BaseDocument {
 
         let node = &mut self.nodes[node_id];
 
-        // If the node or any of it's children have been mutated or their layout styles
-        // have changed, then we should clear it's layout cache.
+        // Inspect local damage before consuming relayout. In particular,
+        // SVG reconstruction need not propagate to the parent.
+        if !RestyleDamage::REPAINT.contains(damage) {
+            *paint_only = false;
+        }
+
+        // Clear the cache when the node or its children require layout.
         let mut invalidate_anonymous_ancestors = false;
         if damage.intersects(ONLY_RELAYOUT | CONSTRUCT_BOX) {
             node.invalidate_layout_cache();

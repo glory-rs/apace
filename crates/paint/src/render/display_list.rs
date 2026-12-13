@@ -66,6 +66,7 @@ struct Stamp {
     transform: Affine,
     scroll: (f64, f64),
     text_version: Option<u64>,
+    paint_background: Option<[u8; 4]>,
 }
 
 struct List {
@@ -257,6 +258,7 @@ impl ApaceDomPainter<'_, '_> {
                     && old.transform == transform
                     && old.scroll == scroll
                     && old.text_version == text_version
+                    && old.paint_background == node.paint_background()
             });
             if !same {
                 if !style
@@ -284,6 +286,7 @@ impl ApaceDomPainter<'_, '_> {
                     transform,
                     scroll,
                     text_version,
+                    paint_background: node.paint_background(),
                 };
                 if *index == stamps.len() {
                     stamps.push(stamp);

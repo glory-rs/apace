@@ -648,3 +648,85 @@ fn display_lists_keep_both_visible_edges_until_a_leaf_leaves_the_clip() {
         compare(&mut doc, &mut cache);
     }
 }
+
+#[test]
+fn paint_only_class_changes_match_fresh_layout_and_full_paint() {
+    let (mut incremental, a) = cards(1, false);
+    let (mut full, b) = cards(1, false);
+    incremental.set_incremental_layout(true);
+    full.set_incremental_layout(false);
+    let mut cache = PaintCache::with_display_lists();
+    let red = compare(&mut incremental, &mut cache);
+    for class in ["blank", "content", "wide", "blank", "blue", "content", ""] {
+        for (doc, id) in [(&mut incremental, a), (&mut full, b)] {
+            if class.is_empty() {
+                doc.mutate().clear_attribute(id, qual_name!("class"));
+            } else {
+                doc.mutate().set_attribute(id, qual_name!("class"), class);
+            }
+            doc.resolve(0.);
+        }
+        let actual = pixels(&mut incremental, 1., Some(&mut cache));
+        assert!(actual == pixels(&mut full, 1., None), "class {class}");
+        assert_eq!(actual == red, class.is_empty());
+    }
+}
+
+#[test]
+fn host_background_invalidates_only_the_painted_list_without_resolving() {
+    let (mut doc, id) = cards(64, false);
+    doc.mutate().set_style_property(id, "left", "90px");
+    let mut cache = PaintCache::with_display_lists();
+    let original = compare(&mut doc, &mut cache);
+    assert_eq!(cache.stats().list_builds, 2);
+    let geometry = doc.tree().geometry_generation();
+    let blue = Some([0, 0, 255, 255]);
+    assert_eq!(doc.set_paint_background(id, blue), Some(true));
+    let updated = pixels(&mut doc, 1., Some(&mut cache));
+    assert_eq!(cache.stats().list_builds, 1);
+    assert_eq!(cache.stats().list_hits, 1);
+    assert!(updated != original);
+    assert!(updated == pixels(&mut doc, 1., None));
+    let epoch = doc.tree().subtree_paint_version(id);
+    assert_eq!(doc.set_paint_background(id, blue), Some(false));
+    assert_eq!(doc.tree().subtree_paint_version(id), epoch);
+    assert_eq!(doc.set_paint_background(id, None), Some(true));
+    assert!(original == pixels(&mut doc, 1., Some(&mut cache)));
+    assert_eq!(doc.tree().geometry_generation(), geometry);
+    doc.mutate().remove_and_drop_node(id);
+    assert_eq!(doc.set_paint_background(id, blue), None);
+}
+
+#[test]
+fn host_background_tracks_decoration_cache_and_shadow_clipping() {
+    let (mut doc, id) = cards(1, false);
+    let (mut reference, other) = cards(1, false);
+    let mut cache = PaintCache::default();
+    for shadow in ["none", "0 0 6px 4px black"] {
+        let style = |color: &str| {
+            format!(
+                "background:{color};border:3px solid navy;border-left:6px double green;box-shadow:{shadow}"
+            )
+        };
+        doc.mutate()
+            .set_attribute(id, qual_name!("style"), &style("red"));
+        doc.resolve(0.);
+        for (paint, css) in [
+            (Some([0, 0, 255, 255]), "blue"),
+            (Some([0, 0, 0, 0]), "transparent"),
+            (Some([0, 255, 0, 128]), "#00ff0080"),
+            (None, "red"),
+        ] {
+            doc.set_paint_background(id, paint).unwrap();
+            reference
+                .mutate()
+                .set_attribute(other, qual_name!("style"), &style(css));
+            reference.resolve(0.);
+            let actual = pixels(&mut doc, 1., Some(&mut cache));
+            assert!(
+                actual == pixels(&mut reference, 1., None),
+                "{shadow}, {css}"
+            );
+        }
+    }
+}

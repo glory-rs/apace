@@ -19,10 +19,7 @@ impl ElementCx<'_, '_> {
         let current_color = self.style.clone_color();
         let opacity = self.style.get_effects().opacity;
         let bg_styles = self.style.get_background();
-        let bg_color = bg_styles
-            .background_color
-            .resolve_to_absolute(&current_color)
-            .as_srgb_color();
+        let bg_color = self.solid_background_color();
         let bg_is_opaque = bg_color.components[3] >= 1.0;
         let last_layer = bg_styles.background_image.0.len() - 1;
         let bg_clip = get_cyclic(&bg_styles.background_clip.0, last_layer);

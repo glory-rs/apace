@@ -89,6 +89,13 @@ impl NodeTree {
         self[id].paint_version
     }
 
+    /// Version of all observed node writes in this tree. External paint
+    /// inputs, including viewport scrolling, must be checked separately.
+    pub fn paint_epoch(&self) -> u64 {
+        self.paint_observed.store(true, Ordering::Relaxed);
+        self.paint_epoch
+    }
+
     fn write_epoch(&mut self) -> u64 {
         if std::mem::take(self.paint_observed.get_mut()) {
             self.paint_epoch = self
@@ -152,6 +159,25 @@ impl NodeTree {
         *self.map[to_key(id)].unrounded_layout_mut() = layout;
     }
 
+    // Only invalidate the regular paint chain. The host color has no
+    // selector, geometry or layout dependencies.
+    pub(crate) fn set_paint_background(
+        &mut self,
+        id: NodeId,
+        rgba: Option<[u8; 4]>,
+    ) -> Option<bool> {
+        let node = self.map.get_mut(to_key(id))?;
+        if !node.is_element() {
+            return None;
+        }
+        if node.paint_background == rgba {
+            return Some(false);
+        }
+        node.paint_background = rgba;
+        self.invalidate_paint(id);
+        Some(true)
+    }
+
     // Scrolling affects paint and geometry, never the rounded boxes.
     pub(crate) fn scroll_offset_mut(&mut self, id: NodeId) -> Option<&mut crate::Point<f64>> {
         self.invalidate_paint(id);
@@ -161,6 +187,7 @@ impl NodeTree {
     /// Insert a node constructed with knowledge of its own id.
     pub(crate) fn insert_with_key(&mut self, f: impl FnOnce(NodeId) -> Node) -> NodeId {
         self.rounded_root = None;
+        self.write_epoch();
         to_id(self.map.insert_with_key(|key| f(to_id(key))))
     }
 

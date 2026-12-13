@@ -175,12 +175,15 @@ impl crate::document::BaseDocument {
         self.pending_style_image_nodes
             .extend(nodes_needing_style_image_flush);
 
+        // Clearing snapshot flags leaves layout boxes untouched.
+        let rounded = self.nodes.rounded_root;
         for opaque in self.snapshots.keys() {
             let id = NodeId::from_u64(opaque.id() as u64);
             if let Some(node) = self.nodes.get_mut(id) {
                 node.set_has_snapshot(false);
             }
         }
+        self.nodes.rounded_root = rounded;
         self.snapshots.clear();
 
         let mut sets = self.animations.sets.write();
