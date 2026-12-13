@@ -1,7 +1,7 @@
 //! Versioned storage for the nodes of the DOM tree.
 
 use std::ops::{Index, IndexMut};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use apace_traits::node_id::NodeId;
 use slotmap::{Key as _, KeyData, SlotMap};
@@ -38,6 +38,9 @@ pub struct NodeTree {
     /// paint child offsets) are memoised against it. Starts at 1 so that a
     /// stamp of 0 is never current.
     geometry_generation: AtomicU64,
+    // Coalesce writes between observations. Only painting opts into tracking.
+    paint_observed: AtomicBool,
+    paint_epoch: u64,
     /// Scroll offset of the viewport (the root element scrolls the viewport,
     /// so its offset lives here rather than on the node).
     viewport_scroll: crate::Point<f64>,
@@ -48,6 +51,8 @@ impl NodeTree {
         Self {
             map: SlotMap::with_key(),
             geometry_generation: AtomicU64::new(1),
+            paint_observed: AtomicBool::new(false),
+            paint_epoch: 0,
             viewport_scroll: crate::Point::ZERO,
         }
     }
@@ -72,6 +77,41 @@ impl NodeTree {
         self.geometry_generation.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Version of this node and its regular paint descendants. Compare only
+    /// within the same document and generational node identity. This tracks
+    /// resolved tree writes, not external resources, selection or viewport.
+    pub fn subtree_paint_version(&self, id: NodeId) -> u64 {
+        self.paint_observed.store(true, Ordering::Relaxed);
+        self[id].paint_version
+    }
+
+    fn write_epoch(&mut self) -> u64 {
+        if std::mem::take(self.paint_observed.get_mut()) {
+            self.paint_epoch = self
+                .paint_epoch
+                .checked_add(1)
+                .expect("paint version exhausted");
+        }
+        self.paint_epoch
+    }
+
+    // Mutable node access is conservative. Each ancestor is visited at most
+    // once per observed epoch, including when many siblings change together.
+    fn invalidate_paint(&mut self, id: NodeId) {
+        let version = self.write_epoch();
+        if version == 0 {
+            return;
+        }
+        let mut next = Some(id);
+        while let Some(node) = next.and_then(|id| self.map.get_mut(to_key(id))) {
+            if node.paint_version == version {
+                break;
+            }
+            node.paint_version = version;
+            next = node.paint_parent.or(node.parent);
+        }
+    }
+
     /// The number of live nodes in the map.
     pub fn len(&self) -> usize {
         self.map.len()
@@ -93,7 +133,14 @@ impl NodeTree {
 
     /// Get a mutable reference to the node with the given id, if it is still live.
     pub fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
+        self.invalidate_paint(id);
         self.map.get_mut(to_key(id))
+    }
+
+    // Intermediate Takia coordinates are rewritten during layout. Painting
+    // depends on the final rounded layout and resolved overflow instead.
+    pub(crate) fn set_unrounded_layout(&mut self, id: NodeId, layout: takia::Layout) {
+        *self.map[to_key(id)].unrounded_layout_mut() = layout;
     }
 
     /// Insert a node constructed with knowledge of its own id.
@@ -103,6 +150,7 @@ impl NodeTree {
 
     /// Remove the node with the given id, returning it if it was still live.
     pub(crate) fn remove(&mut self, id: NodeId) -> Option<Node> {
+        self.invalidate_paint(id);
         self.map.remove(to_key(id))
     }
 
@@ -113,6 +161,13 @@ impl NodeTree {
 
     /// Iterate over all live `(NodeId, &mut Node)` pairs.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (NodeId, &mut Node)> {
+        let epoch = self.write_epoch();
+        // An iterator may be dropped early, so invalidate all ancestors upfront.
+        if epoch != 0 {
+            for node in self.map.values_mut() {
+                node.paint_version = epoch;
+            }
+        }
         self.map.iter_mut().map(|(key, node)| (to_id(key), node))
     }
 }
@@ -131,6 +186,7 @@ impl IndexMut<NodeId> for NodeTree {
     #[track_caller]
     #[inline]
     fn index_mut(&mut self, id: NodeId) -> &mut Node {
+        self.invalidate_paint(id);
         &mut self.map[to_key(id)]
     }
 }

@@ -1,8 +1,11 @@
 mod background;
 mod border;
 mod box_shadow;
+pub(crate) mod cache;
 mod clip_path;
+mod display_list;
 mod form_controls;
+mod fragment;
 mod mask;
 
 use std::cell::RefCell;
@@ -131,10 +134,12 @@ pub struct ApaceDomPainter<'dom, 'a> {
 
     // Pre-computed `Scene`s for each CustomWidget
     pub(crate) custom_widget_scenes: &'a CustomWidgetSceneMap,
+    cache: Option<&'a cache::PaintCache>,
 }
 
 impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
     /// Create a new ApaceDomPainter for the given document
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         dom: &'dom BaseDocument,
         scale: f64,
@@ -143,6 +148,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         initial_x: f64,
         initial_y: f64,
         custom_widget_scenes: &'a CustomWidgetSceneMap,
+        cache: Option<&'a cache::PaintCache>,
     ) -> Self {
         let selection_ranges: HashMap<NodeId, (usize, usize)> = dom
             .get_text_selection_ranges()
@@ -187,6 +193,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             draw_text_context: RefCell::new(DrawTextContext::default()),
             selection_ranges,
             custom_widget_scenes,
+            cache,
         }
     }
 
@@ -455,6 +462,21 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
     /// Approaching rendering this way guarantees we have all the styles we need when rendering text
     /// with not having to traverse back to the parent for its styles, or needing to pass down
     /// styles
+    // Shared with translated list replay. Both paths must make exactly the
+    // same decision at a scrollport boundary, including edge contact.
+    fn screen_bounds(&self, node: &Node, screen_transform: Affine) -> Rect {
+        let layout = node.final_layout();
+        let location = layout.location;
+        let position = Vec2::new(location.x as f64, location.y as f64) * self.scale;
+        let size = Size::new(layout.size.width as f64, layout.size.height as f64);
+        let border_box = Rect::from_origin_size(position.to_point(), size);
+        screen_transform.transform_rect_bbox(node.scrollable_overflow().union(border_box))
+    }
+
+    fn outside(bounds: Rect, clip: Rect) -> bool {
+        bounds.x1 < clip.x0 || bounds.x0 > clip.x1 || bounds.y1 < clip.y0 || bounds.y0 > clip.y1
+    }
+
     fn render_element(
         &self,
         scene: &mut impl PaintScene,
@@ -464,6 +486,9 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
     ) {
         let node = &self.dom.as_ref().tree()[node_id];
 
+        if let Some(cache) = self.cache {
+            cache.visited();
+        }
         // Early return if the element is hidden
         if matches!(node.takia_display(), takia::Display::None) {
             return;
@@ -504,12 +529,8 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             size,
             border,
             padding,
-            location,
             ..
         } = *node.final_layout();
-        let box_position = Vec2::new(location.x as f64, location.y as f64) * self.scale;
-        let box_size = Size::new(size.width as f64, size.height as f64);
-        let border_box = Rect::from_origin_size(box_position.to_point(), box_size);
         let scaled_pb = (padding + border).map(f64::from);
         let content_position = kurbo::Point {
             x: scaled_pb.left,
@@ -521,22 +542,20 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         };
 
         // Don't render things that are out of view
-        let overflow = *node.scrollable_overflow();
         let transform = self.node_transform(node, parent_style_transform);
         let screen_transform = Affine::translate(Vec2 {
             x: -self.initial_x,
             y: -self.initial_y,
         }) * transform;
-        let screen_bbox = screen_transform.transform_rect_bbox(overflow.union(border_box));
+        let screen_bbox = self.screen_bounds(node, screen_transform);
 
         // Cull elements that fall entirely outside the current clip rectangle. In addition to
         // the viewport, `clip_rect` is narrowed by any ancestor scrollport (see below), so this
         // also culls elements scrolled out of view inside a clipping/scrolling container.
-        if screen_bbox.x1 < clip_rect.x0
-            || screen_bbox.x0 > clip_rect.x1
-            || screen_bbox.y1 < clip_rect.y0
-            || screen_bbox.y0 > clip_rect.y1
-        {
+        if Self::outside(screen_bbox, clip_rect) {
+            if let Some(cache) = self.cache {
+                cache.culled();
+            }
             return;
         }
 
@@ -578,13 +597,16 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         // rectangle passed to descendants to the visible (clipped) region so that content
         // scrolled out of view is culled rather than drawn and clipped away. The box used
         // here matches the clip applied to the content below.
+        // Use the very same path for culling and the actual clip layer.
+        let clip = if !should_clip {
+            kurbo::BezPath::new()
+        } else if is_text_input {
+            cx.frame.content_box_path()
+        } else {
+            overflow_clip_path(&cx.frame, clipped_axes)
+        };
         let child_clip_rect = if should_clip {
-            let clip_box = if is_text_input {
-                cx.frame.content_box_path()
-            } else {
-                overflow_clip_path(&cx.frame, clipped_axes)
-            };
-            clip_rect.intersect(screen_transform.transform_rect_bbox(clip_box.bounding_box()))
+            clip_rect.intersect(screen_transform.transform_rect_bbox(clip.bounding_box()))
         } else {
             clip_rect
         };
@@ -592,9 +614,10 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         // Compute clip-path (if any) and wrap all rendering in a clip layer
         let clip_path_shape = cx.clip_path_shape();
         let has_clip_path = clip_path_shape.is_some();
-        let default_clip = cx.frame.border_box_path();
-        let mut clip_path_for_layer = clip_path_shape.unwrap_or(default_clip);
-        clip_path_for_layer.apply_affine(Affine::scale(self.scale));
+        let mut clip_path_for_layer = clip_path_shape.unwrap_or_default();
+        if has_clip_path {
+            clip_path_for_layer.apply_affine(Affine::scale(self.scale));
+        }
 
         // CSS 2 `clip` property (absolutely positioned elements only). Applies to the whole of
         // the element's rendering (including outlines and shadows), so it is the outermost layer.
@@ -674,7 +697,12 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                     .map(|f| f.expansion_rect())
                     .unwrap_or(Rect::ZERO);
 
-                let mut effect_layer_clip = cx.frame.border_box_path().bounding_box();
+                let has_effect = has_opacity || filter.is_some() || backdrop_filter.is_some();
+                let mut effect_layer_clip = if has_effect {
+                    cx.frame.border_box_path().bounding_box()
+                } else {
+                    Rect::ZERO
+                };
                 effect_layer_clip.x0 += filter_expansion_area.x0;
                 effect_layer_clip.y0 += filter_expansion_area.y0;
                 effect_layer_clip.x1 += filter_expansion_area.x1;
@@ -684,7 +712,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                 // Clipped to border-box as it needs to include the background and borders.
                 self.layer_manager.maybe_with_layer(
                     scene,
-                    has_opacity || filter.is_some() || backdrop_filter.is_some(),
+                    has_effect,
                     BlendMode::default(),
                     opacity,
                     cx.transform,
@@ -692,24 +720,20 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                     filter,
                     backdrop_filter,
                     |scene| {
-                        if paints_own_box {
-                            cx.draw_background(scene);
-                            cx.draw_inset_box_shadow(scene);
-                        }
-                        cx.draw_table_row_backgrounds(scene);
-                        cx.draw_table_borders(scene);
-                        if paints_own_box {
-                            cx.draw_border(scene);
+                        if !paints_own_box || !cx.replay_decoration(scene) {
+                            if paints_own_box {
+                                cx.draw_background(scene);
+                                cx.draw_inset_box_shadow(scene);
+                            }
+                            cx.draw_table_row_backgrounds(scene);
+                            cx.draw_table_borders(scene);
+                            if paints_own_box {
+                                cx.draw_border(scene);
+                            }
                         }
                         cx.stroke_devtools(scene);
 
                         // TODO: allow layers with opacity to be unclipped (overflow: visible)
-                        let clip = if is_text_input {
-                            &cx.frame.content_box_path()
-                        } else {
-                            &overflow_clip_path(&cx.frame, clipped_axes)
-                        };
-
                         // Clip layer if box requires clipping. Opacity set to 1.0
                         self.layer_manager.maybe_with_layer(
                             scene,
@@ -717,7 +741,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                             BlendMode::default(),
                             1.0, // opacity
                             cx.transform,
-                            clip,
+                            &clip,
                             None,
                             None,
                             |scene| {
@@ -1257,24 +1281,43 @@ impl ElementCx<'_, '_> {
 
         // Regular children
         if let Some(children) = &*self.node.paint_children.borrow() {
-            for child_id in children {
-                // Fixed-position children of the root element are positioned against
-                // the viewport and do not scroll with it, so cancel out the viewport
-                // scroll (applied in `paint_scene`). A fixed box contained by a
-                // transformed ancestor scrolls with it like any out-of-flow box.
-                let child = &self.context.dom.as_ref().tree()[*child_id];
-                let child_transform = if child.takia_position() == takia::Position::Fixed
-                    && Some(self.node.id) == self.context.root_element_id
+            let version = (children.len() >= 4
+                && self.cache.is_some_and(|c| c.lists.is_some())
+                && !self.devtools.show_layout
+                && self.selection_ranges.is_empty())
+            .then(|| self.dom.tree().subtree_paint_version(self.node.id));
+            let mut remaining = children.as_slice();
+            while !remaining.is_empty() {
+                let (len, eligible) = version.map_or((remaining.len(), false), |version| {
+                    self.group_run(remaining, version)
+                });
+                let (group, tail) = remaining.split_at(len);
+                remaining = tail;
+                if let Some(version) = version
+                    && eligible
+                    && self.replay_group(scene, group, parent_style_transform, clip_rect, version)
                 {
-                    let scroll = self.context.dom.as_ref().viewport_scroll();
-                    parent_style_transform.pre_translate(kurbo::Vec2 {
-                        x: scroll.x * self.scale,
-                        y: scroll.y * self.scale,
-                    })
-                } else {
-                    parent_style_transform
-                };
-                self.render_node(scene, *child_id, child_transform, clip_rect);
+                    continue;
+                }
+                for child_id in group {
+                    // Fixed-position children of the root element are positioned against
+                    // the viewport and do not scroll with it, so cancel out the viewport
+                    // scroll (applied in `paint_scene`). A fixed box contained by a
+                    // transformed ancestor scrolls with it like any out-of-flow box.
+                    let child = &self.context.dom.as_ref().tree()[*child_id];
+                    let child_transform = if child.takia_position() == takia::Position::Fixed
+                        && Some(self.node.id) == self.context.root_element_id
+                    {
+                        let scroll = self.context.dom.as_ref().viewport_scroll();
+                        parent_style_transform.pre_translate(kurbo::Vec2 {
+                            x: scroll.x * self.scale,
+                            y: scroll.y * self.scale,
+                        })
+                    } else {
+                        parent_style_transform
+                    };
+                    self.render_node(scene, *child_id, child_transform, clip_rect);
+                }
             }
         }
 
@@ -1509,6 +1552,7 @@ impl ElementCx<'_, '_> {
                 initial_x,
                 initial_y,
                 self.custom_widget_scenes,
+                self.cache,
             );
             painter.paint_scene(scene);
         }

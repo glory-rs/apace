@@ -53,12 +53,7 @@ impl BaseDocument {
     /// without revisiting their DOM children. Damage inside an anonymous box
     /// also invalidates its cache by walking `layout_parent` upward.
     pub(crate) fn propagate_damage_flags(&mut self, node_id: NodeId) -> RestyleDamage {
-        let own_damage = if let Some(data) = self.nodes[node_id]
-            .try_stylo_element_data_mut()
-            .and_then(|s| s.get_mut())
-        {
-            data.damage
-        } else {
+        let Some(own_damage) = self.nodes[node_id].damage() else {
             return RestyleDamage::empty();
         };
         let mut damage = own_damage;
@@ -294,7 +289,7 @@ impl BaseDocument {
     pub(crate) fn clear_damage_and_dirty_flags(&mut self, node_id: NodeId) {
         // Anonymous boxes can be freed during construction while still
         // listed in their owner's `anonymous_blocks`.
-        let Some(node) = self.nodes.get_mut(node_id) else {
+        let Some(node) = self.nodes.get(node_id) else {
             return;
         };
         let is_anonymous = node.is_anonymous();
@@ -302,6 +297,7 @@ impl BaseDocument {
         if !has_damage && !node.has_damaged_descendants() && !is_anonymous {
             return;
         }
+        let node = &mut self.nodes[node_id];
         let anonymous_blocks = std::mem::take(&mut node.anonymous_blocks);
         let children = std::mem::take(&mut node.children);
         let (before, after) = (node.before(), node.after());

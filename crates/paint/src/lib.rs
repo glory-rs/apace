@@ -20,6 +20,7 @@ use anyrender::{PaintScene, Scene};
 use apace_dom::util::Color;
 use apace_dom::{BaseDocument, NodeId};
 use render::ApaceDomPainter;
+pub use render::cache::{PaintCache, PaintStats};
 
 const FONT_EMBOLDEN_ENABLED: bool = cfg!(any(
     feature = "font-embolden",
@@ -52,6 +53,20 @@ pub fn paint_scene(
     x_offset: u32,
     y_offset: u32,
 ) {
+    paint_inner(scene, doc, scale, width, height, x_offset, y_offset, None);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_inner(
+    scene: &mut impl PaintScene,
+    doc: &mut BaseDocument,
+    scale: f64,
+    width: u32,
+    height: u32,
+    x_offset: u32,
+    y_offset: u32,
+    cache: Option<&PaintCache>,
+) {
     // Run `.paint()` on every custom widget in the document (and all subdocuments) ahead of time.
     // This helps us avoid borrow-checker issues as we recurse down the tree (`.paint()` require
     // `&mut self`).
@@ -70,6 +85,7 @@ pub fn paint_scene(
         x_offset as f64,
         y_offset as f64,
         &custom_widget_scenes,
+        cache,
     );
     generator.paint_scene(scene);
 

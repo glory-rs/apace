@@ -318,9 +318,12 @@ impl LayoutPassState<'_> {
         self.set_final_layout(node_id, &layout);
 
         let wm = self.layout_wm_of(dom_node_id(node_id));
-        self.node_from_id_mut(node_id)
-            .layout_data_mut()
-            .writing_mode = wm;
+        // Mutable access invalidates retained paint even on a clean resolve.
+        if self.nodes[dom_node_id(node_id)].layout_data().writing_mode != wm {
+            self.node_from_id_mut(node_id)
+                .layout_data_mut()
+                .writing_mode = wm;
+        }
         for index in 0..self.child_count(node_id) {
             let child = self.get_child_id(node_id, index);
             if !self.is_out_of_flow(child) {

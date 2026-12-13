@@ -11,6 +11,7 @@
 mod application;
 mod convert_events;
 mod event;
+mod frame_profile;
 mod ime;
 mod net;
 mod window;
@@ -42,6 +43,7 @@ pub use wingy::window::Window;
 
 pub use crate::application::ApaceApplication;
 pub use crate::event::{ApaceShellEvent, ApaceShellProxy};
+pub use crate::frame_profile::{FrameProfile, FrameSample, RecordingSample};
 #[cfg(feature = "data-uri")]
 pub use crate::net::DataUriNetProvider;
 pub use crate::window::{View, WindowConfig};

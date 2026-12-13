@@ -127,7 +127,6 @@ impl ElementCx<'_, '_> {
         // The background color is clipped by the clip of the last layer in the list
         let last_clip = *get_cyclic(&bg_styles.background_clip.0, layer_count - 1);
         let background_clip: BoxModelBox = last_clip.into();
-        let background_clip_path = self.box_path(background_clip);
 
         // Draw background color (if any)
         let mut text_run = last_clip == StyloBackgroundClip::Text;
@@ -136,7 +135,7 @@ impl ElementCx<'_, '_> {
         }
         // The canvas already paints this element's background color.
         if self.context.canvas_background_node_id != Some(self.node.id) {
-            self.draw_solid_bg(scene, &background_clip_path);
+            self.draw_solid_bg(scene, background_clip);
         }
 
         for idx in (0..layer_count).rev() {
@@ -367,7 +366,7 @@ impl ElementCx<'_, '_> {
         }
     }
 
-    fn draw_solid_bg(&self, scene: &mut impl PaintScene, shape: &BezPath) {
+    fn draw_solid_bg(&self, scene: &mut impl PaintScene, clip: BoxModelBox) {
         let current_color = self.style.clone_color();
         let background_color = &self.style.get_background().background_color;
         let bg_color = background_color
@@ -375,8 +374,14 @@ impl ElementCx<'_, '_> {
             .as_srgb_color();
 
         if bg_color != Color::TRANSPARENT {
-            // Fill the color
-            scene.fill(Fill::NonZero, self.transform, bg_color, None, shape);
+            let mut fill = |shape: &BezPath| {
+                scene.fill(Fill::NonZero, self.transform, bg_color, None, shape);
+            };
+            if let Some(cache) = self.context.cache {
+                cache.fill_path(&self.frame, clip, || self.box_path(clip), fill);
+            } else {
+                fill(&self.box_path(clip));
+            }
         }
     }
 

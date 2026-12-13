@@ -330,12 +330,12 @@ impl BaseDocument {
                 for child_id in layout_children.iter().copied() {
                     resolve_layout_children_recursive(doc, child_id);
                     doc.nodes[child_id].layout_parent.set(Some(node_id));
-                    if let Some(mut data) = doc.nodes[child_id]
-                        .try_stylo_element_data_mut()
-                        .and_then(|s| s.get_mut())
+                    let cleared = CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX;
+                    if doc.nodes[child_id]
+                        .damage()
+                        .is_some_and(|d| d.intersects(cleared))
                     {
-                        data.damage
-                            .remove(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+                        doc.nodes[child_id].remove_damage(cleared);
                     }
                 }
 
@@ -365,7 +365,10 @@ impl BaseDocument {
                 // damage.insert(RestyleDamage::RELAYOUT | RestyleDamage::REPAINT);
             }
 
-            doc.nodes[node_id].set_damage(damage);
+            // Avoid a mutable tree access on every clean node on every resolve.
+            if doc.nodes[node_id].damage() != Some(damage) {
+                doc.nodes[node_id].set_damage(damage);
+            }
         }
     }
 

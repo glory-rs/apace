@@ -28,7 +28,7 @@ use super::{Corner, CssBoxKind, Direction, Edge, add_insets, get_corner_insets};
 ///    |                                                        |
 ///    *--------------------------------------------------------*
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CssBox {
     pub border_box: Rect,
     pub padding_box: Rect,
