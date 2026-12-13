@@ -1288,13 +1288,13 @@ impl ElementCx<'_, '_> {
             .then(|| self.dom.tree().subtree_paint_version(self.node.id));
             let mut remaining = children.as_slice();
             while !remaining.is_empty() {
-                let len = version.map_or(remaining.len(), |version| {
-                    self.group_len(remaining, version)
+                let (len, eligible) = version.map_or((remaining.len(), false), |version| {
+                    self.group_run(remaining, version)
                 });
                 let (group, tail) = remaining.split_at(len);
                 remaining = tail;
                 if let Some(version) = version
-                    && group.len() >= 4
+                    && eligible
                     && self.replay_group(scene, group, parent_style_transform, clip_rect, version)
                 {
                     continue;

@@ -316,9 +316,9 @@ impl List {
 impl ElementCx<'_, '_> {
     /// An unchanged owner also guarantees the previous partition of its
     /// regular children. Skip the element-name walk on that path.
-    pub(super) fn group_len(&self, ids: &[NodeId], version: u64) -> usize {
+    pub(super) fn group_run(&self, ids: &[NodeId], version: u64) -> (usize, bool) {
         if ids.len() < 4 {
-            return ids.len();
+            return (ids.len(), false);
         }
         let key = (self.dom.id(), self.node.id, ids[0]);
         if let Some(lists) = self.cache.and_then(|c| c.lists.as_ref())
@@ -326,7 +326,7 @@ impl ElementCx<'_, '_> {
             && entry.version == version
             && entry.roots <= ids.len()
         {
-            return entry.roots;
+            return (entry.roots, true);
         }
         let is_box = |id: NodeId| {
             self.dom.tree()[id]
@@ -334,11 +334,14 @@ impl ElementCx<'_, '_> {
                 .is_some_and(|e| matches!(e.name.local.as_ref(), "div" | "span"))
         };
         let first = is_box(ids[0]);
-        1 + ids[1..]
+        // Walk unsupported runs once without allocating a transient list entry.
+        let limit = if first { GROUP } else { ids.len() };
+        let len = 1 + ids[1..]
             .iter()
-            .take(GROUP - 1)
+            .take(limit - 1)
             .take_while(|&&id| is_box(id) == first)
-            .count()
+            .count();
+        (len, first && len >= 4)
     }
 
     pub(super) fn replay_group(

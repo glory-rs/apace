@@ -221,6 +221,12 @@ performance or combine multiplicatively with the separate GPU timings.
 
 ## Subtree versions and plain text · 2026-12-13
 
+Check clean resolves with the workspace writing-mode layout path enabled.
+
+```sh
+cargo test --locked -p apace-paint --features custom-widget,scrollbars,apace-dom/writing-mode --test paint_cache
+```
+
 Once a painter observes a version, mutable node access marks the node
 and its paint ancestors, falling back to DOM ancestry where necessary.
 Writes between observations share an epoch. Mutable iteration invalidates
