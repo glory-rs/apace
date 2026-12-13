@@ -5,6 +5,10 @@
 //!
 //! Usage: paint_bench <url> [width] [height] [scale] [iters] [backend]
 //!   backend: vello (default) | cpu | hybrid
+//!   paint_bench --incremental [frames]  (offline Hybrid workload)
+
+#[path = "paint_bench/incremental.rs"]
+mod incremental;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -57,6 +61,12 @@ fn bench(iters: usize, mut frame: impl FnMut() -> (u128, u128)) {
 async fn main() {
     let mut args = std::env::args().skip(1);
     let url_string = args.next().unwrap_or_else(|| "https://servo.org".into());
+    if url_string == "--incremental" {
+        let frames = args.next().map_or(60, |s| s.parse().expect("frame count"));
+        assert!(frames > 0);
+        hybrid(None, 960, 540, 1., frames).await;
+        return;
+    }
     let width: u32 = args.next().and_then(|a| a.parse().ok()).unwrap_or(1366);
     let height: u32 = args.next().and_then(|a| a.parse().ok()).unwrap_or(768);
     let scale: f64 = args.next().and_then(|a| a.parse().ok()).unwrap_or(2.0);
@@ -207,119 +217,149 @@ async fn main() {
             });
         }
         "hybrid" | "vello_hybrid" => {
-            let context = wgpu_context::WGPUContext::new();
-            let device_handle = wgpu_context::DeviceHandle::new_from_compatible_surface(
-                context.instance.clone(),
-                None,
-                None,
-                None,
+            hybrid(
+                Some(document.as_mut()),
+                render_width,
+                render_height,
+                scale,
+                iters,
             )
-            .await
-            .expect("Failed to create wgpu device");
-
-            let (mut renderer, mut resources) = vello_gpu::Renderer::new(
-                &device_handle.device,
-                &vello_gpu::RenderTargetConfig {
-                    format: wgpu::TextureFormat::Bgra8Unorm,
-                    width: render_width as u16,
-                    height: render_height as u16,
-                },
-            );
-            let render_size = vello_gpu::RenderSize {
-                width: render_width as u16,
-                height: render_height as u16,
-            };
-            let depth_texture_view =
-                vello_gpu::Renderer::create_depth_texture_view(&device_handle.device, &render_size);
-            let mut scene = vello_gpu::Scene::new(render_width as u16, render_height as u16);
-            let mut image_cache = FxHashMap::default();
-            let mut texture_bindings = FxHashMap::default();
-
-            let target_texture = device_handle
-                .device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("paint_bench target"),
-                    size: wgpu::Extent3d {
-                        width: render_width,
-                        height: render_height,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Bgra8Unorm,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                    view_formats: &[],
-                });
-            let target_texture_view =
-                target_texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-            bench(iters, || {
-                let encode_start = Instant::now();
-                let mut encoder = device_handle
-                    .device
-                    .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-                let image_manager = ImageManager::new(
-                    &mut renderer,
-                    &mut resources,
-                    &device_handle.device,
-                    &device_handle.queue,
-                    &mut encoder,
-                    &mut image_cache,
-                );
-                let mut painter = VelloHybridScenePainter::new(
-                    &mut scene,
-                    image_manager,
-                    &mut texture_bindings,
-                    &device_handle,
-                );
-                painter.reset();
-                paint_scene(
-                    &mut painter,
-                    document.as_mut(),
-                    scale,
-                    render_width,
-                    render_height,
-                    0,
-                    0,
-                );
-                drop(painter);
-                let encode = encode_start.elapsed().as_micros();
-
-                let raster_start = Instant::now();
-                let mut hybrid_texture_bindings = vello_gpu::TextureBindings::new();
-                for (resource_id, texture_view) in texture_bindings.iter() {
-                    hybrid_texture_bindings.insert(
-                        vello_common::TextureId(resource_id.into_ffi()),
-                        texture_view.clone(),
-                    );
-                }
-                renderer
-                    .render(
-                        &scene,
-                        &mut resources,
-                        &device_handle.device,
-                        &device_handle.queue,
-                        &mut encoder,
-                        &render_size,
-                        &target_texture_view,
-                        Some(&depth_texture_view),
-                        &hybrid_texture_bindings,
-                        vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::default()),
-                    )
-                    .expect("Failed to render to texture");
-                device_handle.queue.submit([encoder.finish()]);
-                device_handle
-                    .device
-                    .poll(wgpu::PollType::wait_indefinitely())
-                    .unwrap();
-                scene.reset();
-                (encode, raster_start.elapsed().as_micros())
-            });
+            .await;
         }
         other => {
             eprintln!("Unknown backend {other:?}. Expected vello, cpu, or hybrid.");
             std::process::exit(1);
         }
+    }
+}
+
+async fn hybrid(
+    document: Option<&mut apace_dom::BaseDocument>,
+    render_width: u32,
+    render_height: u32,
+    scale: f64,
+    iters: usize,
+) {
+    let context = wgpu_context::WGPUContext::new();
+    let device_handle = wgpu_context::DeviceHandle::new_from_compatible_surface(
+        context.instance.clone(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("Failed to create wgpu device");
+
+    let (mut renderer, mut resources) = vello_gpu::Renderer::new(
+        &device_handle.device,
+        &vello_gpu::RenderTargetConfig {
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            width: render_width as u16,
+            height: render_height as u16,
+        },
+    );
+    let render_size = vello_gpu::RenderSize {
+        width: render_width as u16,
+        height: render_height as u16,
+    };
+    let depth_texture_view =
+        vello_gpu::Renderer::create_depth_texture_view(&device_handle.device, &render_size);
+    let mut scene = vello_gpu::Scene::new(render_width as u16, render_height as u16);
+    let mut image_cache = FxHashMap::default();
+    let mut texture_bindings = FxHashMap::default();
+
+    let target_texture = device_handle
+        .device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("paint_bench target"),
+            size: wgpu::Extent3d {
+                width: render_width,
+                height: render_height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+    let target_texture_view = target_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let mut draw = |doc: &mut apace_dom::BaseDocument,
+                    cache: Option<&mut apace_paint::PaintCache>| {
+        let encode_start = Instant::now();
+        let mut encoder = device_handle
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        let image_manager = ImageManager::new(
+            &mut renderer,
+            &mut resources,
+            &device_handle.device,
+            &device_handle.queue,
+            &mut encoder,
+            &mut image_cache,
+        );
+        let mut painter = VelloHybridScenePainter::new(
+            &mut scene,
+            image_manager,
+            &mut texture_bindings,
+            &device_handle,
+        );
+        painter.reset();
+        if let Some(cache) = cache {
+            cache.paint(&mut painter, doc, scale, render_width, render_height, 0, 0);
+        } else {
+            paint_scene(&mut painter, doc, scale, render_width, render_height, 0, 0);
+        }
+        drop(painter);
+        let recorded = Instant::now();
+        let mut hybrid_texture_bindings = vello_gpu::TextureBindings::new();
+        for (resource_id, texture_view) in texture_bindings.iter() {
+            hybrid_texture_bindings.insert(
+                vello_common::TextureId(resource_id.into_ffi()),
+                texture_view.clone(),
+            );
+        }
+        renderer
+            .render(
+                &scene,
+                &mut resources,
+                &device_handle.device,
+                &device_handle.queue,
+                &mut encoder,
+                &render_size,
+                &target_texture_view,
+                Some(&depth_texture_view),
+                &hybrid_texture_bindings,
+                vello_gpu::TargetInit::Clear(vello_gpu::ClearSettings::default()),
+            )
+            .expect("Failed to render to texture");
+        let commands = encoder.finish();
+        let encoded = Instant::now();
+        device_handle.queue.submit([commands]);
+        let submitted = Instant::now();
+        device_handle
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let completed = Instant::now();
+        scene.reset();
+        [
+            recorded - encode_start,
+            encoded - recorded,
+            submitted - encoded,
+            completed - submitted,
+            completed - encode_start,
+        ]
+    };
+    if let Some(doc) = document {
+        bench(iters, || {
+            let [paint, encode, submit, wait, _] = draw(doc, None);
+            (paint.as_micros(), (encode + submit + wait).as_micros())
+        });
+    } else {
+        eprintln!("Hybrid {:?}", device_handle.adapter.get_info());
+        incremental::run(iters, &mut draw);
     }
 }

@@ -4,7 +4,7 @@ use std::task::Waker;
 
 use anyrender::WindowRenderer;
 use apace_dom::Document;
-use apace_paint::paint_scene;
+use apace_paint::PaintCache;
 use apace_traits::events::{
     ApacePointerEvent, ApacePointerId, ApaceWheelDelta, ApaceWheelEvent, ApaceWheelPhase,
     ApaceWheelSource, MouseEventButton, MouseEventButtons, PointerCoords, PointerDetails, UiEvent,
@@ -27,6 +27,7 @@ use crate::convert_events::{
     wingy_key_event_to_apace, wingy_modifiers_to_kbt_modifiers,
 };
 use crate::event::{ApaceShellEvent, ApaceShellProxy, create_waker};
+use crate::frame_profile::{FrameProfile, FrameTimer};
 
 // Ignore safe_area_insets on macOS because we don't want to avoid
 // drawing in the titlebar.
@@ -78,6 +79,9 @@ pub struct View<Rend: WindowRenderer> {
     pub doc: Box<dyn Document>,
 
     pub renderer: Rend,
+    /// Geometry and display lists retained across redraws, including resume.
+    pub paint_cache: PaintCache,
+    pub frame_profile: FrameProfile,
     pub waker: Option<Waker>,
 
     pub proxy: ApaceShellProxy,
@@ -214,6 +218,8 @@ impl<Rend: WindowRenderer> View<Rend> {
 
         Self {
             renderer: config.renderer,
+            paint_cache: PaintCache::with_display_lists(),
+            frame_profile: FrameProfile::default(),
             waker: None,
             animation_timer: None,
             keyboard_modifiers: Default::default(),
@@ -241,6 +247,8 @@ impl<Rend: WindowRenderer> View<Rend> {
     }
 
     pub fn replace_document(&mut self, new_doc: Box<dyn Document>, retain_scroll_position: bool) {
+        self.frame_profile.clear();
+        self.paint_cache.clear();
         let inner = self.doc.inner();
         let scroll = inner.viewport_scroll();
         let viewport = inner.viewport().clone();
@@ -339,7 +347,11 @@ impl<Rend: WindowRenderer> View<Rend> {
         // resume could be at a stale size by the time we get here.
         let animation_time = self.current_animation_time();
         let mut inner = self.doc.inner_mut();
+        let mut timer = self.frame_profile.begin(true);
         inner.resolve(animation_time);
+        if let Some(t) = &mut timer {
+            t.resolved();
+        }
         let (width, height) = inner.viewport().window_size;
         let scale = inner.viewport().scale_f64();
         let insets = self.safe_area_insets;
@@ -354,23 +366,28 @@ impl<Rend: WindowRenderer> View<Rend> {
         );
 
         self.renderer.render(|scene| {
-            paint_scene(
-                scene,
-                &mut inner,
-                scale,
-                width,
-                height,
-                insets.left,
-                insets.top,
-            )
+            FrameTimer::record(&mut timer, || {
+                self.paint_cache.paint(
+                    scene,
+                    &mut inner,
+                    scale,
+                    width,
+                    height,
+                    insets.left,
+                    insets.top,
+                )
+            })
         });
 
+        self.frame_profile.finish(timer, self.paint_cache.stats());
         self.waker = Some(create_waker(&self.proxy, window_id));
         true
     }
 
     pub fn suspend(&mut self) {
         self.waker = None;
+        self.frame_profile.clear();
+        self.paint_cache.clear();
         self.renderer.suspend();
 
         #[cfg(feature = "custom-widget")]
@@ -414,7 +431,11 @@ impl<Rend: WindowRenderer> View<Rend> {
         let is_visible = self.is_visible;
 
         let mut inner = self.doc.inner_mut();
+        let mut timer = self.frame_profile.begin(false);
         inner.resolve(animation_time);
+        if let Some(t) = &mut timer {
+            t.resolved();
+        }
 
         // Unregister resources (e.g. textures) from dropped custom widget nodes
         #[cfg(feature = "custom-widget")]
@@ -430,18 +451,21 @@ impl<Rend: WindowRenderer> View<Rend> {
 
         if !is_blocked && is_visible {
             self.renderer.render(|scene| {
-                paint_scene(
-                    scene,
-                    &mut inner,
-                    scale,
-                    width,
-                    height,
-                    insets.left,
-                    insets.top,
-                )
+                FrameTimer::record(&mut timer, || {
+                    self.paint_cache.paint(
+                        scene,
+                        &mut inner,
+                        scale,
+                        width,
+                        height,
+                        insets.left,
+                        insets.top,
+                    )
+                })
             });
         }
 
+        self.frame_profile.finish(timer, self.paint_cache.stats());
         drop(inner);
 
         if !is_blocked && is_visible && is_animating {

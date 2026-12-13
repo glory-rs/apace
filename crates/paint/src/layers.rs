@@ -18,6 +18,17 @@ pub(crate) struct LayerManager {
 }
 
 impl LayerManager {
+    /// A recorded clip must consume exactly the budget a live clip would.
+    /// If only part of a group would fit, paint it normally instead.
+    pub(crate) fn reserve_clips(&self, count: u32) -> bool {
+        if count > (LAYER_LIMIT + 1).saturating_sub(self.layers_used.get()) {
+            return false;
+        }
+        self.layers_used.update(|n| n + count);
+        self.layers_wanted.update(|n| n + count);
+        true
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn maybe_with_layer<S: PaintScene, F: FnOnce(&mut S)>(
         &self,

@@ -712,7 +712,8 @@ impl LayoutPartialTree for LayoutPassState<'_> {
     }
 
     fn set_unrounded_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        *self.node_from_id_mut(node_id).unrounded_layout_mut() = *layout;
+        self.nodes
+            .set_unrounded_layout(dom_node_id(node_id), *layout);
     }
 
     fn resolve_calc_value(&self, calc_ptr: *const (), parent_size: f32) -> f32 {
@@ -897,7 +898,10 @@ impl RoundTree for LayoutPassState<'_> {
     }
 
     fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        *self.node_from_id_mut(node_id).final_layout_mut() = *layout;
+        // Rounding visits clean descendants too. Preserve their paint versions.
+        if self.node_from_id(node_id).final_layout() != layout {
+            *self.node_from_id_mut(node_id).final_layout_mut() = *layout;
+        }
     }
 
     fn is_out_of_flow(&self, node_id: NodeId) -> bool {

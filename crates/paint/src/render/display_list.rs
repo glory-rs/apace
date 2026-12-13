@@ -1,0 +1,430 @@
+//! Bounded display lists over consecutive entries in the resolved paint tree.
+//! Validation uses the actual order and geometry after resolve. Style damage
+//! bits may already have been consumed by layout at this point.
+use std::collections::HashMap;
+
+use anyrender::recording::RenderCommand as Cmd;
+use anyrender::{Paint, PaintScene, Scene};
+use apace_dom::NodeId;
+use apace_dom::node::SpecialElementData;
+use kurbo::{Affine, Rect, Vec2};
+use style::properties::ComputedValues;
+use style::servo_arc::Arc;
+use style::values::generics::image::GenericImage;
+use takia::Layout;
+
+use super::{ApaceDomPainter, ElementCx};
+
+pub(super) const GROUP: usize = 32;
+const MAX_GROUPS: usize = 64;
+const MAX_NODES: usize = 64;
+const MAX_DEPTH: usize = 8;
+const MAX_PATH_ELEMENTS: usize = 4096;
+
+#[derive(Default)]
+pub(super) struct Lists {
+    entries: HashMap<(usize, NodeId, NodeId), Entry>,
+}
+
+#[derive(PartialEq, Clone, Copy)]
+struct Context {
+    transform: Affine,
+    clip: Rect,
+    scale: f64,
+    origin: (f64, f64),
+    viewport: (u32, u32),
+}
+
+struct Entry {
+    context: Context,
+    nodes: Vec<Stamp>,
+    version: u64,
+    roots: usize,
+    // A negative entry prevents repeatedly recording unsupported primitives.
+    list: Option<List>,
+    seen: bool,
+}
+
+struct Stamp {
+    id: NodeId,
+    children: usize,
+    style: Arc<ComputedValues>,
+    layout: Layout,
+    overflow: Rect,
+    transform: Affine,
+    scroll: (f64, f64),
+    text_version: Option<u64>,
+}
+
+struct List {
+    scene: Scene,
+    clips: u32,
+    glyphs: usize,
+}
+
+impl Lists {
+    pub(super) fn begin(&mut self) {
+        for entry in self.entries.values_mut() {
+            entry.seen = false;
+        }
+    }
+    pub(super) fn finish(&mut self) -> usize {
+        let before = self.entries.len();
+        self.entries.retain(|_, entry| entry.seen);
+        before - self.entries.len()
+    }
+    pub(super) fn storage(&self) -> (usize, usize) {
+        self.entries
+            .values()
+            .filter_map(|e| e.list.as_ref())
+            .fold((0, 0), |(n, c), l| (n + 1, c + l.scene.commands.len()))
+    }
+}
+
+impl ApaceDomPainter<'_, '_> {
+    fn translation(&self, old: Context, new: Context, nodes: &[Stamp]) -> Option<Vec2> {
+        if old == new {
+            return Some(Vec2::ZERO);
+        }
+        if (Context {
+            transform: new.transform,
+            ..old
+        }) != new
+        {
+            return None;
+        }
+        let delta = new.transform.translation() - old.transform.translation();
+        if !delta.is_finite()
+            || delta.round() != delta
+            || old.transform.then_translate(delta) != new.transform
+        {
+            return None;
+        }
+        let origin = Affine::translate((-self.initial_x, -self.initial_y));
+        for stamp in nodes {
+            // Nested clips can change independently as their parent moves.
+            if stamp.children != 0 {
+                return None;
+            }
+            let node = &self.dom.as_ref().tree()[stamp.id];
+            let a = self.node_transform(node, old.transform);
+            let b = self.node_transform(node, new.transform);
+            if a.then_translate(delta) != b {
+                return None;
+            }
+            let before = self.screen_bounds(node, origin * a);
+            let after = self.screen_bounds(node, origin * b);
+            if !before.is_finite()
+                || !after.is_finite()
+                || Self::outside(before, old.clip) != Self::outside(after, new.clip)
+            {
+                return None;
+            }
+        }
+        Some(delta)
+    }
+
+    // Preorder plus child counts captures both membership and structure.
+    fn validate_group(
+        &self,
+        ids: &[NodeId],
+        depth: usize,
+        stamps: &mut Vec<Stamp>,
+        index: &mut usize,
+        changed: &mut bool,
+    ) -> Option<()> {
+        if depth > MAX_DEPTH || ids.len() + *index > MAX_NODES {
+            return None;
+        }
+        for &id in ids {
+            let node = &self.dom.as_ref().tree()[id];
+            let el = node.element_data()?;
+            if !matches!(el.name.local.as_ref(), "div" | "span")
+                || !matches!(el.special_data, SpecialElementData::None)
+                || el.list_item_data.is_some()
+                || node.is_inline_with_only_block_children()
+                || node.takia_position() == takia::Position::Fixed
+                || self.canvas_background_node_id == Some(id)
+                || node.stacking_context.as_ref().is_some_and(|sc| {
+                    sc.neg_z_hoisted_children().len() != 0 || sc.pos_z_hoisted_children().len() != 0
+                })
+            {
+                return None;
+            }
+            #[cfg(feature = "scrollbars")]
+            if node.wants_scrollbar(takia::AbsoluteAxis::Horizontal)
+                || node.wants_scrollbar(takia::AbsoluteAxis::Vertical)
+            {
+                return None;
+            }
+            let text_version = if node.flags.is_inline_root() || el.inline_layout_data.is_some() {
+                // Only plain text belonging to this inline root. Styled spans,
+                // pseudo content, selection and editing remain live.
+                if !node.flags.is_inline_root()
+                    || node.before().is_some()
+                    || node.after().is_some()
+                    || node.children.is_empty()
+                    || !node
+                        .children
+                        .iter()
+                        .all(|&child| self.dom.tree()[child].is_text_node())
+                {
+                    return None;
+                }
+                Some(self.dom.tree().subtree_paint_version(id))
+            } else {
+                None
+            };
+            let style = node.primary_styles()?;
+            let children = node.paint_children.borrow();
+            let children = children.as_deref().unwrap_or_default();
+            let transform = node.transform().as_deref().copied().unwrap_or_default();
+            let scroll = (node.scroll_offset().x, node.scroll_offset().y);
+            let same = stamps.get(*index).is_some_and(|old| {
+                old.id == id
+                    && old.children == children.len()
+                    && Arc::ptr_eq(&old.style, &style)
+                    && old.layout == *node.final_layout()
+                    && old.overflow == *node.scrollable_overflow()
+                    && old.transform == transform
+                    && old.scroll == scroll
+                    && old.text_version == text_version
+            });
+            if !same {
+                if !style
+                    .get_background()
+                    .background_image
+                    .0
+                    .iter()
+                    .all(|i| matches!(i, GenericImage::None))
+                    || !style
+                        .get_svg()
+                        .mask_image
+                        .0
+                        .iter()
+                        .all(|i| matches!(i, GenericImage::None))
+                    || !style.get_effects().box_shadow.0.is_empty()
+                {
+                    return None;
+                }
+                let stamp = Stamp {
+                    id,
+                    children: children.len(),
+                    style: (*style).clone(),
+                    layout: *node.final_layout(),
+                    overflow: *node.scrollable_overflow(),
+                    transform,
+                    scroll,
+                    text_version,
+                };
+                if *index == stamps.len() {
+                    stamps.push(stamp);
+                } else {
+                    stamps[*index] = stamp;
+                }
+                *changed = true;
+            }
+            *index += 1;
+            if !children.is_empty() {
+                self.validate_group(children, depth + 1, stamps, index, changed)?;
+            }
+        }
+        Some(())
+    }
+}
+
+impl List {
+    fn record(cx: &ElementCx<'_, '_>, ids: &[NodeId], key: &Context) -> Option<Self> {
+        // Isolate the layer counter and disable recursive cache admission.
+        let p = ApaceDomPainter::new(
+            cx.dom,
+            cx.scale,
+            cx.width,
+            cx.height,
+            cx.initial_x,
+            cx.initial_y,
+            cx.custom_widget_scenes,
+            None,
+        );
+        let mut scene = Scene::new();
+        for &id in ids {
+            p.render_node(&mut scene, id, key.transform, key.clip);
+        }
+        let mut clips = 0;
+        let mut elements = 0;
+        let mut glyphs = 0;
+        for c in &scene.commands {
+            elements += match c {
+                Cmd::Fill(f) if matches!(f.brush, Paint::Solid(_)) => f.shape.elements().len(),
+                Cmd::PushClipLayer(l) => {
+                    clips += 1;
+                    l.clip.elements().len()
+                }
+                Cmd::GlyphRun(g) if matches!(g.brush, Paint::Solid(_)) => {
+                    glyphs += g.glyphs.len();
+                    if glyphs > 4096 {
+                        return None;
+                    }
+                    0
+                }
+                Cmd::PopLayer => 0,
+                _ => return None,
+            };
+            if elements > MAX_PATH_ELEMENTS {
+                return None;
+            }
+        }
+        Some(Self {
+            scene,
+            clips,
+            glyphs,
+        })
+    }
+    fn replay(&self, scene: &mut impl PaintScene, delta: Vec2) {
+        for c in &self.scene.commands {
+            match c {
+                Cmd::Fill(f) => scene.fill(
+                    f.fill,
+                    f.transform.then_translate(delta),
+                    &f.brush,
+                    f.brush_transform,
+                    &f.shape,
+                ),
+                Cmd::PushClipLayer(l) => {
+                    scene.push_clip_layer(l.fill, l.transform.then_translate(delta), &l.clip)
+                }
+                Cmd::GlyphRun(g) => scene.draw_glyphs(
+                    &g.font_data,
+                    g.font_size,
+                    g.hint,
+                    &g.normalized_coords,
+                    g.embolden,
+                    &g.style,
+                    &g.brush,
+                    g.brush_alpha,
+                    g.transform.then_translate(delta),
+                    g.glyph_transform,
+                    g.glyphs.iter().copied(),
+                ),
+                Cmd::PopLayer => scene.pop_layer(),
+                _ => unreachable!("checked at admission"),
+            }
+        }
+    }
+}
+
+impl ElementCx<'_, '_> {
+    /// An unchanged owner also guarantees the previous partition of its
+    /// regular children. Skip the element-name walk on that path.
+    pub(super) fn group_len(&self, ids: &[NodeId], version: u64) -> usize {
+        if ids.len() < 4 {
+            return ids.len();
+        }
+        let key = (self.dom.id(), self.node.id, ids[0]);
+        if let Some(lists) = self.cache.and_then(|c| c.lists.as_ref())
+            && let Some(entry) = lists.borrow().entries.get(&key)
+            && entry.version == version
+            && entry.roots <= ids.len()
+        {
+            return entry.roots;
+        }
+        let is_box = |id: NodeId| {
+            self.dom.tree()[id]
+                .element_data()
+                .is_some_and(|e| matches!(e.name.local.as_ref(), "div" | "span"))
+        };
+        let first = is_box(ids[0]);
+        1 + ids[1..]
+            .iter()
+            .take(GROUP - 1)
+            .take_while(|&&id| is_box(id) == first)
+            .count()
+    }
+
+    pub(super) fn replay_group(
+        &self,
+        scene: &mut impl PaintScene,
+        ids: &[NodeId],
+        transform: Affine,
+        clip: Rect,
+        version: u64,
+    ) -> bool {
+        let Some(cache) = self.cache else {
+            return false;
+        };
+        let Some(lists) = &cache.lists else {
+            return false;
+        };
+        let mut lists = lists.borrow_mut();
+        let key = (self.dom.id(), self.node.id, ids[0]);
+        let context = Context {
+            transform,
+            clip,
+            scale: self.scale,
+            origin: (self.initial_x, self.initial_y),
+            viewport: (self.width, self.height),
+        };
+        if lists.entries.len() >= MAX_GROUPS && !lists.entries.contains_key(&key) {
+            return false;
+        }
+        let stored = lists.entries.entry(key).or_insert_with(|| Entry {
+            context,
+            nodes: Vec::new(),
+            version: 0,
+            roots: 0,
+            list: None,
+            seen: false,
+        });
+        let clean = stored.roots == ids.len() && stored.version == version;
+        let mut changed = false;
+        let mut count = 0;
+        if !clean
+            && self
+                .validate_group(ids, 0, &mut stored.nodes, &mut count, &mut changed)
+                .is_none()
+        {
+            lists.entries.remove(&key);
+            return false;
+        }
+        if clean {
+            count = stored.nodes.len();
+        } else {
+            changed |= stored.nodes.len() != count;
+            stored.nodes.truncate(count);
+            stored.version = version;
+            stored.roots = ids.len();
+        }
+        stored.seen = true;
+        let delta = if changed {
+            None
+        } else {
+            self.translation(stored.context, context, &stored.nodes)
+        };
+        if delta.is_none() {
+            changed = true;
+            stored.context = context;
+            stored.list = List::record(self, ids, &context);
+        }
+        let Some(list) = &stored.list else {
+            return false;
+        };
+        if !self.layer_manager.reserve_clips(list.clips) {
+            return false;
+        }
+        list.replay(scene, delta.unwrap_or_default());
+        cache.stats.update(|mut s| {
+            if changed {
+                s.list_builds += 1;
+                s.visited += count;
+            } else {
+                s.list_hits += 1;
+                s.version_hits += usize::from(clean);
+                s.reused_glyphs += list.glyphs;
+                s.skipped_elements += count;
+                s.reused_commands += list.scene.commands.len();
+            }
+            s
+        });
+        true
+    }
+}

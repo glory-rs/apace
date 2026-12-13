@@ -124,6 +124,9 @@ pub struct Node {
     pub anonymous_blocks: ThinVec<NodeId>,
     /// The same as layout_children, but sorted by z-index
     pub paint_children: RefCell<Option<ThinVec<NodeId>>>,
+    // The regular paint owner may differ from the DOM or layout parent.
+    pub(crate) paint_parent: Option<NodeId>,
+    pub(crate) paint_version: u64,
     pub stacking_context: Option<Box<StackingContext>>,
     /// The hoisted entries this node's subtree pushed into the enclosing
     /// stacking context on its last (non-skipped) paint-tree build. Replayed
@@ -439,6 +442,8 @@ impl Node {
             hoisted_children: RefCell::new(ThinVec::new()),
             anonymous_blocks: ThinVec::new(),
             paint_children: RefCell::new(None),
+            paint_parent: None,
+            paint_version: 0,
             stacking_context: None,
             sc_contribution_cache: RefCell::new(ThinVec::new()),
 

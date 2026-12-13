@@ -370,6 +370,11 @@ impl BaseDocument {
             paint_children
                 .sort_by_cached_key(|id| node_to_paint_order(&self.nodes[*id], is_flex_or_grid));
 
+            for &child in &paint_children {
+                if self.nodes[child].paint_parent != Some(node_id) {
+                    self.nodes[child].paint_parent = Some(node_id);
+                }
+            }
             let node = &self.nodes[node_id];
             *node.paint_children.borrow_mut() = Some(paint_children);
             *node.layout_children.borrow_mut() = Some(children);
