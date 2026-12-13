@@ -81,6 +81,7 @@ pub struct View<Rend: WindowRenderer> {
     pub renderer: Rend,
     /// Geometry and display lists retained across redraws, including resume.
     pub paint_cache: PaintCache,
+    group_sink: Option<apace_paint::WindowGroupSink<Rend>>,
     pub frame_profile: FrameProfile,
     pub waker: Option<Waker>,
 
@@ -219,6 +220,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         Self {
             renderer: config.renderer,
             paint_cache: PaintCache::with_display_lists(),
+            group_sink: None,
             frame_profile: FrameProfile::default(),
             waker: None,
             animation_timer: None,
@@ -367,7 +369,7 @@ impl<Rend: WindowRenderer> View<Rend> {
 
         self.renderer.render(|scene| {
             FrameTimer::record(&mut timer, || {
-                self.paint_cache.paint(
+                self.paint_cache.paint_with_groups(
                     scene,
                     &mut inner,
                     scale,
@@ -375,6 +377,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                     height,
                     insets.left,
                     insets.top,
+                    self.group_sink,
                 )
             })
         });
@@ -422,6 +425,11 @@ impl<Rend: WindowRenderer> View<Rend> {
         }
     }
 
+    /// Opt in to consuming validated display lists on this window.
+    pub fn set_group_sink(&mut self, sink: apace_paint::WindowGroupSink<Rend>) {
+        self.group_sink = Some(sink);
+    }
+
     pub fn redraw(&mut self) {
         #[cfg(target_os = "ios")]
         self.ios_request_redraw.set(false);
@@ -452,7 +460,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         if !is_blocked && is_visible {
             self.renderer.render(|scene| {
                 FrameTimer::record(&mut timer, || {
-                    self.paint_cache.paint(
+                    self.paint_cache.paint_with_groups(
                         scene,
                         &mut inner,
                         scale,
@@ -460,6 +468,7 @@ impl<Rend: WindowRenderer> View<Rend> {
                         height,
                         insets.left,
                         insets.top,
+                        self.group_sink,
                     )
                 })
             });

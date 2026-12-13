@@ -203,7 +203,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
     ///
     /// This assumes styles are resolved and layout is complete.
     /// Make sure you do those before trying to render
-    pub fn paint_scene(&self, scene: &mut impl PaintScene) {
+    pub fn paint_scene<S: PaintScene>(&self, scene: &mut S, sink: Option<crate::GroupSink<S>>) {
         if self.dom.has_pending_critical_resources() {
             return;
         }
@@ -248,6 +248,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
 
         self.render_element(
             scene,
+            sink,
             root_id,
             Affine::translate(Vec2 {
                 x: self.initial_x - (viewport_scroll.x * self.scale),
@@ -271,6 +272,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             }
             self.render_element(
                 scene,
+                sink,
                 layer.node_id,
                 Affine::translate((self.initial_x, self.initial_y)),
                 viewport_clip_rect,
@@ -477,9 +479,10 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         bounds.x1 < clip.x0 || bounds.x0 > clip.x1 || bounds.y1 < clip.y0 || bounds.y0 > clip.y1
     }
 
-    fn render_element(
+    fn render_element<S: PaintScene>(
         &self,
-        scene: &mut impl PaintScene,
+        scene: &mut S,
+        sink: Option<crate::GroupSink<S>>,
         node_id: NodeId,
         parent_style_transform: Affine,
         clip_rect: Rect,
@@ -758,12 +761,12 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                                 cx.draw_svg(scene);
                                 #[cfg(feature = "custom-widget")]
                                 cx.draw_custom_widget(scene);
-                                cx.draw_sub_document(scene);
+                                cx.draw_sub_document(scene, sink);
                                 cx.draw_input(scene);
                                 cx.draw_text_input_text(scene, content_position);
                                 cx.draw_inline_layout(scene, content_position);
                                 cx.draw_marker(scene, content_position);
-                                cx.draw_children(scene, cx.transform, child_clip_rect);
+                                cx.draw_children(scene, sink, cx.transform, child_clip_rect);
                             },
                         );
 
@@ -789,9 +792,10 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             .maybe_pop_layer(scene, css_clip_layer_pushed);
     }
 
-    fn render_node(
+    fn render_node<S: PaintScene>(
         &self,
-        scene: &mut impl PaintScene,
+        scene: &mut S,
+        sink: Option<crate::GroupSink<S>>,
         node_id: NodeId,
         parent_style_transform: Affine,
         clip_rect: Rect,
@@ -800,7 +804,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
 
         match &node.data {
             NodeData::Element(_) | NodeData::AnonymousBlock(_) => {
-                self.render_element(scene, node_id, parent_style_transform, clip_rect)
+                self.render_element(scene, sink, node_id, parent_style_transform, clip_rect)
             }
             NodeData::Text(TextNodeData { .. }) => {
                 // Text nodes should never be rendered directly
@@ -1255,9 +1259,10 @@ impl ElementCx<'_, '_> {
         }
     }
 
-    fn draw_children(
+    fn draw_children<S: PaintScene>(
         &self,
-        scene: &mut impl PaintScene,
+        scene: &mut S,
+        sink: Option<crate::GroupSink<S>>,
         parent_style_transform: Affine,
         clip_rect: Rect,
     ) {
@@ -1272,6 +1277,7 @@ impl ElementCx<'_, '_> {
                 };
                 self.render_node(
                     scene,
+                    sink,
                     hoisted_child.node_id,
                     parent_style_transform.pre_translate(pos),
                     clip_rect,
@@ -1295,7 +1301,14 @@ impl ElementCx<'_, '_> {
                 remaining = tail;
                 if let Some(version) = version
                     && eligible
-                    && self.replay_group(scene, group, parent_style_transform, clip_rect, version)
+                    && self.replay_group(
+                        scene,
+                        sink,
+                        group,
+                        parent_style_transform,
+                        clip_rect,
+                        version,
+                    )
                 {
                     continue;
                 }
@@ -1316,7 +1329,7 @@ impl ElementCx<'_, '_> {
                     } else {
                         parent_style_transform
                     };
-                    self.render_node(scene, *child_id, child_transform, clip_rect);
+                    self.render_node(scene, sink, *child_id, child_transform, clip_rect);
                 }
             }
         }
@@ -1331,6 +1344,7 @@ impl ElementCx<'_, '_> {
                 };
                 self.render_node(
                     scene,
+                    sink,
                     hoisted_child.node_id,
                     parent_style_transform.pre_translate(pos),
                     clip_rect,
@@ -1532,7 +1546,7 @@ impl ElementCx<'_, '_> {
         }
     }
 
-    fn draw_sub_document(&self, scene: &mut impl PaintScene) {
+    fn draw_sub_document<S: PaintScene>(&self, scene: &mut S, sink: Option<crate::GroupSink<S>>) {
         if let Some(sub_doc) = self.element.sub_doc_data().map(|doc| doc.inner()) {
             let scale = self.scale;
             let width = self.frame.content_box.width() as u32;
@@ -1554,7 +1568,7 @@ impl ElementCx<'_, '_> {
                 self.custom_widget_scenes,
                 self.cache,
             );
-            painter.paint_scene(scene);
+            painter.paint_scene(scene, sink);
         }
     }
 

@@ -114,6 +114,22 @@ impl PaintCache {
         x_offset: u32,
         y_offset: u32,
     ) {
+        self.paint_with_groups(scene, doc, scale, width, height, x_offset, y_offset, None);
+    }
+
+    /// Offer validated, balanced groups to a renderer before ordinary replay.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_with_groups<S: PaintScene>(
+        &mut self,
+        scene: &mut S,
+        doc: &mut BaseDocument,
+        scale: f64,
+        width: u32,
+        height: u32,
+        x_offset: u32,
+        y_offset: u32,
+        sink: Option<crate::GroupSink<S>>,
+    ) {
         self.stats.set(PaintStats::default());
         self.misses.set(0);
         self.fragments.get_mut().begin();
@@ -129,6 +145,7 @@ impl PaintCache {
             x_offset,
             y_offset,
             Some(self),
+            sink,
         );
         self.stats.get_mut().fragment_retired = self.fragments.get_mut().finish();
         if let Some(lists) = &mut self.lists {
