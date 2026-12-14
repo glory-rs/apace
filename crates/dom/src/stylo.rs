@@ -58,6 +58,24 @@ use style_dom::ElementState;
 
 impl crate::document::BaseDocument {
     pub fn resolve_stylist(&mut self, now: f64) {
+        let root_node = TDocument::as_node(&&self.nodes[self.root_node_id])
+            .first_element_child()
+            .unwrap();
+        let clean_root = !self.stylist.stylesheets_have_changed()
+            && self.snapshots.is_empty()
+            && !self.has_active_animations
+            && self.top_layers.is_empty()
+            && !self.root_node().has_dirty_descendants()
+            && !root_node.has_dirty_descendants()
+            && root_node.as_element().is_some_and(|el| {
+                el.borrow_data()
+                    .is_some_and(|d| d.has_styles() && d.hint.is_empty() && !d.is_restyle())
+            })
+            && self.animations.sets.read().is_empty();
+        if clean_root {
+            return;
+        }
+
         style::thread_state::enter(ThreadState::LAYOUT);
 
         if self.stylist.stylesheets_have_changed() {
