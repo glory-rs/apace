@@ -22,6 +22,7 @@ use apace_traits::devtools::DevtoolSettings;
 use apace_traits::events::Point as ApacePoint;
 use kurbo::{self, Affine, Insets, Point, Rect, Shape, Size, Stroke, Vec2};
 use peniko::{self, BlendMode, Fill, ImageData, ImageSampler};
+use style::Zero as _;
 use style::computed_values::isolation::T as Isolation;
 use style::dom::TElement;
 use style::properties::ComputedValues;
@@ -135,9 +136,36 @@ pub struct ApaceDomPainter<'dom, 'a> {
     // Pre-computed `Scene`s for each CustomWidget
     pub(crate) custom_widget_scenes: &'a CustomWidgetSceneMap,
     cache: Option<&'a cache::PaintCache>,
+    pub(crate) path_cache: Option<&'a cache::PaintCache>,
 }
 
 impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
+    /// Isolated child painter for recording a display-list group: starts with a
+    /// fresh layer budget and disables recursive list/fragment/stats updates
+    /// while sharing the document metadata and local BezPath geometry cache.
+    pub(super) fn for_list_record(&self) -> Self {
+        Self {
+            dom: self.dom,
+            scale: self.scale,
+            width: self.width,
+            height: self.height,
+            initial_x: self.initial_x,
+            initial_y: self.initial_y,
+            root_element_id: self.root_element_id,
+            canvas_background_node_id: self.canvas_background_node_id,
+            #[cfg(feature = "scrollbars")]
+            hovered_scrollbar: self.hovered_scrollbar,
+            #[cfg(feature = "scrollbars")]
+            scrollbar_drag_target: self.scrollbar_drag_target,
+            layer_manager: LayerManager::default(),
+            draw_text_context: RefCell::new(DrawTextContext::default()),
+            selection_ranges: HashMap::new(),
+            custom_widget_scenes: self.custom_widget_scenes,
+            cache: None,
+            path_cache: self.path_cache.or(self.cache),
+        }
+    }
+
     /// Create a new ApaceDomPainter for the given document
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -150,11 +178,14 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         custom_widget_scenes: &'a CustomWidgetSceneMap,
         cache: Option<&'a cache::PaintCache>,
     ) -> Self {
-        let selection_ranges: HashMap<NodeId, (usize, usize)> = dom
-            .get_text_selection_ranges()
-            .into_iter()
-            .map(|(node_id, start, end)| (node_id, (start, end)))
-            .collect();
+        let selection_ranges: HashMap<NodeId, (usize, usize)> = if dom.has_text_selection() {
+            dom.get_text_selection_ranges()
+                .into_iter()
+                .map(|(node_id, start, end)| (node_id, (start, end)))
+                .collect()
+        } else {
+            HashMap::new()
+        };
 
         let layer_manager = LayerManager::default();
         let root_element_id = dom.try_root_element().map(|el| el.id);
@@ -194,6 +225,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             selection_ranges,
             custom_widget_scenes,
             cache,
+            path_cache: cache,
         }
     }
 
@@ -592,6 +624,19 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         #[cfg(not(feature = "custom-widget"))]
         let custom_widget_scene = None;
 
+        // Fast path for plain unclipped, undecorated layout containers (e.g.
+        // flex/grid rows and structural div wrappers): traverse children directly
+        // without cloning Arc<ComputedValues> or building a CssBox/ElementCx.
+        if !should_clip
+            && !has_opacity
+            && custom_widget_scene.is_none()
+            && self.is_plain_container(node, &styles, border)
+        {
+            let child_tx = self.scrolled_transform(node, transform);
+            self.draw_children_of(node, scene, sink, child_tx, clip_rect);
+            return;
+        }
+
         // Apply CSS transform property (where transforms are 2d)
 
         let mut cx = self.element_cx(node, *node.final_layout(), transform, custom_widget_scene);
@@ -859,6 +904,182 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             list_item: element.list_item_data.as_deref(),
             devtools: self.dom.devtools(),
             custom_widget_scene,
+        }
+    }
+
+    fn is_plain_container(
+        &self,
+        node: &Node,
+        styles: &ComputedValues,
+        border: takia::Rect<f32>,
+    ) -> bool {
+        use apace_dom::node::SpecialElementData;
+        use style::computed_values::mix_blend_mode::T as MixBlendMode;
+        use style::values::computed::basic_shape::ClipPath;
+        use style::values::computed::{BorderStyle, OutlineStyle};
+        use style::values::generics::ClipRectOrAuto;
+        use style::values::generics::image::GenericImage;
+
+        if self.dom.devtools().show_layout
+            || self.canvas_background_node_id == Some(node.id)
+            || node.paint_background().is_some()
+            || node.flags.is_inline_root()
+            || node.is_inline_with_only_block_children()
+            || border != takia::Rect::ZERO
+        {
+            return false;
+        }
+        let Some(el) = node.element_data() else {
+            return false;
+        };
+        if !el.is_static_container_tag()
+            || !matches!(el.special_data, SpecialElementData::None)
+            || el.list_item_data.is_some()
+            || el.inline_layout_data.is_some()
+        {
+            return false;
+        }
+        #[cfg(feature = "scrollbars")]
+        if node.wants_scrollbar(takia::AbsoluteAxis::Horizontal)
+            || node.wants_scrollbar(takia::AbsoluteAxis::Vertical)
+        {
+            return false;
+        }
+        let effects = styles.get_effects();
+        if !effects.box_shadow.0.is_empty()
+            || !effects.filter.0.is_empty()
+            || !effects.backdrop_filter.0.is_empty()
+            || effects.mix_blend_mode != MixBlendMode::Normal
+            || !matches!(effects.clip, ClipRectOrAuto::Auto)
+            || styles.get_box().isolation != Isolation::Auto
+        {
+            return false;
+        }
+        let outline = styles.get_outline();
+        if !matches!(
+            outline.outline_style,
+            OutlineStyle::Auto | OutlineStyle::BorderStyle(BorderStyle::None | BorderStyle::Hidden)
+        ) && outline.outline_width.0.0 != 0
+        {
+            return false;
+        }
+        let b = styles.get_border();
+        if ![
+            b.border_top_style,
+            b.border_right_style,
+            b.border_bottom_style,
+            b.border_left_style,
+        ]
+        .iter()
+        .all(|s| s.none_or_hidden())
+        {
+            return false;
+        }
+        let bg = styles.get_background();
+        if bg.background_color != GenericColor::TRANSPARENT_BLACK
+            || !bg
+                .background_image
+                .0
+                .iter()
+                .all(|i| matches!(i, GenericImage::None))
+        {
+            return false;
+        }
+        matches!(styles.get_clip_path(), ClipPath::None)
+            && styles
+                .get_svg()
+                .mask_image
+                .0
+                .iter()
+                .all(|i| matches!(i, GenericImage::None))
+    }
+
+    pub(super) fn draw_children_of<S: PaintScene>(
+        &self,
+        node: &Node,
+        scene: &mut S,
+        sink: Option<crate::GroupSink<S>>,
+        parent_style_transform: Affine,
+        clip_rect: Rect,
+    ) {
+        if let Some(hoisted) = &node.stacking_context {
+            for hoisted_child in hoisted.neg_z_hoisted_children() {
+                let position = hoisted_child.position(node.tree(), node.id);
+                let pos = kurbo::Vec2 {
+                    x: position.x as f64 * self.scale,
+                    y: position.y as f64 * self.scale,
+                };
+                self.render_node(
+                    scene,
+                    sink,
+                    hoisted_child.node_id,
+                    parent_style_transform.pre_translate(pos),
+                    clip_rect,
+                );
+            }
+        }
+
+        if let Some(children) = &*node.paint_children.borrow() {
+            let devtools = self.dom.devtools();
+            let version = (children.len() >= 4
+                && self.cache.is_some_and(|c| c.lists.is_some())
+                && !devtools.show_layout
+                && self.selection_ranges.is_empty())
+            .then(|| self.dom.tree().subtree_paint_version(node.id));
+            let mut remaining = children.as_slice();
+            while !remaining.is_empty() {
+                let (len, eligible) = version.map_or((remaining.len(), false), |version| {
+                    self.group_run(node.id, remaining, version)
+                });
+                let (group, tail) = remaining.split_at(len);
+                remaining = tail;
+                if let Some(version) = version
+                    && eligible
+                    && self.replay_group(
+                        node.id,
+                        scene,
+                        sink,
+                        group,
+                        parent_style_transform,
+                        clip_rect,
+                        version,
+                    )
+                {
+                    continue;
+                }
+                for child_id in group {
+                    let child = &self.dom.as_ref().tree()[*child_id];
+                    let child_transform = if child.takia_position() == takia::Position::Fixed
+                        && Some(node.id) == self.root_element_id
+                    {
+                        let scroll = self.dom.as_ref().viewport_scroll();
+                        parent_style_transform.pre_translate(kurbo::Vec2 {
+                            x: scroll.x * self.scale,
+                            y: scroll.y * self.scale,
+                        })
+                    } else {
+                        parent_style_transform
+                    };
+                    self.render_node(scene, sink, *child_id, child_transform, clip_rect);
+                }
+            }
+        }
+
+        if let Some(hoisted) = &node.stacking_context {
+            for hoisted_child in hoisted.pos_z_hoisted_children() {
+                let position = hoisted_child.position(node.tree(), node.id);
+                let pos = kurbo::Vec2 {
+                    x: position.x as f64 * self.scale,
+                    y: position.y as f64 * self.scale,
+                };
+                self.render_node(
+                    scene,
+                    sink,
+                    hoisted_child.node_id,
+                    parent_style_transform.pre_translate(pos),
+                    clip_rect,
+                );
+            }
         }
     }
 }
@@ -1266,91 +1487,8 @@ impl ElementCx<'_, '_> {
         parent_style_transform: Affine,
         clip_rect: Rect,
     ) {
-        // Negative z_index hoisted nodes
-
-        if let Some(hoisted) = &self.node.stacking_context {
-            for hoisted_child in hoisted.neg_z_hoisted_children() {
-                let position = hoisted_child.position(self.node.tree(), self.node.id);
-                let pos = kurbo::Vec2 {
-                    x: position.x as f64 * self.scale,
-                    y: position.y as f64 * self.scale,
-                };
-                self.render_node(
-                    scene,
-                    sink,
-                    hoisted_child.node_id,
-                    parent_style_transform.pre_translate(pos),
-                    clip_rect,
-                );
-            }
-        }
-
-        // Regular children
-        if let Some(children) = &*self.node.paint_children.borrow() {
-            let version = (children.len() >= 4
-                && self.cache.is_some_and(|c| c.lists.is_some())
-                && !self.devtools.show_layout
-                && self.selection_ranges.is_empty())
-            .then(|| self.dom.tree().subtree_paint_version(self.node.id));
-            let mut remaining = children.as_slice();
-            while !remaining.is_empty() {
-                let (len, eligible) = version.map_or((remaining.len(), false), |version| {
-                    self.group_run(remaining, version)
-                });
-                let (group, tail) = remaining.split_at(len);
-                remaining = tail;
-                if let Some(version) = version
-                    && eligible
-                    && self.replay_group(
-                        scene,
-                        sink,
-                        group,
-                        parent_style_transform,
-                        clip_rect,
-                        version,
-                    )
-                {
-                    continue;
-                }
-                for child_id in group {
-                    // Fixed-position children of the root element are positioned against
-                    // the viewport and do not scroll with it, so cancel out the viewport
-                    // scroll (applied in `paint_scene`). A fixed box contained by a
-                    // transformed ancestor scrolls with it like any out-of-flow box.
-                    let child = &self.context.dom.as_ref().tree()[*child_id];
-                    let child_transform = if child.takia_position() == takia::Position::Fixed
-                        && Some(self.node.id) == self.context.root_element_id
-                    {
-                        let scroll = self.context.dom.as_ref().viewport_scroll();
-                        parent_style_transform.pre_translate(kurbo::Vec2 {
-                            x: scroll.x * self.scale,
-                            y: scroll.y * self.scale,
-                        })
-                    } else {
-                        parent_style_transform
-                    };
-                    self.render_node(scene, sink, *child_id, child_transform, clip_rect);
-                }
-            }
-        }
-
-        // Positive z_index hoisted nodes
-        if let Some(hoisted) = &self.node.stacking_context {
-            for hoisted_child in hoisted.pos_z_hoisted_children() {
-                let position = hoisted_child.position(self.node.tree(), self.node.id);
-                let pos = kurbo::Vec2 {
-                    x: position.x as f64 * self.scale,
-                    y: position.y as f64 * self.scale,
-                };
-                self.render_node(
-                    scene,
-                    sink,
-                    hoisted_child.node_id,
-                    parent_style_transform.pre_translate(pos),
-                    clip_rect,
-                );
-            }
-        }
+        self.context
+            .draw_children_of(self.node, scene, sink, parent_style_transform, clip_rect);
     }
 
     #[cfg(feature = "svg")]
@@ -1617,21 +1755,29 @@ fn create_css_rect(style: &ComputedValues, layout: &Layout, scale: f64) -> CssBo
     let padding = insets_from_takia_rect(layout.padding.map(|p| p as f64 * scale));
     let outline_width = style.get_outline().outline_width.0.to_f64_px() * scale;
 
-    // Resolve the radii to a length. need to downscale since the radii are in document pixels
-    let resolve_w = CSSPixelLength::new(width as _);
-    let resolve_h = CSSPixelLength::new(height as _);
-    let resolve_radii = |radius: &BorderCornerRadius| -> Vec2 {
-        Vec2 {
-            x: scale * radius.0.width.0.resolve(resolve_w).px() as f64,
-            y: scale * radius.0.height.0.resolve(resolve_h).px() as f64,
-        }
-    };
     let s_border = style.get_border();
-    let border_radii = NonUniformRoundedRectRadii {
-        top_left: resolve_radii(&s_border.border_top_left_radius),
-        top_right: resolve_radii(&s_border.border_top_right_radius),
-        bottom_right: resolve_radii(&s_border.border_bottom_right_radius),
-        bottom_left: resolve_radii(&s_border.border_bottom_left_radius),
+    let border_radii = if s_border.border_top_left_radius.0.is_zero()
+        && s_border.border_top_right_radius.0.is_zero()
+        && s_border.border_bottom_right_radius.0.is_zero()
+        && s_border.border_bottom_left_radius.0.is_zero()
+    {
+        NonUniformRoundedRectRadii::default()
+    } else {
+        // Resolve the radii to a length. need to downscale since the radii are in document pixels
+        let resolve_w = CSSPixelLength::new(width as _);
+        let resolve_h = CSSPixelLength::new(height as _);
+        let resolve_radii = |radius: &BorderCornerRadius| -> Vec2 {
+            Vec2 {
+                x: scale * radius.0.width.0.resolve(resolve_w).px() as f64,
+                y: scale * radius.0.height.0.resolve(resolve_h).px() as f64,
+            }
+        };
+        NonUniformRoundedRectRadii {
+            top_left: resolve_radii(&s_border.border_top_left_radius),
+            top_right: resolve_radii(&s_border.border_top_right_radius),
+            bottom_right: resolve_radii(&s_border.border_bottom_right_radius),
+            bottom_left: resolve_radii(&s_border.border_bottom_left_radius),
+        }
     };
 
     CssBox::new(border_box, border, padding, outline_width, border_radii)

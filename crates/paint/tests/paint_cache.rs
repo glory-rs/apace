@@ -763,3 +763,99 @@ fn semantic_html_containers_form_reusable_display_list_groups() {
     assert_eq!(cache.stats().list_hits, 1);
     assert!(first == second);
 }
+
+#[test]
+fn plain_containers_and_large_grids_preserve_decorations_and_list_parity() {
+    let mut doc = BaseDocument::new(DocumentConfig {
+        viewport: Some(Viewport::new(256, 160, 1., Default::default())),
+        ..Default::default()
+    });
+    doc.add_user_agent_stylesheet(UserAgentStylesheet::parse(
+        "html,body{margin:0;padding:0;background:white}\
+         .port{display:block;width:256px;height:120px;overflow:scroll;scrollbar-width:none}\
+         .row{display:flex;flex-direction:row;width:256px;height:20px}\
+         .cell{display:block;width:32px;height:20px;background:#3366cc;border-radius:6px}",
+    ));
+    let root = doc.root_node().id;
+    let mut m = doc.mutate();
+    let html = m.create_element(qual_name!("html", html), vec![]);
+    let body = m.create_element(qual_name!("body", html), vec![]);
+    let port = m.create_element(qual_name!("div", html), vec![]);
+    m.set_attribute(port, qual_name!("class"), "port");
+    let mut rows = Vec::new();
+    let mut cells = Vec::new();
+    // 10 rows * 8 cells = 80 cells (> 64 node budget on .port), so .row groups cache while .port
+    // skips stamp churn.
+    for _ in 0..10 {
+        let row = m.create_element(qual_name!("div", html), vec![]);
+        m.set_attribute(row, qual_name!("class"), "row");
+        let mut row_cells = Vec::new();
+        for _ in 0..8 {
+            let cell = m.create_element(qual_name!("div", html), vec![]);
+            m.set_attribute(cell, qual_name!("class"), "cell");
+            row_cells.push(cell);
+            cells.push(cell);
+        }
+        m.append_children(row, &row_cells);
+        rows.push(row);
+    }
+    m.append_children(port, &rows);
+    m.append_children(body, &[port]);
+    m.append_children(html, &[body]);
+    m.append_children(root, &[html]);
+    drop(m);
+    doc.resolve(0.);
+
+    let mut cache = PaintCache::with_display_lists();
+    compare(&mut doc, &mut cache);
+    assert_eq!(cache.stats().list_builds, 7);
+    assert_eq!(cache.stats().path_hits, 0);
+    assert_eq!(cache.stats().path_builds, 1);
+
+    // Mutate one cell's host background so its row display list rebuilds using shared rounded
+    // paths.
+    assert_eq!(
+        doc.set_paint_background(cells[11], Some([220, 60, 80, 204])),
+        Some(true)
+    );
+    assert!(pixels(&mut doc, 1., Some(&mut cache)) == pixels(&mut doc, 1., None));
+    assert_eq!(cache.stats().list_builds, 1);
+    assert_eq!(cache.stats().list_hits, 6);
+    assert_eq!(cache.stats().path_hits, 1);
+    assert_eq!(cache.stats().path_builds, 0);
+
+    // Cached and uncached paints can both take the plain-container shortcut.
+    // Force the regular element painter without changing layout or visible ink.
+    let plain = pixels(&mut doc, 1., Some(&mut cache));
+    doc.mutate().set_attribute(
+        rows[1],
+        qual_name!("style"),
+        "outline:1px solid transparent",
+    );
+    doc.resolve(0.);
+    assert!(plain == pixels(&mut doc, 1., None));
+
+    // Turning a plain row into a decorated/clipped/translucent/hidden container must still match
+    // uncached rendering.
+    for style in [
+        "opacity:0.5",
+        "border:2px solid black",
+        "outline:2px solid green",
+        "background:#fedcba",
+        "overflow:hidden;width:100px",
+        "visibility:hidden",
+        "",
+    ] {
+        if style.is_empty() {
+            doc.mutate().clear_attribute(rows[1], qual_name!("style"));
+        } else {
+            doc.mutate()
+                .set_attribute(rows[1], qual_name!("style"), style);
+        }
+        doc.resolve(0.);
+        assert!(
+            pixels(&mut doc, 1., Some(&mut cache)) == pixels(&mut doc, 1., None),
+            "row style {style}"
+        );
+    }
+}

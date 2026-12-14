@@ -56,22 +56,24 @@ impl CssBox {
 
         // Correct the border radii if they are too big if two border radii would intersect, then we
         // need to shrink ALL border radii by the same factor such that they do not
-        let top_overlap_factor =
-            border_box.width() / (border_radii.top_left.x + border_radii.top_right.x);
-        let bottom_overlap_factor =
-            border_box.width() / (border_radii.bottom_left.x + border_radii.bottom_right.x);
-        let left_overlap_factor =
-            border_box.height() / (border_radii.top_left.y + border_radii.bottom_left.y);
-        let right_overlap_factor =
-            border_box.height() / (border_radii.top_right.y + border_radii.bottom_right.y);
+        if border_radii != NonUniformRoundedRectRadii::default() {
+            let top_overlap_factor =
+                border_box.width() / (border_radii.top_left.x + border_radii.top_right.x);
+            let bottom_overlap_factor =
+                border_box.width() / (border_radii.bottom_left.x + border_radii.bottom_right.x);
+            let left_overlap_factor =
+                border_box.height() / (border_radii.top_left.y + border_radii.bottom_left.y);
+            let right_overlap_factor =
+                border_box.height() / (border_radii.top_right.y + border_radii.bottom_right.y);
 
-        let min_factor = top_overlap_factor
-            .min(bottom_overlap_factor)
-            .min(left_overlap_factor)
-            .min(right_overlap_factor)
-            .min(1.0);
-        if min_factor < 1.0 {
-            border_radii *= min_factor
+            let min_factor = top_overlap_factor
+                .min(bottom_overlap_factor)
+                .min(left_overlap_factor)
+                .min(right_overlap_factor)
+                .min(1.0);
+            if min_factor < 1.0 {
+                border_radii *= min_factor
+            }
         }
 
         Self {
