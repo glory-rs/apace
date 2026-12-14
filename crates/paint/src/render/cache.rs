@@ -59,6 +59,7 @@ pub struct PaintCache {
     pub(super) stats: Cell<PaintStats>,
     pub(super) fragments: RefCell<Fragments>,
     misses: Cell<usize>,
+    list_misses: Cell<usize>,
     pub(super) lists: Option<RefCell<Lists>>,
 }
 
@@ -132,6 +133,7 @@ impl PaintCache {
     ) {
         self.stats.set(PaintStats::default());
         self.misses.set(0);
+        self.list_misses.set(0);
         self.fragments.get_mut().begin();
         if let Some(lists) = &mut self.lists {
             lists.get_mut().begin();
@@ -174,46 +176,7 @@ impl PaintCache {
         build: impl FnOnce() -> BezPath,
         fill: impl FnOnce(&BezPath),
     ) {
-        // Don't keep scanning and replacing the entire working set for
-        // heterogeneous content. Retry on the next paint.
-        if self.misses.get() >= MISS_LIMIT {
-            self.stats.update(|s| PaintStats {
-                path_builds: s.path_builds + 1,
-                path_bypasses: s.path_bypasses + 1,
-                ..s
-            });
-            fill(&build());
-            return;
-        }
-        let mut paths = self.paths.borrow_mut();
-        if let Some(index) = paths
-            .iter()
-            .position(|p| p.clip == clip && &p.frame == frame)
-        {
-            self.misses.set(0);
-            self.stats.update(|s| PaintStats {
-                path_hits: s.path_hits + 1,
-                ..s
-            });
-            if index != 0 {
-                paths.swap(0, index);
-            }
-        } else {
-            self.misses.set(self.misses.get() + 1);
-            self.stats.update(|s| PaintStats {
-                path_builds: s.path_builds + 1,
-                ..s
-            });
-            if paths.len() == MAX_PATHS {
-                paths.pop_back();
-            }
-            paths.push_front(Entry {
-                frame: frame.clone(),
-                clip,
-                path: build(),
-            });
-        }
-        fill(&paths[0].path);
+        self.fill_cached(frame, clip, build, fill, false);
     }
 
     /// Reuse cached local geometry during isolated display-list recording
@@ -225,15 +188,58 @@ impl PaintCache {
         build: impl FnOnce() -> BezPath,
         fill: impl FnOnce(&BezPath),
     ) {
+        self.fill_cached(frame, clip, build, fill, true);
+    }
+
+    fn fill_cached(
+        &self,
+        frame: &CssBox,
+        clip: BoxModelBox,
+        build: impl FnOnce() -> BezPath,
+        fill: impl FnOnce(&BezPath),
+        quiet: bool,
+    ) {
+        let misses = if quiet {
+            &self.list_misses
+        } else {
+            &self.misses
+        };
+        // Don't keep scanning and replacing the entire working set for
+        // heterogeneous content. Retry on the next paint.
+        if misses.get() >= MISS_LIMIT {
+            if !quiet {
+                self.stats.update(|s| PaintStats {
+                    path_builds: s.path_builds + 1,
+                    path_bypasses: s.path_bypasses + 1,
+                    ..s
+                });
+            }
+            fill(&build());
+            return;
+        }
         let mut paths = self.paths.borrow_mut();
         if let Some(index) = paths
             .iter()
             .position(|p| p.clip == clip && &p.frame == frame)
         {
+            misses.set(0);
+            if !quiet {
+                self.stats.update(|s| PaintStats {
+                    path_hits: s.path_hits + 1,
+                    ..s
+                });
+            }
             if index != 0 {
                 paths.swap(0, index);
             }
         } else {
+            misses.set(misses.get() + 1);
+            if !quiet {
+                self.stats.update(|s| PaintStats {
+                    path_builds: s.path_builds + 1,
+                    ..s
+                });
+            }
             if paths.len() == MAX_PATHS {
                 paths.pop_back();
             }
@@ -244,5 +250,37 @@ impl PaintCache {
             });
         }
         fill(&paths[0].path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kurbo::{Insets, Rect};
+
+    use super::*;
+
+    #[test]
+    fn list_recording_stops_eviction_without_affecting_traversal_stats() {
+        let cache = PaintCache::with_display_lists();
+        let frame = |width: usize| {
+            CssBox::new(
+                Rect::new(0., 0., width as f64, 10.),
+                Insets::ZERO,
+                Insets::ZERO,
+                0.,
+                Default::default(),
+            )
+        };
+        for width in 1..=MISS_LIMIT + MAX_PATHS {
+            cache.fill_path_quiet(&frame(width), BoxModelBox::BorderBox, BezPath::new, |_| {});
+        }
+        assert_eq!(cache.stats(), PaintStats::default());
+        cache.fill_path(
+            &frame(MISS_LIMIT),
+            BoxModelBox::BorderBox,
+            || panic!("list recording evicted the last admitted path"),
+            |_| {},
+        );
+        assert_eq!(cache.stats().path_hits, 1);
     }
 }

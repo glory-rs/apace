@@ -824,6 +824,17 @@ fn plain_containers_and_large_grids_preserve_decorations_and_list_parity() {
     assert_eq!(cache.stats().path_hits, 1);
     assert_eq!(cache.stats().path_builds, 0);
 
+    // Cached and uncached paints can both take the plain-container shortcut.
+    // Force the regular element painter without changing layout or visible ink.
+    let plain = pixels(&mut doc, 1., Some(&mut cache));
+    doc.mutate().set_attribute(
+        rows[1],
+        qual_name!("style"),
+        "outline:1px solid transparent",
+    );
+    doc.resolve(0.);
+    assert!(plain == pixels(&mut doc, 1., None));
+
     // Turning a plain row into a decorated/clipped/translucent/hidden container must still match
     // uncached rendering.
     for style in [
