@@ -372,8 +372,11 @@ fn paint_epoch_tracks_writes_across_idle_resolves() {
     let (mut doc, [_, _, row, _, _], _) = fixture(true);
     doc.resolve(0.);
     let version = doc.tree().paint_epoch();
+    let geometry = doc.tree().geometry_generation();
     doc.resolve(1.);
     assert_eq!(version, doc.tree().paint_epoch());
+    #[cfg(not(feature = "writing-mode"))]
+    assert_eq!(geometry, doc.tree().geometry_generation());
     doc.mutate().set_attribute(row, qual_name!("class"), "hot");
     doc.resolve(2.);
     assert_ne!(version, doc.tree().paint_epoch());

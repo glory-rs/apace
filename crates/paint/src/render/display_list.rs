@@ -57,6 +57,28 @@ fn integral(v: f64) -> bool {
     v.abs() <= 1_000_000. && v.fract() == 0.
 }
 
+fn is_group_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "div"
+            | "span"
+            | "p"
+            | "main"
+            | "section"
+            | "article"
+            | "aside"
+            | "header"
+            | "footer"
+            | "nav"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+    )
+}
+
 struct Stamp {
     id: NodeId,
     children: usize,
@@ -216,7 +238,7 @@ impl ApaceDomPainter<'_, '_> {
         for &id in ids {
             let node = &self.dom.as_ref().tree()[id];
             let el = node.element_data()?;
-            if !matches!(el.name.local.as_ref(), "div" | "span")
+            if !is_group_tag(el.name.local.as_ref())
                 || !matches!(el.special_data, SpecialElementData::None)
                 || el.list_item_data.is_some()
                 || node.is_inline_with_only_block_children()
@@ -404,7 +426,7 @@ impl ElementCx<'_, '_> {
             // A complex inline root must not prevent adjacent boxes from
             // forming their own group. Nested nodes are still validated below.
             node.element_data().is_some_and(|e| {
-                matches!(e.name.local.as_ref(), "div" | "span")
+                is_group_tag(e.name.local.as_ref())
                     && ((!node.flags.is_inline_root() && e.inline_layout_data.is_none())
                         || self.plain_text_root(node))
             })

@@ -128,11 +128,17 @@ impl BaseDocument {
         let rounded_root = self.nodes.rounded_root.take();
         drop(layout_span);
         timer.record_time("layout");
-        self.nodes.bump_geometry_generation();
+        let resolve_all = self.flags.contains(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
+        let geometry_unchanged = clean
+            && rounded_root == Some(root_node_id)
+            && self.root_element().damage().is_some_and(|d| d.is_empty())
+            && !resolve_all;
+        if !geometry_unchanged {
+            self.nodes.bump_geometry_generation();
+        }
 
         // Resolve transforms
         let transform_span = self.profile_span(Phase::Transforms);
-        let resolve_all = self.flags.contains(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
         self.flags.remove(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
         self.resolve_transforms(root_node_id, resolve_all);
         for index in 0..self.top_layers.len() {
