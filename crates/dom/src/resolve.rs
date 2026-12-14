@@ -129,54 +129,59 @@ impl BaseDocument {
         drop(layout_span);
         timer.record_time("layout");
         let resolve_all = self.flags.contains(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
-        let geometry_unchanged = clean
-            && reused_layout
+        let root_empty = self.root_node().damage().is_some_and(|d| d.is_empty())
+            && !self.root_node().has_damaged_descendants()
             && self.root_element().damage().is_some_and(|d| d.is_empty())
-            && !resolve_all;
+            && !self.root_element().has_damaged_descendants();
+        let geometry_unchanged = clean && reused_layout && root_empty && !resolve_all;
         if !geometry_unchanged {
             self.nodes.bump_geometry_generation();
         }
 
-        // Resolve transforms
-        let transform_span = self.profile_span(Phase::Transforms);
-        self.flags.remove(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
-        self.resolve_transforms(root_node_id, resolve_all);
-        for index in 0..self.top_layers.len() {
-            if !self.top_layer_is_rendered(self.top_layers[index].node_id) {
-                continue;
+        if geometry_unchanged && self.focus_node_id.is_none() {
+            self.nodes.rounded_root = rounded_root;
+        } else {
+            // Resolve transforms
+            let transform_span = self.profile_span(Phase::Transforms);
+            self.flags.remove(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
+            self.resolve_transforms(root_node_id, resolve_all);
+            for index in 0..self.top_layers.len() {
+                if !self.top_layer_is_rendered(self.top_layers[index].node_id) {
+                    continue;
+                }
+                self.resolve_transforms(self.top_layers[index].node_id, resolve_all);
             }
-            self.resolve_transforms(self.top_layers[index].node_id, resolve_all);
-        }
-        timer.record_time("transform");
-        // Only the current editor needs caret scrolling/IME placement after
-        // value, purpose, DPI or viewport changes. Never walk all inputs.
-        if let Some(focus) = self.focus_node_id {
-            self.clamp_text_input_scroll(focus);
-        }
-        drop(transform_span);
-
-        // Build paint children / stacking contexts for damaged subtrees. Runs
-        // after layout and transforms so that stacking-context roots created by
-        // this frame's transforms are picked up, and before damage is cleared.
-        let paint_tree_span = self.profile_span(Phase::PaintTree);
-        self.build_paint_tree(root_node_id);
-        for index in 0..self.top_layers.len() {
-            if !self.top_layer_is_rendered(self.top_layers[index].node_id) {
-                continue;
+            timer.record_time("transform");
+            // Only the current editor needs caret scrolling/IME placement after
+            // value, purpose, DPI or viewport changes. Never walk all inputs.
+            if let Some(focus) = self.focus_node_id {
+                self.clamp_text_input_scroll(focus);
             }
-            self.build_paint_tree(self.top_layers[index].node_id);
-        }
-        drop(paint_tree_span);
-        timer.record_time("paint_tree");
+            drop(transform_span);
 
-        // Clear all damage and dirty flags, walking only subtrees which are
-        // marked as (potentially) containing damage.
-        let doc_node_id = self.root_node().id;
-        let cleanup_span = self.profile_span(Phase::Cleanup);
-        self.clear_damage_and_dirty_flags(doc_node_id);
-        self.nodes.rounded_root = rounded_root;
-        drop(cleanup_span);
-        timer.record_time("c_damage");
+            // Build paint children / stacking contexts for damaged subtrees. Runs
+            // after layout and transforms so that stacking-context roots created by
+            // this frame's transforms are picked up, and before damage is cleared.
+            let paint_tree_span = self.profile_span(Phase::PaintTree);
+            self.build_paint_tree(root_node_id);
+            for index in 0..self.top_layers.len() {
+                if !self.top_layer_is_rendered(self.top_layers[index].node_id) {
+                    continue;
+                }
+                self.build_paint_tree(self.top_layers[index].node_id);
+            }
+            drop(paint_tree_span);
+            timer.record_time("paint_tree");
+
+            // Clear all damage and dirty flags, walking only subtrees which are
+            // marked as (potentially) containing damage.
+            let doc_node_id = self.root_node().id;
+            let cleanup_span = self.profile_span(Phase::Cleanup);
+            self.clear_damage_and_dirty_flags(doc_node_id);
+            self.nodes.rounded_root = rounded_root;
+            drop(cleanup_span);
+            timer.record_time("c_damage");
+        }
 
         // Re-resolve the hover node from the pointer position against the fresh
         // layout. This must run *after* the damage/dirty flags are cleared
@@ -511,6 +516,16 @@ impl BaseDocument {
     // Report reuse before that marker is restored.
     fn resolve_layout_impl(&mut self) -> bool {
         let size = self.stylist.device().au_viewport_size();
+        #[cfg(not(feature = "writing-mode"))]
+        let au_size = (size.width.0, size.height.0);
+        #[cfg(not(feature = "writing-mode"))]
+        if self.incremental_layout
+            && self.top_layers.is_empty()
+            && self.nodes.rounded_root == Some(self.root_element().id)
+            && self.nodes.rounded_viewport == Some(au_size)
+        {
+            return true;
+        }
 
         let available_space = takia::Size {
             width: AvailableSpace::Definite(size.width.to_f32_px()),
@@ -550,8 +565,10 @@ impl BaseDocument {
             let reused = single && state.nodes.rounded_root == Some(root);
             if !reused {
                 state.nodes.rounded_root = None;
+                state.nodes.rounded_viewport = None;
                 takia::round_layout(&mut state, root_element_id);
                 state.nodes.rounded_root = single.then_some(root);
+                state.nodes.rounded_viewport = single.then_some(au_size);
             }
             reused
         };

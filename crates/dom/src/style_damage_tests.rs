@@ -373,6 +373,55 @@ fn paint_properties_cannot_revive_layout_after_other_writes() {
 }
 
 #[test]
+#[cfg(not(feature = "writing-mode"))]
+fn idle_resolve_skips_post_layout_until_viewport_font_or_focus_changes() {
+    let (mut doc, [html, _, row, _, _], profile) = fixture(true);
+    doc.resolve(0.);
+    profile.reset();
+    doc.resolve(1.);
+    let idle = profile.snapshot();
+    for phase in [Phase::Transforms, Phase::PaintTree, Phase::Cleanup] {
+        assert_eq!(idle.sample(phase).calls, 0);
+    }
+    assert_eq!(idle.sample(Phase::Hover).calls, 1);
+    let viewport = doc.nodes.rounded_viewport.unwrap();
+    doc.viewport_mut().window_size = (600, 300);
+    doc.resolve(2.);
+    assert_ne!(doc.nodes.rounded_viewport, Some(viewport));
+    assert_eq!(doc.nodes[html].final_layout().size.width, 600.);
+    assert_eq!(profile.snapshot().sample(Phase::PaintTree).calls, 1);
+
+    // A completed font load invalidates inline contexts without a DOM edit.
+    profile.reset();
+    doc.invalidate_inline_contexts();
+    doc.resolve(3.);
+    assert!(profile.snapshot().sample(Phase::TextShape).calls > 0);
+    assert!(doc.set_focus_to(row));
+    doc.resolve(4.);
+    profile.reset();
+    doc.resolve(5.);
+    assert_eq!(profile.snapshot().sample(Phase::Transforms).calls, 1);
+}
+
+#[test]
+fn idle_style_resumes_for_hover_and_animation_ticks() {
+    let (mut doc, [_, _, row, _, _], _) = fixture(true);
+    doc.add_user_agent_stylesheet(UserAgentStylesheet::parse(
+        ".row:hover{width:130px}@keyframes slide{from{left:0px}to{left:100px}}",
+    ));
+    doc.resolve(0.);
+    doc.resolve(0.);
+    doc.set_hover_to(8., 8.);
+    doc.resolve(0.);
+    assert_eq!(doc.nodes[row].final_layout().size.width, 130.);
+    doc.mutate()
+        .set_style_property(row, "animation", "slide 2s linear infinite");
+    doc.resolve(0.);
+    doc.resolve(1.);
+    assert_eq!(doc.nodes[row].final_layout().location.x, 50.);
+}
+
+#[test]
 fn paint_epoch_tracks_writes_across_idle_resolves() {
     let (mut doc, [_, _, row, _, _], _) = fixture(true);
     doc.resolve(0.);
