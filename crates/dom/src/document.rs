@@ -698,29 +698,9 @@ impl BaseDocument {
             if !matches!(
                 el.special_data,
                 SpecialElementData::None | SpecialElementData::Stylesheet(_)
-            ) || !matches!(
-                el.name.local.as_ref(),
-                "html"
-                    | "head"
-                    | "body"
-                    | "style"
-                    | "div"
-                    | "span"
-                    | "p"
-                    | "main"
-                    | "section"
-                    | "article"
-                    | "aside"
-                    | "header"
-                    | "footer"
-                    | "nav"
-                    | "h1"
-                    | "h2"
-                    | "h3"
-                    | "h4"
-                    | "h5"
-                    | "h6"
-            ) || el.list_item_data.is_some()
+            ) || (!el.is_static_container_tag()
+                && !matches!(el.name.local.as_ref(), "html" | "head" | "body" | "style"))
+                || el.list_item_data.is_some()
             {
                 return false;
             }

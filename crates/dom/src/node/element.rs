@@ -174,6 +174,30 @@ impl Default for LayoutData {
 pub(crate) static DEFAULT_LAYOUT_DATA: LayoutData = LayoutData::new();
 
 impl ElementData {
+    /// Tag shared by static frame and display list eligibility checks.
+    /// Callers must still validate styles, resources and special element data.
+    pub fn is_static_container_tag(&self) -> bool {
+        matches!(
+            self.name.local.as_ref(),
+            "div"
+                | "span"
+                | "p"
+                | "main"
+                | "section"
+                | "article"
+                | "aside"
+                | "header"
+                | "footer"
+                | "nav"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "h4"
+                | "h5"
+                | "h6"
+        )
+    }
+
     /// This element's layout output state, or a shared default if layout has
     /// never written to this element.
     #[inline]
