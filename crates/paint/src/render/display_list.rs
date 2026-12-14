@@ -21,9 +21,14 @@ const MAX_NODES: usize = 64;
 const MAX_DEPTH: usize = 8;
 const MAX_PATH_ELEMENTS: usize = 4096;
 
+type GroupKey = (usize, NodeId, NodeId);
+
 #[derive(Default)]
 pub(super) struct Lists {
-    entries: HashMap<(usize, NodeId, NodeId), Entry>,
+    entries: HashMap<GroupKey, Entry>,
+    // A single extra recording for a frequently toggled host background.
+    // Its stamps and transform must pass the ordinary checks on every swap.
+    alternate: Option<(GroupKey, Entry)>,
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -84,11 +89,19 @@ impl Lists {
     pub(super) fn finish(&mut self) -> usize {
         let before = self.entries.len();
         self.entries.retain(|_, entry| entry.seen);
+        if self
+            .alternate
+            .as_ref()
+            .is_some_and(|(key, _)| !self.entries.contains_key(key))
+        {
+            self.alternate = None;
+        }
         before - self.entries.len()
     }
     pub(super) fn storage(&self) -> (usize, usize) {
         self.entries
             .values()
+            .chain(self.alternate.iter().map(|(_, entry)| entry))
             .filter_map(|e| e.list.as_ref())
             .fold((0, 0), |(n, c), l| (n + 1, c + l.scene.commands.len()))
     }
@@ -475,7 +488,7 @@ impl ApaceDomPainter<'_, '_> {
         if lists.entries.len() >= MAX_GROUPS && !lists.entries.contains_key(&key) {
             return false;
         }
-        let stored = lists.entries.entry(key).or_insert_with(|| Entry {
+        let empty = || Entry {
             context,
             nodes: Vec::new(),
             visible: None,
@@ -483,7 +496,31 @@ impl ApaceDomPainter<'_, '_> {
             roots: 0,
             list: None,
             seen: false,
-        });
+        };
+        let Lists { entries, alternate } = &mut *lists;
+        if entries.len() == MAX_GROUPS - 1 && !entries.contains_key(&key) {
+            *alternate = None;
+        }
+        let allow_alternate = entries.len() < MAX_GROUPS;
+        let stored = entries.entry(key).or_insert_with(empty);
+        // Version changes can affect several groups. Only displace the group
+        // whose background changed. Never trust the alternate's old version.
+        if !clean
+            && allow_alternate
+            && stored.list.is_some()
+            && stored.nodes.iter().any(|stamp| {
+                self.dom
+                    .tree()
+                    .get(stamp.id)
+                    .is_some_and(|node| node.paint_background() != stamp.paint_background)
+            })
+        {
+            let candidate = alternate
+                .take()
+                .filter(|(k, _)| *k == key)
+                .map_or_else(empty, |(_, entry)| entry);
+            *alternate = Some((key, std::mem::replace(stored, candidate)));
+        }
         let mut changed = false;
         let mut count = 0;
         if !clean
@@ -491,7 +528,7 @@ impl ApaceDomPainter<'_, '_> {
                 .validate_group(ids, 0, &mut stored.nodes, &mut count, &mut changed)
                 .is_none()
         {
-            lists.entries.remove(&key);
+            entries.remove(&key);
             return false;
         }
         if clean {
