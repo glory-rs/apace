@@ -692,7 +692,20 @@ fn host_background_invalidates_only_the_painted_list_without_resolving() {
     assert_eq!(doc.tree().subtree_paint_version(id), epoch);
     assert_eq!(doc.set_paint_background(id, None), Some(true));
     assert!(original == pixels(&mut doc, 1., Some(&mut cache)));
+    assert_eq!(cache.stats().list_builds, 0);
+    for color in [blue, None, blue, None] {
+        assert_eq!(doc.set_paint_background(id, color), Some(true));
+        assert!(pixels(&mut doc, 1., Some(&mut cache)) == pixels(&mut doc, 1., None));
+        assert_eq!(cache.stats().list_hits, 2);
+        assert_eq!(cache.list_storage().0, 3);
+    }
     assert_eq!(doc.tree().geometry_generation(), geometry);
+    // The older blue list has the right color but stale geometry.
+    doc.mutate().set_style_property(id, "width", "12px");
+    doc.resolve(1.);
+    assert_eq!(doc.set_paint_background(id, blue), Some(true));
+    assert!(pixels(&mut doc, 1., Some(&mut cache)) == pixels(&mut doc, 1., None));
+    assert_eq!(cache.stats().list_builds, 1);
     doc.mutate().remove_and_drop_node(id);
     assert_eq!(doc.set_paint_background(id, blue), None);
 }
