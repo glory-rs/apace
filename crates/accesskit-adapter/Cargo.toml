@@ -1,6 +1,6 @@
 [package]
 name = "apace-accesskit-adapter"
-version = "0.2.4"
+version = "0.2.5"
 license = "Apache-2.0"
 description = "AccessKit UI accessibility infrastructure: cross-platform adapter"
 keywords = ["gui", "ui", "accessibility"]
@@ -31,5 +31,5 @@ accesskit_android = { version = "0.9.1", optional = true, features = ["embedded-
 android-activity = { version = "0.6.1" }
 
 [dev-dependencies]
-wingy-core = { version = "=0.31.3", path = "../../../wingy/crates/core" }
+wingy-core = { version = "=0.32.0", path = "../../../wingy/crates/core" }
 raw-window-handle = { version = "0.6.2"}

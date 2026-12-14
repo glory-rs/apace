@@ -21,7 +21,7 @@ exclude = ["sites"]
 resolver = "3"
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 license = "MIT OR Apache-2.0"
 homepage = "https://github.com/glory-rs/apace"
 repository = "https://github.com/glory-rs/apace"
@@ -31,17 +31,17 @@ rust-version = "1.99"
 
 [workspace.dependencies]
 # Apace dependencies(in-repo)
-apace = { version = "=0.5.0", path = "./crates/apace" }
-apace-dom = { version = "=0.5.0", path = "./crates/dom", default-features = false }
-apace-html = { version = "=0.5.0", path = "./crates/html", default-features = false }
-apace-net = { version = "=0.5.0", path = "./crates/net", default-features = false }
-apace-paint = { version = "=0.5.0", path = "./crates/paint", default-features = false }
-apace-vibey-script = { version = "=0.5.0", path = "./crates/vibey-script", default-features = false }
-apace-shell = { version = "=0.5.0", path = "./crates/shell", default-features = false }
-apace-traits = { version = "=0.5.0", path = "./crates/traits", default-features = false }
-apace-stylo-takia = { version = "=0.5.0", path = "./crates/stylo-takia", default-features = false }
+apace = { version = "=0.6.0", path = "./crates/apace" }
+apace-dom = { version = "=0.6.0", path = "./crates/dom", default-features = false }
+apace-html = { version = "=0.6.0", path = "./crates/html", default-features = false }
+apace-net = { version = "=0.6.0", path = "./crates/net", default-features = false }
+apace-paint = { version = "=0.6.0", path = "./crates/paint", default-features = false }
+apace-vibey-script = { version = "=0.6.0", path = "./crates/vibey-script", default-features = false }
+apace-shell = { version = "=0.6.0", path = "./crates/shell", default-features = false }
+apace-traits = { version = "=0.6.0", path = "./crates/traits", default-features = false }
+apace-stylo-takia = { version = "=0.6.0", path = "./crates/stylo-takia", default-features = false }
 apace-debug-timing = { version = "=0.1.5", path = "./crates/debug-timing" }
-apace-accesskit-adapter = { version = "=0.2.4", path = "./crates/accesskit-adapter", default-features = false }
+apace-accesskit-adapter = { version = "=0.2.5", path = "./crates/accesskit-adapter", default-features = false }
 apace-test-harness = { path = "./crates/test-harness" }
 
 # Servo dependencies
@@ -66,7 +66,7 @@ smallvec = "1.16.4"
 thin-vec = "0.2.21"
 
 # Takia + Parley + Fontations
-takia = { version = "=0.16.1", path = "../takia", default-features = false, features = [
+takia = { version = "=0.17.0", path = "../takia", default-features = false, features = [
     "std",
     "flexbox",
     "flexbox_balance",
@@ -103,7 +103,7 @@ svgtypes = "0.16.1" # Should match usvg's version
 # Windowing & Input
 raw-window-handle = "0.6.2"
 arboard = { version = "3.7.0", default-features = false }
-wingy = { version = "=0.31.3", path = "../wingy/crates/wingy" }
+wingy = { version = "=0.32.0", path = "../wingy/crates/wingy" }
 accesskit = "0.25.2"
 rfd = { version = "0.16.1", default-features = false }
 keyboard-types = "0.8.3"
