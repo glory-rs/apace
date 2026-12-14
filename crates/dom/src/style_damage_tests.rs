@@ -404,6 +404,26 @@ fn idle_resolve_skips_post_layout_until_viewport_font_or_focus_changes() {
 }
 
 #[test]
+fn idle_resolves_keep_layout_and_resume_deferred_text_work() {
+    let (mut doc, [html, _, _, span, _], profile) = fixture(true);
+    let width = doc.get_client_bounding_rect(span).unwrap().width;
+    for i in 1..=64 {
+        doc.resolve(i as f64);
+        assert!(doc.deferred_construction_nodes.is_empty());
+        assert_eq!(doc.get_client_bounding_rect(span).unwrap().width, width);
+    }
+    assert_eq!(profile.snapshot().sample(Phase::TextShape).calls, 0);
+    doc.mutate().set_style_property(span, "font-size", "8px");
+    doc.resolve(65.);
+    assert!(profile.snapshot().sample(Phase::TextShape).calls > 0);
+    assert!(doc.get_client_bounding_rect(span).unwrap().width < width);
+    doc.viewport_mut().window_size = (512, 300);
+    doc.resolve(66.);
+    doc.resolve_layout();
+    assert_eq!(doc.nodes[html].final_layout().size.width, 512.);
+}
+
+#[test]
 fn idle_style_resumes_for_hover_and_animation_ticks() {
     let (mut doc, [_, _, row, _, _], _) = fixture(true);
     doc.add_user_agent_stylesheet(UserAgentStylesheet::parse(

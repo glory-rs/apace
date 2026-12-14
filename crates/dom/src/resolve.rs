@@ -102,7 +102,7 @@ impl BaseDocument {
             && self.nodes.rounded_root == Some(root_node_id)
             && self.top_layers.is_empty()
             && self.root_node().damage().is_some_and(|d| d.is_empty())
-            && self.root_element().damage().is_some();
+            && self.nodes[root_node_id].damage().is_some();
         if !clean {
             self.resolve_layout_children();
         }
@@ -122,7 +122,7 @@ impl BaseDocument {
 
         // Next we resolve layout with the data resolved by stlist
         let layout_span = self.profile_span(Phase::BoxLayout);
-        let reused_layout = self.resolve_layout_impl();
+        let reused_layout = self.resolve_layout_impl(root_node_id);
         // Transform resolution, paint-tree updates and damage cleanup borrow
         // nodes mutably but leave Takia's boxes and layout topology intact.
         let rounded_root = self.nodes.rounded_root.take();
@@ -131,8 +131,10 @@ impl BaseDocument {
         let resolve_all = self.flags.contains(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
         let root_empty = self.root_node().damage().is_some_and(|d| d.is_empty())
             && !self.root_node().has_damaged_descendants()
-            && self.root_element().damage().is_some_and(|d| d.is_empty())
-            && !self.root_element().has_damaged_descendants();
+            && self.nodes[root_node_id]
+                .damage()
+                .is_some_and(|d| d.is_empty())
+            && !self.nodes[root_node_id].has_damaged_descendants();
         let geometry_unchanged = clean && reused_layout && root_empty && !resolve_all;
         if !geometry_unchanged {
             self.nodes.bump_geometry_generation();
@@ -223,6 +225,7 @@ impl BaseDocument {
         drop(subdocuments_span);
         timer.record_time("subdocs");
 
+        #[cfg(feature = "log-phase-times")]
         timer.print_times(&format!("Resolve({}): ", self.id()));
     }
 
@@ -423,6 +426,9 @@ impl BaseDocument {
     }
 
     pub fn resolve_deferred_tasks(&mut self) {
+        if self.deferred_construction_nodes.is_empty() {
+            return;
+        }
         let mut deferred_construction_nodes = std::mem::take(&mut self.deferred_construction_nodes);
 
         // Deduplicate deferred tasks by node_id to avoid redundant work
@@ -509,19 +515,19 @@ impl BaseDocument {
     /// TODO: update takia to support traited styles so we don't even need to rely on takia for
     /// storage
     pub fn resolve_layout(&mut self) {
-        self.resolve_layout_impl();
+        self.resolve_layout_impl(self.root_element().id);
     }
 
     // Rounding can restore the same root ID after changing descendant boxes.
     // Report reuse before that marker is restored.
-    fn resolve_layout_impl(&mut self) -> bool {
+    fn resolve_layout_impl(&mut self, root_id: NodeId) -> bool {
         let size = self.stylist.device().au_viewport_size();
         #[cfg(not(feature = "writing-mode"))]
         let au_size = (size.width.0, size.height.0);
         #[cfg(not(feature = "writing-mode"))]
         if self.incremental_layout
             && self.top_layers.is_empty()
-            && self.nodes.rounded_root == Some(self.root_element().id)
+            && self.nodes.rounded_root == Some(root_id)
             && self.nodes.rounded_viewport == Some(au_size)
         {
             return true;
@@ -532,7 +538,7 @@ impl BaseDocument {
             height: AvailableSpace::Definite(size.height.to_f32_px()),
         };
 
-        let root_element_id = crate::takia_node_id(self.root_element().id);
+        let root_element_id = crate::takia_node_id(root_id);
         let layers: Vec<_> = self
             .top_layers
             .iter()
