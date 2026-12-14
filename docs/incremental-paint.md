@@ -23,6 +23,13 @@ paint unconditionally and prime the paint stamp so the first subsequent
 recording. The renderer must independently confirm that it can reuse its last
 successful frame. Native redraw events always use `View::redraw()`.
 
+An idle resolve can skip style traversal when there are no pending style
+changes, snapshots, top layers or animations. Incremental layout can reuse
+rounded boxes for the same root and viewport size in app units when
+`writing-mode` is disabled. With no damage, pending transform reset or
+focus, the document also skips transform, paint-tree and cleanup passes.
+Hover refresh and child document resolution still run.
+
 | Stage | Work | Acceptance |
 | --- | --- | --- |
 | 1. Geometry | Count paint visits, clipping and solid background path reuse. Eliminate unused paths. Keep a bounded window-local geometry cache. | Compare cached and uncached pixels across style, size and scale changes. Exercise eviction and verify warm hits. |

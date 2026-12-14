@@ -45,6 +45,7 @@ pub struct NodeTree {
     // A mutable node reference can change either layout, so only narrow writes
     // can preserve this proof.
     pub(crate) rounded_root: Option<NodeId>,
+    #[cfg(not(feature = "writing-mode"))]
     pub(crate) rounded_viewport: Option<(i32, i32)>,
     /// Scroll offset of the viewport (the root element scrolls the viewport,
     /// so its offset lives here rather than on the node).
@@ -59,6 +60,7 @@ impl NodeTree {
             paint_observed: AtomicBool::new(false),
             paint_epoch: 0,
             rounded_root: None,
+            #[cfg(not(feature = "writing-mode"))]
             rounded_viewport: None,
             viewport_scroll: crate::Point::ZERO,
         }
