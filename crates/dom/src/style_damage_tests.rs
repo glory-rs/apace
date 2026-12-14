@@ -292,8 +292,11 @@ fn scroll_preserves_rounded_boxes_but_layout_writes_retire_them() {
         .set_attribute(item, qual_name!("style"), "height:142.75px");
     doc.resolve(3.);
     assert_eq!(doc.get_node(item).unwrap().final_layout().size.height, 143.);
+    let generation = doc.tree().geometry_generation();
     doc.viewport_mut().window_size = (620, 300);
     doc.resolve(4.);
+    assert_eq!(doc.nodes.rounded_root, Some(html));
+    assert!(doc.tree().geometry_generation() > generation);
     assert_eq!(doc.get_node(item).unwrap().final_layout().size.width, 310.);
     doc.set_incremental_layout(false);
     doc.resolve(5.);
@@ -357,10 +360,12 @@ fn paint_properties_cannot_revive_layout_after_other_writes() {
     assert_eq!(doc.nodes.rounded_root, None);
     doc.resolve(0.);
     assert_eq!(*doc.nodes[peer].final_layout(), original);
+    let generation = doc.tree().geometry_generation();
     doc.mutate().set_style_property(row, "width", "93px");
     doc.mutate()
         .set_style_property(row, "background-color", "red");
     doc.resolve(0.);
+    assert!(doc.tree().geometry_generation() > generation);
     assert_eq!(doc.nodes[row].final_layout().size.width, 93.);
     doc.mutate().remove_style_property(row, "width");
     doc.resolve(0.);
@@ -372,8 +377,12 @@ fn paint_epoch_tracks_writes_across_idle_resolves() {
     let (mut doc, [_, _, row, _, _], _) = fixture(true);
     doc.resolve(0.);
     let version = doc.tree().paint_epoch();
+    #[cfg(not(feature = "writing-mode"))]
+    let geometry = doc.tree().geometry_generation();
     doc.resolve(1.);
     assert_eq!(version, doc.tree().paint_epoch());
+    #[cfg(not(feature = "writing-mode"))]
+    assert_eq!(geometry, doc.tree().geometry_generation());
     doc.mutate().set_attribute(row, qual_name!("class"), "hot");
     doc.resolve(2.);
     assert_ne!(version, doc.tree().paint_epoch());

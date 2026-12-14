@@ -16,10 +16,12 @@ identity, node write epoch, focus, viewport, scroll and paint origin. On the
 first repeat, the view checks the whole tree for ordinary HTML containers
 and text without external image or mask inputs. The result is cached until
 the stamp changes. Editors, custom widgets and embedded documents fall back
-to recording. Selection, overlays, animations, blocked or hidden views and
-ordinary redraws interrupt the sequence. The renderer must independently
-confirm that it can reuse its last successful frame. Native redraw events
-always use `View::redraw()`.
+to recording. Selection, overlays, animations and blocked or hidden views
+interrupt the sequence. Ordinary native redraws (`View::redraw()`) still
+paint unconditionally and prime the paint stamp so the first subsequent
+`View::redraw_with_reuse` tick can reuse a static frame without an extra
+recording. The renderer must independently confirm that it can reuse its last
+successful frame. Native redraw events always use `View::redraw()`.
 
 | Stage | Work | Acceptance |
 | --- | --- | --- |

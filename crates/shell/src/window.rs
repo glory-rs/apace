@@ -102,7 +102,7 @@ struct IdlePaint {
 }
 
 impl IdlePaint {
-    fn matches(&mut self, doc: &apace_dom::BaseDocument, origin: (u32, u32)) -> bool {
+    fn stamp(doc: &apace_dom::BaseDocument, origin: (u32, u32)) -> Option<PaintStamp> {
         let tools = doc.devtools();
         if doc.has_text_selection()
             || !doc.top_layers().is_empty()
@@ -112,17 +112,34 @@ impl IdlePaint {
             || tools.highlight_hover
             || tools.highlight_node.is_some()
         {
-            *self = Self::default();
-            return false;
+            return None;
         }
         let scroll = doc.viewport_scroll();
-        let stamp = PaintStamp {
+        Some(PaintStamp {
             document: doc.id(),
             focus: doc.get_focussed_node_id(),
             epoch: doc.tree().paint_epoch(),
             viewport: doc.viewport().clone(),
             scroll: (scroll.x, scroll.y),
             origin,
+        })
+    }
+
+    fn record(&mut self, doc: &apace_dom::BaseDocument, origin: (u32, u32)) {
+        let Some(stamp) = Self::stamp(doc, origin) else {
+            *self = Self::default();
+            return;
+        };
+        if self.stamp.as_ref() != Some(&stamp) {
+            self.stamp = Some(stamp);
+            self.eligible = None;
+        }
+    }
+
+    fn matches(&mut self, doc: &apace_dom::BaseDocument, origin: (u32, u32)) -> bool {
+        let Some(stamp) = Self::stamp(doc, origin) else {
+            *self = Self::default();
+            return false;
         };
         if self.stamp.as_ref() != Some(&stamp) {
             self.stamp = Some(stamp);
@@ -547,13 +564,14 @@ impl<Rend: WindowRenderer> View<Rend> {
         let is_blocked = inner.has_pending_critical_resources();
         let insets = self.safe_area_insets;
 
-        let skip = if let Some(reuse) = reuse
-            && !is_blocked
-            && is_visible
-            && !is_animating
-            && self.renderer.is_active()
-        {
-            self.idle_paint.matches(&inner, (insets.left, insets.top)) && reuse(&mut self.renderer)
+        let skip = if !is_blocked && is_visible && !is_animating && self.renderer.is_active() {
+            if let Some(reuse) = reuse {
+                self.idle_paint.matches(&inner, (insets.left, insets.top))
+                    && reuse(&mut self.renderer)
+            } else {
+                self.idle_paint.record(&inner, (insets.left, insets.top));
+                false
+            }
         } else {
             self.idle_paint = IdlePaint::default();
             false
@@ -1069,6 +1087,19 @@ mod tests {
         assert!(idle.matches(&doc, (1, 0)));
         let another = apace_dom::BaseDocument::new(Default::default());
         assert!(!idle.matches(&another, (1, 0)));
+    }
+
+    #[test]
+    fn idle_stamp_primed_by_ordinary_redraw_reuses_first_tick() {
+        let mut doc = apace_dom::BaseDocument::new(Default::default());
+        let mut idle = IdlePaint::default();
+        idle.record(&doc, (0, 0));
+        assert!(idle.matches(&doc, (0, 0)));
+        doc.devtools_mut().show_layout = true;
+        idle.record(&doc, (0, 0));
+        doc.devtools_mut().show_layout = false;
+        assert!(!idle.matches(&doc, (0, 0)));
+        assert!(idle.matches(&doc, (0, 0)));
     }
 
     #[test]

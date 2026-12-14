@@ -216,7 +216,7 @@ impl ApaceDomPainter<'_, '_> {
         for &id in ids {
             let node = &self.dom.as_ref().tree()[id];
             let el = node.element_data()?;
-            if !matches!(el.name.local.as_ref(), "div" | "span")
+            if !el.is_static_container_tag()
                 || !matches!(el.special_data, SpecialElementData::None)
                 || el.list_item_data.is_some()
                 || node.is_inline_with_only_block_children()
@@ -404,7 +404,7 @@ impl ElementCx<'_, '_> {
             // A complex inline root must not prevent adjacent boxes from
             // forming their own group. Nested nodes are still validated below.
             node.element_data().is_some_and(|e| {
-                matches!(e.name.local.as_ref(), "div" | "span")
+                e.is_static_container_tag()
                     && ((!node.flags.is_inline_root() && e.inline_layout_data.is_none())
                         || self.plain_text_root(node))
             })

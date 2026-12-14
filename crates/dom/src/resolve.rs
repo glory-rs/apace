@@ -122,17 +122,23 @@ impl BaseDocument {
 
         // Next we resolve layout with the data resolved by stlist
         let layout_span = self.profile_span(Phase::BoxLayout);
-        self.resolve_layout();
+        let reused_layout = self.resolve_layout_impl();
         // Transform resolution, paint-tree updates and damage cleanup borrow
         // nodes mutably but leave Takia's boxes and layout topology intact.
         let rounded_root = self.nodes.rounded_root.take();
         drop(layout_span);
         timer.record_time("layout");
-        self.nodes.bump_geometry_generation();
+        let resolve_all = self.flags.contains(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
+        let geometry_unchanged = clean
+            && reused_layout
+            && self.root_element().damage().is_some_and(|d| d.is_empty())
+            && !resolve_all;
+        if !geometry_unchanged {
+            self.nodes.bump_geometry_generation();
+        }
 
         // Resolve transforms
         let transform_span = self.profile_span(Phase::Transforms);
-        let resolve_all = self.flags.contains(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
         self.flags.remove(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
         self.resolve_transforms(root_node_id, resolve_all);
         for index in 0..self.top_layers.len() {
@@ -498,6 +504,12 @@ impl BaseDocument {
     /// TODO: update takia to support traited styles so we don't even need to rely on takia for
     /// storage
     pub fn resolve_layout(&mut self) {
+        self.resolve_layout_impl();
+    }
+
+    // Rounding can restore the same root ID after changing descendant boxes.
+    // Report reuse before that marker is restored.
+    fn resolve_layout_impl(&mut self) -> bool {
         let size = self.stylist.device().au_viewport_size();
 
         let available_space = takia::Size {
@@ -527,17 +539,22 @@ impl BaseDocument {
         };
         takia::compute_root_layout(&mut state, root_element_id, available_space);
         #[cfg(feature = "writing-mode")]
-        state.physicalise_and_round_layout(root_element_id);
+        let reused = {
+            state.physicalise_and_round_layout(root_element_id);
+            false
+        };
         #[cfg(not(feature = "writing-mode"))]
-        {
+        let reused = {
             let root = crate::dom_node_id(root_element_id);
             let single = state.incremental_layout && state.top_layers.is_empty();
-            if !single || state.nodes.rounded_root != Some(root) {
+            let reused = single && state.nodes.rounded_root == Some(root);
+            if !reused {
                 state.nodes.rounded_root = None;
                 takia::round_layout(&mut state, root_element_id);
                 state.nodes.rounded_root = single.then_some(root);
             }
-        }
+            reused
+        };
         for id in layers {
             let id = crate::takia_node_id(id);
             #[cfg(feature = "writing-mode")]
@@ -567,5 +584,6 @@ impl BaseDocument {
 
         // println!("\n\n");
         // takia::print_tree(self, root_node_id)
+        reused
     }
 }

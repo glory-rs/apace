@@ -730,3 +730,36 @@ fn host_background_tracks_decoration_cache_and_shadow_clipping() {
         }
     }
 }
+
+#[test]
+fn semantic_html_containers_form_reusable_display_list_groups() {
+    let mut doc = BaseDocument::new(DocumentConfig {
+        viewport: Some(Viewport::new(240, 160, 1., Default::default())),
+        ..Default::default()
+    });
+    doc.add_user_agent_stylesheet(UserAgentStylesheet::parse(
+        "html,body{margin:0;padding:0;background:white}\
+         section,article,p,h2{margin:0;height:20px;background:teal}",
+    ));
+    let root = doc.root_node().id;
+    let mut m = doc.mutate();
+    let html = m.create_element(qual_name!("html", html), vec![]);
+    let body = m.create_element(qual_name!("body", html), vec![]);
+    let items = [
+        m.create_element(qual_name!("section", html), vec![]),
+        m.create_element(qual_name!("article", html), vec![]),
+        m.create_element(qual_name!("p", html), vec![]),
+        m.create_element(qual_name!("h2", html), vec![]),
+    ];
+    m.append_children(root, &[html]);
+    m.append_children(html, &[body]);
+    m.append_children(body, &items);
+    drop(m);
+    doc.resolve(0.);
+    let mut cache = PaintCache::with_display_lists();
+    let first = compare(&mut doc, &mut cache);
+    assert_eq!(cache.stats().list_builds, 1);
+    let second = pixels(&mut doc, 1., Some(&mut cache));
+    assert_eq!(cache.stats().list_hits, 1);
+    assert!(first == second);
+}
