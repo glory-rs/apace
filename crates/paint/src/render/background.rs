@@ -386,6 +386,8 @@ impl ElementCx<'_, '_> {
             };
             if let Some(cache) = self.context.cache {
                 cache.fill_path(&self.frame, clip, || self.box_path(clip), fill);
+            } else if let Some(cache) = self.context.path_cache {
+                cache.fill_path_quiet(&self.frame, clip, || self.box_path(clip), fill);
             } else {
                 fill(&self.box_path(clip));
             }

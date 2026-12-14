@@ -13,7 +13,7 @@ use style::servo_arc::Arc;
 use style::values::generics::image::GenericImage;
 use takia::Layout;
 
-use super::{ApaceDomPainter, ElementCx};
+use super::ApaceDomPainter;
 
 pub(super) const GROUP: usize = 32;
 const MAX_GROUPS: usize = 64;
@@ -201,6 +201,24 @@ impl ApaceDomPainter<'_, '_> {
                 .all(|&child| self.dom.tree()[child].is_text_node())
     }
 
+    // Fast structural budget pre-check before touching styles or cloning Arcs.
+    // Container-of-rows hierarchies exceed MAX_NODES within a few children.
+    fn within_node_budget(&self, ids: &[NodeId], depth: usize, remaining: &mut usize) -> bool {
+        if depth > MAX_DEPTH || ids.len() > *remaining {
+            return false;
+        }
+        *remaining -= ids.len();
+        let tree = self.dom.as_ref().tree();
+        for &id in ids {
+            let children = tree[id].paint_children.borrow();
+            let children = children.as_deref().unwrap_or_default();
+            if !children.is_empty() && !self.within_node_budget(children, depth + 1, remaining) {
+                return false;
+            }
+        }
+        true
+    }
+
     // Preorder plus child counts captures both membership and structure.
     fn validate_group(
         &self,
@@ -305,18 +323,10 @@ impl ApaceDomPainter<'_, '_> {
 }
 
 impl List {
-    fn record(cx: &ElementCx<'_, '_>, ids: &[NodeId], key: &Context) -> Option<Self> {
-        // Isolate the layer counter and disable recursive cache admission.
-        let p = ApaceDomPainter::new(
-            cx.dom,
-            cx.scale,
-            cx.width,
-            cx.height,
-            cx.initial_x,
-            cx.initial_y,
-            cx.custom_widget_scenes,
-            None,
-        );
+    fn record(painter: &ApaceDomPainter<'_, '_>, ids: &[NodeId], key: &Context) -> Option<Self> {
+        // Isolate the layer counter and disable recursive list/fragment admission
+        // while still reusing local box BezPath geometry.
+        let p = painter.for_list_record();
         let mut scene = Scene::new();
         for &id in ids {
             p.render_node(&mut scene, None, id, key.transform, key.clip);
@@ -384,14 +394,19 @@ impl List {
     }
 }
 
-impl ElementCx<'_, '_> {
+impl ApaceDomPainter<'_, '_> {
     /// An unchanged owner also guarantees the previous partition of its
     /// regular children. Skip the element-name walk on that path.
-    pub(super) fn group_run(&self, ids: &[NodeId], version: u64) -> (usize, bool) {
+    pub(super) fn group_run(
+        &self,
+        owner_id: NodeId,
+        ids: &[NodeId],
+        version: u64,
+    ) -> (usize, bool) {
         if ids.len() < 4 {
             return (ids.len(), false);
         }
-        let key = (self.dom.id(), self.node.id, ids[0]);
+        let key = (self.dom.id(), owner_id, ids[0]);
         if let Some(lists) = self.cache.and_then(|c| c.lists.as_ref())
             && let Some(entry) = lists.borrow().entries.get(&key)
             && entry.version == version
@@ -420,8 +435,10 @@ impl ElementCx<'_, '_> {
         (len, first && len >= 4)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn replay_group<S: PaintScene>(
         &self,
+        owner_id: NodeId,
         scene: &mut S,
         sink: Option<crate::GroupSink<S>>,
         ids: &[NodeId],
@@ -436,7 +453,18 @@ impl ElementCx<'_, '_> {
             return false;
         };
         let mut lists = lists.borrow_mut();
-        let key = (self.dom.id(), self.node.id, ids[0]);
+        let key = (self.dom.id(), owner_id, ids[0]);
+        let clean = lists
+            .entries
+            .get(&key)
+            .is_some_and(|e| e.roots == ids.len() && e.version == version);
+        if !clean {
+            let mut budget = MAX_NODES;
+            if !self.within_node_budget(ids, 0, &mut budget) {
+                lists.entries.remove(&key);
+                return false;
+            }
+        }
         let context = Context {
             transform,
             clip,
@@ -456,7 +484,6 @@ impl ElementCx<'_, '_> {
             list: None,
             seen: false,
         });
-        let clean = stored.roots == ids.len() && stored.version == version;
         let mut changed = false;
         let mut count = 0;
         if !clean

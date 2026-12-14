@@ -215,4 +215,34 @@ impl PaintCache {
         }
         fill(&paths[0].path);
     }
+
+    /// Reuse cached local geometry during isolated display-list recording
+    /// without perturbing top-level traversal statistics.
+    pub(super) fn fill_path_quiet(
+        &self,
+        frame: &CssBox,
+        clip: BoxModelBox,
+        build: impl FnOnce() -> BezPath,
+        fill: impl FnOnce(&BezPath),
+    ) {
+        let mut paths = self.paths.borrow_mut();
+        if let Some(index) = paths
+            .iter()
+            .position(|p| p.clip == clip && &p.frame == frame)
+        {
+            if index != 0 {
+                paths.swap(0, index);
+            }
+        } else {
+            if paths.len() == MAX_PATHS {
+                paths.pop_back();
+            }
+            paths.push_front(Entry {
+                frame: frame.clone(),
+                clip,
+                path: build(),
+            });
+        }
+        fill(&paths[0].path);
+    }
 }
