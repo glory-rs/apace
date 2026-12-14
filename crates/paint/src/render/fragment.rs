@@ -28,6 +28,7 @@ pub(super) struct Fragments {
 struct Decoration {
     style: Arc<ComputedValues>,
     frame: CssBox,
+    paint_background: Option<[u8; 4]>,
     scale: f64,
     commands: Scene,
     seen: bool,
@@ -103,6 +104,7 @@ impl ElementCx<'_, '_> {
         if let Some(old) = entries.get_mut(&key)
             && Arc::ptr_eq(&old.style, &self.style)
             && old.frame == self.frame
+            && old.paint_background == self.node.paint_background()
             && old.scale == self.scale
         {
             old.seen = true;
@@ -130,6 +132,7 @@ impl ElementCx<'_, '_> {
         let entry = Decoration {
             style: self.style.clone(),
             frame: self.frame.clone(),
+            paint_background: self.node.paint_background(),
             scale: self.scale,
             commands,
             seen: true,

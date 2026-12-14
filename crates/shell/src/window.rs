@@ -83,12 +83,65 @@ impl<Rend: WindowRenderer> WindowConfig<Rend> {
     }
 }
 
+#[derive(PartialEq)]
+struct PaintStamp {
+    document: usize,
+    focus: Option<apace_dom::NodeId>,
+    epoch: u64,
+    viewport: Viewport,
+    scroll: (f64, f64),
+    origin: (u32, u32),
+}
+
+// Only scan sources on the first repeated stamp. Continuous changes
+// never pay for an extra tree traversal.
+#[derive(Default)]
+struct IdlePaint {
+    stamp: Option<PaintStamp>,
+    eligible: Option<bool>,
+}
+
+impl IdlePaint {
+    fn matches(&mut self, doc: &apace_dom::BaseDocument, origin: (u32, u32)) -> bool {
+        let tools = doc.devtools();
+        if doc.has_text_selection()
+            || !doc.top_layers().is_empty()
+            || doc.hovered_scrollbar().is_some()
+            || doc.scrollbar_drag_target().is_some()
+            || tools.show_layout
+            || tools.highlight_hover
+            || tools.highlight_node.is_some()
+        {
+            *self = Self::default();
+            return false;
+        }
+        let scroll = doc.viewport_scroll();
+        let stamp = PaintStamp {
+            document: doc.id(),
+            focus: doc.get_focussed_node_id(),
+            epoch: doc.tree().paint_epoch(),
+            viewport: doc.viewport().clone(),
+            scroll: (scroll.x, scroll.y),
+            origin,
+        };
+        if self.stamp.as_ref() != Some(&stamp) {
+            self.stamp = Some(stamp);
+            self.eligible = None;
+            return false;
+        }
+        *self
+            .eligible
+            .get_or_insert_with(|| doc.has_static_paint_sources())
+    }
+}
+
 pub struct View<Rend: WindowRenderer> {
     pub doc: Box<dyn Document>,
 
     pub renderer: Rend,
     /// Geometry and display lists retained across redraws, including resume.
     pub paint_cache: PaintCache,
+    idle_paint: IdlePaint,
     group_sink: Option<apace_paint::WindowGroupSink<Rend>>,
     pub frame_profile: FrameProfile,
     pub waker: Option<Waker>,
@@ -228,6 +281,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         Self {
             renderer: config.renderer,
             paint_cache: PaintCache::with_display_lists(),
+            idle_paint: IdlePaint::default(),
             group_sink: config.group_sink,
             frame_profile: FrameProfile::default(),
             waker: None,
@@ -259,6 +313,7 @@ impl<Rend: WindowRenderer> View<Rend> {
     pub fn replace_document(&mut self, new_doc: Box<dyn Document>, retain_scroll_position: bool) {
         self.frame_profile.clear();
         self.paint_cache.clear();
+        self.idle_paint = IdlePaint::default();
         let inner = self.doc.inner();
         let scroll = inner.viewport_scroll();
         let viewport = inner.viewport().clone();
@@ -317,6 +372,7 @@ impl<Rend: WindowRenderer> View<Rend> {
     /// on wasm32. The embedder must call [`complete_resume`](Self::complete_resume)
     /// in response.
     pub fn resume(&mut self) {
+        self.idle_paint = IdlePaint::default();
         let window_id = self.window_id();
         let animation_time = self.current_animation_time();
 
@@ -399,6 +455,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         self.waker = None;
         self.frame_profile.clear();
         self.paint_cache.clear();
+        self.idle_paint = IdlePaint::default();
         self.renderer.suspend();
 
         #[cfg(feature = "custom-widget")]
@@ -406,6 +463,16 @@ impl<Rend: WindowRenderer> View<Rend> {
     }
 
     pub fn poll(&mut self) -> bool {
+        let changed = self.poll_for_redraw();
+        if changed {
+            self.request_redraw();
+        }
+        changed
+    }
+
+    /// Poll immediately before a synchronous redraw. That draw consumes
+    /// these changes, so they need no additional redraw request.
+    pub fn poll_for_redraw(&mut self) -> bool {
         if let Some(waker) = &self.waker {
             let cx = std::task::Context::from_waker(waker);
             if self.doc.poll(Some(cx)) {
@@ -417,7 +484,6 @@ impl<Rend: WindowRenderer> View<Rend> {
                     }
                 }
 
-                self.request_redraw();
                 return true;
             }
         }
@@ -444,6 +510,17 @@ impl<Rend: WindowRenderer> View<Rend> {
     }
 
     pub fn redraw(&mut self) {
+        self.redraw_inner(None);
+    }
+
+    /// Drive an application tick. On identical resolved static inputs, let
+    /// the renderer confirm it still holds the previous submitted frame.
+    /// Use ordinary redraw for native exposure requests.
+    pub fn redraw_with_reuse(&mut self, reuse: fn(&mut Rend) -> bool) {
+        self.redraw_inner(Some(reuse));
+    }
+
+    fn redraw_inner(&mut self, reuse: Option<fn(&mut Rend) -> bool>) {
         #[cfg(target_os = "ios")]
         self.ios_request_redraw.set(false);
         #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -470,7 +547,18 @@ impl<Rend: WindowRenderer> View<Rend> {
         let is_blocked = inner.has_pending_critical_resources();
         let insets = self.safe_area_insets;
 
-        if !is_blocked && is_visible {
+        let skip = if let Some(reuse) = reuse
+            && !is_blocked
+            && is_visible
+            && !is_animating
+            && self.renderer.is_active()
+        {
+            self.idle_paint.matches(&inner, (insets.left, insets.top)) && reuse(&mut self.renderer)
+        } else {
+            self.idle_paint = IdlePaint::default();
+            false
+        };
+        if !is_blocked && is_visible && !skip {
             self.renderer.render(|scene| {
                 FrameTimer::record(&mut timer, || {
                     self.paint_cache.paint_with_groups(
@@ -961,6 +1049,27 @@ impl<Rend: WindowRenderer> View<Rend> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_stamp_rechecks_external_inputs_and_forgets_overlays() {
+        let mut doc = apace_dom::BaseDocument::new(Default::default());
+        let mut idle = IdlePaint::default();
+        assert!(!idle.matches(&doc, (0, 0)));
+        assert!(idle.matches(&doc, (0, 0)));
+        assert!(!idle.matches(&doc, (1, 0)));
+        doc.set_viewport_scroll(apace_dom::Point { x: 0., y: 8. });
+        assert!(!idle.matches(&doc, (1, 0)));
+        assert!(idle.matches(&doc, (1, 0)));
+        doc.viewport_mut().window_size = (702, 580);
+        assert!(!idle.matches(&doc, (1, 0)));
+        doc.devtools_mut().show_layout = true;
+        assert!(!idle.matches(&doc, (1, 0)));
+        doc.devtools_mut().show_layout = false;
+        assert!(!idle.matches(&doc, (1, 0)));
+        assert!(idle.matches(&doc, (1, 0)));
+        let another = apace_dom::BaseDocument::new(Default::default());
+        assert!(!idle.matches(&another, (1, 0)));
+    }
 
     #[test]
     fn content_size_subtracts_safe_area() {

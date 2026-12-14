@@ -4,6 +4,23 @@ Keep the existing Apace layout engine, AnyRender interface and Vello renderer.
 Work from the CPU paint stage towards presentation. Each stage must still be
 able to render a complete frame. Browser DOM and Wry are outside this plan.
 
+Hosts that poll a view immediately before a synchronous redraw can use
+`View::poll_for_redraw()` to update the document and accessibility tree
+without scheduling a second frame for those changes. Use `View::poll()`
+for asynchronous wakes that still need a redraw. Active animations continue
+to schedule their next frame from `View::redraw()`.
+
+For application ticks, `View::redraw_with_reuse` still resolves the document
+and processes resource releases. Consecutive static ticks compare document
+identity, node write epoch, focus, viewport, scroll and paint origin. On the
+first repeat, the view checks the whole tree for ordinary HTML containers
+and text without external image or mask inputs. The result is cached until
+the stamp changes. Editors, custom widgets and embedded documents fall back
+to recording. Selection, overlays, animations, blocked or hidden views and
+ordinary redraws interrupt the sequence. The renderer must independently
+confirm that it can reuse its last successful frame. Native redraw events
+always use `View::redraw()`.
+
 | Stage | Work | Acceptance |
 | --- | --- | --- |
 | 1. Geometry | Count paint visits, clipping and solid background path reuse. Eliminate unused paths. Keep a bounded window-local geometry cache. | Compare cached and uncached pixels across style, size and scale changes. Exercise eviction and verify warm hits. |
@@ -288,3 +305,39 @@ and translation separately before skipping emission.
 Complex inline roots split sibling runs. Their live drawing stays between
 eligible groups on either side. Flattened styled text, custom content
 and active selections remain subject to the existing admission rules.
+
+## Reusing layout and visibility on scroll
+
+Incremental layout can retain the rounded boxes of a single root without
+top layers when writing mode support is disabled. Scrolling still updates
+paint and geometry invalidation. General mutable node access, insertion,
+removal, rebuilding layout children and changed Takia boxes invalidate
+reuse. A clean document and root can skip reconstructing layout children.
+Takia still runs to check the current constraints. Rewriting an identical
+root box preserves the previous rounding result.
+
+Class and inline style edits can also retain previously rounded boxes.
+The cascade still runs, including selector invalidation on other elements.
+Damage propagation checks each visited node before consuming its local
+flags. Only empty damage and repaint are eligible. Even local reconstruction
+that never reaches the root (such as an SVG snapshot) cancels reuse.
+Paint versions are invalidated as usual. A later style edit cannot restore
+a layout already invalidated by a structural or explicit geometry write.
+
+For a flat group of visible leaves with integral vertical geometry and
+translation only, record the largest top and smallest bottom in screen
+coordinates. A vertical integer translation keeps the entire group
+visible if those two edges remain within their respective clip limits.
+The normal context and version checks still apply. Other groups retain
+per-node validation or re-record when a translation cannot be proven.
+
+## Host background paint
+
+`BaseDocument::set_paint_background` sets a regular element box's solid
+background paint to unpremultiplied sRGB bytes. It is separate from computed
+style and never propagates to the canvas or inline text runs. Pass `None` to
+show the current CSS color. The value belongs to the node, so a new node in
+a recycled slot starts without it. Changes invalidate the paint chain and
+request a redraw. Equal writes leave the paint version untouched. Both
+decoration and display list caches compare the color, and outset shadows
+use the same effective alpha as the fill.

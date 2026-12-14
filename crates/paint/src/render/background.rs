@@ -366,12 +366,19 @@ impl ElementCx<'_, '_> {
         }
     }
 
+    pub(super) fn solid_background_color(&self) -> Color {
+        if let Some([r, g, b, a]) = self.node.paint_background() {
+            return Color::from_rgba8(r, g, b, a);
+        }
+        self.style
+            .get_background()
+            .background_color
+            .resolve_to_absolute(&self.style.clone_color())
+            .as_srgb_color()
+    }
+
     fn draw_solid_bg(&self, scene: &mut impl PaintScene, clip: BoxModelBox) {
-        let current_color = self.style.clone_color();
-        let background_color = &self.style.get_background().background_color;
-        let bg_color = background_color
-            .resolve_to_absolute(&current_color)
-            .as_srgb_color();
+        let bg_color = self.solid_background_color();
 
         if bg_color != Color::TRANSPARENT {
             let mut fill = |shape: &BezPath| {

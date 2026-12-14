@@ -686,6 +686,61 @@ impl BaseDocument {
         &self.nodes
     }
 
+    /// Whether node writes cover the paint inputs of this resolved tree.
+    /// Callers must also track viewport, selection, overlays and animations.
+    /// Check all nodes, including culled elements and nested resources.
+    pub fn has_static_paint_sources(&self) -> bool {
+        use style::values::generics::image::GenericImage;
+        self.nodes.iter().all(|(_, node)| {
+            let Some(el) = node.element_data() else {
+                return true;
+            };
+            if !matches!(
+                el.special_data,
+                SpecialElementData::None | SpecialElementData::Stylesheet(_)
+            ) || !matches!(
+                el.name.local.as_ref(),
+                "html"
+                    | "head"
+                    | "body"
+                    | "style"
+                    | "div"
+                    | "span"
+                    | "p"
+                    | "main"
+                    | "section"
+                    | "article"
+                    | "aside"
+                    | "header"
+                    | "footer"
+                    | "nav"
+                    | "h1"
+                    | "h2"
+                    | "h3"
+                    | "h4"
+                    | "h5"
+                    | "h6"
+            ) || el.list_item_data.is_some()
+            {
+                return false;
+            }
+            node.primary_styles().is_none_or(|style| {
+                style
+                    .get_background()
+                    .background_image
+                    .0
+                    .iter()
+                    .all(|i| matches!(i, GenericImage::None))
+                    && style
+                        .get_svg()
+                        .mask_image
+                        .0
+                        .iter()
+                        .all(|i| matches!(i, GenericImage::None))
+            })
+        })
+    }
+
     pub fn id(&self) -> usize {
         self.id
     }
@@ -719,6 +774,19 @@ impl BaseDocument {
 
     pub fn get_node_mut(&mut self, node_id: NodeId) -> Option<&mut Node> {
         self.nodes.get_mut(node_id)
+    }
+
+    /// Override the solid background layer of a regular element box with
+    /// unpremultiplied sRGB bytes. Pass None to reveal the current CSS color.
+    /// This never changes computed style, selector matching or layout. It
+    /// does not paint boxes that CSS omits, inline runs or the canvas.
+    /// Returns None for stale or non-element IDs, otherwise whether it changed.
+    pub fn set_paint_background(&mut self, id: NodeId, rgba: Option<[u8; 4]>) -> Option<bool> {
+        let changed = self.nodes.set_paint_background(id, rgba)?;
+        if changed {
+            self.shell_provider.request_redraw();
+        }
+        Some(changed)
     }
 
     pub fn get_focussed_node_id(&self) -> Option<NodeId> {
@@ -822,6 +890,7 @@ impl BaseDocument {
     }
 
     pub fn set_style_property(&mut self, node_id: NodeId, name: &str, value: &str) {
+        let rounded = self.nodes.rounded_root;
         let node = &mut self.nodes[node_id];
         let did_change = node.element_data_mut().unwrap().set_style_property(
             name,
@@ -832,9 +901,11 @@ impl BaseDocument {
         if did_change {
             node.set_restyle_hint(RestyleHint::RESTYLE_STYLE_ATTRIBUTE);
         }
+        self.nodes.rounded_root = rounded;
     }
 
     pub fn remove_style_property(&mut self, node_id: NodeId, name: &str) {
+        let rounded = self.nodes.rounded_root;
         let node = &mut self.nodes[node_id];
         let did_change = node.element_data_mut().unwrap().remove_style_property(
             name,
@@ -844,6 +915,7 @@ impl BaseDocument {
         if did_change {
             node.set_restyle_hint(RestyleHint::RESTYLE_STYLE_ATTRIBUTE);
         }
+        self.nodes.rounded_root = rounded;
     }
 
     pub fn sub_document_node_ids(&self) -> Vec<NodeId> {

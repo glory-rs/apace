@@ -127,6 +127,7 @@ pub struct Node {
     // The regular paint owner may differ from the DOM or layout parent.
     pub(crate) paint_parent: Option<NodeId>,
     pub(crate) paint_version: u64,
+    pub(crate) paint_background: Option<[u8; 4]>,
     pub stacking_context: Option<Box<StackingContext>>,
     /// The hoisted entries this node's subtree pushed into the enclosing
     /// stacking context on its last (non-skipped) paint-tree build. Replayed
@@ -444,6 +445,7 @@ impl Node {
             paint_children: RefCell::new(None),
             paint_parent: None,
             paint_version: 0,
+            paint_background: None,
             stacking_context: None,
             sc_contribution_cache: RefCell::new(ThinVec::new()),
 
@@ -1137,6 +1139,11 @@ impl Node {
 
     pub fn is_text_node(&self) -> bool {
         matches!(self.data, NodeData::Text { .. })
+    }
+
+    /// Host-supplied sRGB color for the box's solid paint layer, independent of CSS.
+    pub fn paint_background(&self) -> Option<[u8; 4]> {
+        self.paint_background
     }
 
     pub fn element_data(&self) -> Option<&ElementData> {

@@ -38,11 +38,23 @@ struct Context {
 struct Entry {
     context: Context,
     nodes: Vec<Stamp>,
+    // Extreme vertical edges of leaves visible at recording time.
+    visible: Option<VisibleBand>,
     version: u64,
     roots: usize,
     // A negative entry prevents repeatedly recording unsupported primitives.
     list: Option<List>,
     seen: bool,
+}
+
+#[derive(Clone, Copy)]
+struct VisibleBand {
+    max_top: f64,
+    min_bottom: f64,
+}
+
+fn integral(v: f64) -> bool {
+    v.abs() <= 1_000_000. && v.fract() == 0.
 }
 
 struct Stamp {
@@ -54,6 +66,7 @@ struct Stamp {
     transform: Affine,
     scroll: (f64, f64),
     text_version: Option<u64>,
+    paint_background: Option<[u8; 4]>,
 }
 
 struct List {
@@ -82,7 +95,52 @@ impl Lists {
 }
 
 impl ApaceDomPainter<'_, '_> {
-    fn translation(&self, old: Context, new: Context, nodes: &[Stamp]) -> Option<Vec2> {
+    // For flat, untransformed leaves with integral screen coordinates every
+    // vertical step is exact. The largest top and smallest bottom suffice
+    // to prove that all leaves still touch the same clip. A single culled
+    // leaf needs a separate visibility test, so retain the general path.
+    fn visible_band(&self, old: Context, nodes: &[Stamp]) -> Option<VisibleBand> {
+        let t = old.transform.translation();
+        if old.transform != Affine::translate(t)
+            || !integral(t.y)
+            || !integral(old.origin.1)
+            || !old.clip.is_finite()
+        {
+            return None;
+        }
+        let origin = Affine::translate((-self.initial_x, -self.initial_y));
+        let mut band = VisibleBand {
+            max_top: f64::NEG_INFINITY,
+            min_bottom: f64::INFINITY,
+        };
+        for stamp in nodes {
+            if stamp.children != 0
+                || stamp.transform != Affine::IDENTITY
+                || !integral(f64::from(stamp.layout.location.y) * old.scale)
+                || !integral(f64::from(stamp.layout.size.height))
+                || !integral(stamp.overflow.y0)
+                || !integral(stamp.overflow.y1)
+            {
+                return None;
+            }
+            let node = &self.dom.as_ref().tree()[stamp.id];
+            let r = self.screen_bounds(node, origin * self.node_transform(node, old.transform));
+            if !r.is_finite() || Self::outside(r, old.clip) {
+                return None;
+            }
+            band.max_top = band.max_top.max(r.y0);
+            band.min_bottom = band.min_bottom.min(r.y1);
+        }
+        Some(band)
+    }
+
+    fn translation(
+        &self,
+        old: Context,
+        new: Context,
+        nodes: &[Stamp],
+        visible: Option<VisibleBand>,
+    ) -> Option<Vec2> {
         if old == new {
             return Some(Vec2::ZERO);
         }
@@ -99,6 +157,14 @@ impl ApaceDomPainter<'_, '_> {
             || old.transform.then_translate(delta) != new.transform
         {
             return None;
+        }
+        if let Some(band) = visible
+            && delta.x == 0.
+            && integral(delta.y)
+        {
+            return (band.max_top + delta.y <= new.clip.y1
+                && band.min_bottom + delta.y >= new.clip.y0)
+                .then_some(delta);
         }
         let origin = Affine::translate((-self.initial_x, -self.initial_y));
         for stamp in nodes {
@@ -192,6 +258,7 @@ impl ApaceDomPainter<'_, '_> {
                     && old.transform == transform
                     && old.scroll == scroll
                     && old.text_version == text_version
+                    && old.paint_background == node.paint_background()
             });
             if !same {
                 if !style
@@ -219,6 +286,7 @@ impl ApaceDomPainter<'_, '_> {
                     transform,
                     scroll,
                     text_version,
+                    paint_background: node.paint_background(),
                 };
                 if *index == stamps.len() {
                     stamps.push(stamp);
@@ -382,6 +450,7 @@ impl ElementCx<'_, '_> {
         let stored = lists.entries.entry(key).or_insert_with(|| Entry {
             context,
             nodes: Vec::new(),
+            visible: None,
             version: 0,
             roots: 0,
             list: None,
@@ -410,12 +479,16 @@ impl ElementCx<'_, '_> {
         let delta = if changed {
             None
         } else {
-            self.translation(stored.context, context, &stored.nodes)
+            self.translation(stored.context, context, &stored.nodes, stored.visible)
         };
         if delta.is_none() {
             changed = true;
             stored.context = context;
             stored.list = List::record(self, ids, &context);
+            stored.visible = stored
+                .list
+                .as_ref()
+                .and_then(|_| self.visible_band(context, &stored.nodes));
         }
         let Some(list) = &stored.list else {
             return false;

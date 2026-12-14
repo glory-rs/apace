@@ -308,6 +308,9 @@ impl DocumentMutator<'_> {
         // A top/height edit must not reconstruct all descendant text contexts.
         // A hint edit changes its presentation layout only; matching selectors
         // can still change the real editor's styles through ordinary damage.
+        // A class or inline style mutation only changes selector inputs.
+        // Keep the existing boxes until Stylo classifies the actual change.
+        let rounded = self.doc.nodes.rounded_root;
         let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
         if node_is_in_document {
             self.doc.snapshot_node_for_attribute(node_id, &name.local);
@@ -425,6 +428,7 @@ impl DocumentMutator<'_> {
         if *attr == local_name!("style") {
             element.flush_style_attribute(&self.doc.guard, &self.doc.url.url_extra_data());
             node.set_restyle_hint(RestyleHint::RESTYLE_STYLE_ATTRIBUTE);
+            self.doc.nodes.rounded_root = rounded;
             return;
         }
 
@@ -436,6 +440,9 @@ impl DocumentMutator<'_> {
         // If node if not in the document, then don't apply any special behaviours
         // and simply set the attribute value
         if !node.flags.is_in_document() {
+            if *attr == local_name!("class") {
+                self.doc.nodes.rounded_root = rounded;
+            }
             self.doc.sync_placeholder_state(node_id);
             if matches!(name.local.as_ref(), "name" | "form" | "type") {
                 self.doc.reconcile_radio(node_id);
@@ -470,10 +477,16 @@ impl DocumentMutator<'_> {
         if matches!(name.local.as_ref(), "name" | "form" | "type" | "checked") {
             self.doc.reconcile_radio(node_id);
         }
+        if *attr == local_name!("class") {
+            self.doc.nodes.rounded_root = rounded;
+        }
         self.doc.sync_placeholder_state(node_id);
     }
 
     pub fn clear_attribute(&mut self, node_id: NodeId, name: QualName) {
+        // A class or inline style mutation only changes selector inputs.
+        // Keep the existing boxes until Stylo classifies the actual change.
+        let rounded = self.doc.nodes.rounded_root;
         let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
         if node_is_in_document {
             self.doc.snapshot_node_for_attribute(node_id, &name.local);
@@ -605,6 +618,9 @@ impl DocumentMutator<'_> {
         }
         if matches!(name.local.as_ref(), "name" | "form" | "type") {
             self.doc.reconcile_radio(node_id);
+        }
+        if matches!(name.local, local_name!("class") | local_name!("style")) {
+            self.doc.nodes.rounded_root = rounded;
         }
         self.doc.sync_placeholder_state(node_id);
     }
