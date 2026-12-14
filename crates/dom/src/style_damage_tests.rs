@@ -384,6 +384,10 @@ fn paint_epoch_tracks_writes_across_idle_resolves() {
         Some(true)
     );
     assert_ne!(version, doc.tree().paint_epoch());
+    doc.mutate()
+        .create_element(qual_name!("section", html), vec![]);
+    doc.mutate().create_element(qual_name!("p", html), vec![]);
+    assert!(doc.has_static_paint_sources());
     let version = doc.tree().paint_epoch();
     doc.mutate()
         .create_element(qual_name!("canvas", html), vec![]);

@@ -440,6 +440,9 @@ impl DocumentMutator<'_> {
         // If node if not in the document, then don't apply any special behaviours
         // and simply set the attribute value
         if !node.flags.is_in_document() {
+            if *attr == local_name!("class") {
+                self.doc.nodes.rounded_root = rounded;
+            }
             self.doc.sync_placeholder_state(node_id);
             if matches!(name.local.as_ref(), "name" | "form" | "type") {
                 self.doc.reconcile_radio(node_id);

@@ -452,7 +452,6 @@ impl<Rend: WindowRenderer> View<Rend> {
     }
 
     pub fn suspend(&mut self) {
-        self.idle_paint = IdlePaint::default();
         self.waker = None;
         self.frame_profile.clear();
         self.paint_cache.clear();
