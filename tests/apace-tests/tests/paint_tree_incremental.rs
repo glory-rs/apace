@@ -303,8 +303,18 @@ fn hoisted_position_is_memoised_per_generation() {
     assert_eq!(doc.tree().geometry_generation(), generation);
     assert!(entry(&doc));
 
-    // Layout ran: the cache is stale until next use.
+    // A resolve may reuse layout or finish pending work. The cached offset
+    // must remain valid exactly while its geometry generation is current.
     doc.resolve(0.0);
+    assert_eq!(entry(&doc), doc.tree().geometry_generation() == generation);
+    let _ = doc.hit(50.0, 20.0);
+    assert!(entry(&doc));
+
+    // Force layout to run: the cache is stale until next use.
+    let generation = doc.tree().geometry_generation();
+    doc.set_viewport(Viewport::new(300, 400, 1.0, ColorScheme::Light));
+    doc.resolve(0.0);
+    assert_ne!(doc.tree().geometry_generation(), generation);
     assert!(!entry(&doc));
     let _ = doc.hit(50.0, 20.0);
     assert!(entry(&doc));

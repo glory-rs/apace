@@ -26,6 +26,26 @@ macro_rules! tag_and_attr {
     };
 }
 
+// Keep display-dependent table attributes independent of the HTML tag:
+// any element can become a CSS table cell or column.
+fn layout_attribute(tag: &LocalName, attr: &LocalName) -> bool {
+    match *attr {
+        local_name!("start") | local_name!("reversed") => *tag == local_name!("ol"),
+        local_name!("rows") | local_name!("cols") => *tag == local_name!("textarea"),
+        local_name!("srcdoc") => *tag == local_name!("iframe"),
+        local_name!("type")
+        | local_name!("value")
+        | local_name!("checked")
+        | local_name!("width")
+        | local_name!("height")
+        | local_name!("colspan")
+        | local_name!("rowspan")
+        | local_name!("src")
+        | local_name!("span") => true,
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum AppendTextErr {
     /// The node is not a text node
@@ -756,27 +776,9 @@ impl DocumentMutator<'_> {
         // Attributes that box construction or layout read directly. Any other attribute only
         // reaches layout through the cascade, so its damage comes from the computed-style diff.
         // Inline SVG is rendered from its serialized source, so every SVG attribute counts.
-        let is_svg = node
-            .element_data()
-            .is_some_and(|element| element.name.ns == markup5ever::ns!(svg));
-        let read_by_layout = is_svg
-            || matches!(
-                *attr,
-                local_name!("type")
-                    | local_name!("value")
-                    | local_name!("checked")
-                    | local_name!("width")
-                    | local_name!("height")
-                    | local_name!("colspan")
-                    | local_name!("rowspan")
-                    | local_name!("rows")
-                    | local_name!("cols")
-                    | local_name!("start")
-                    | local_name!("reversed")
-                    | local_name!("src")
-                    | local_name!("srcdoc")
-                    | local_name!("span")
-            );
+        let read_by_layout = node.element_data().is_some_and(|el| {
+            el.name.ns == markup5ever::ns!(svg) || layout_attribute(&el.name.local, attr)
+        });
         #[cfg(feature = "custom-widget")]
         let read_by_layout = read_by_layout
             || node.element_data().is_some_and(|element| {
@@ -940,6 +942,7 @@ impl DocumentMutator<'_> {
         // would remove both the old and the newly-inserted entries from the
         // parent's child list, and anchor indices would be computed against a
         // child list that still contains the moved nodes.
+        let mut previous = smallvec::SmallVec::<[(NodeId, bool); 2]>::new();
         for child_id in child_ids.iter().copied() {
             let child = &self.doc.nodes[child_id];
             if child.parent.is_some()
@@ -955,16 +958,42 @@ impl DocumentMutator<'_> {
                 continue;
             };
 
-            let old_parent = &mut self.doc.nodes[old_parent_id];
-            old_parent.insert_damage(ALL_DAMAGE);
-            let index = old_parent.index_of_child(child_id).unwrap_or(0);
-            old_parent.children.retain(|id| *id != child_id);
+            previous.push((old_parent_id, child_was_in_doc));
+        }
 
-            if child_was_in_doc {
-                self.restyle_for_child_list_change(old_parent_id, index..index);
+        // Reverse edges are already detached. Compact each former sibling
+        // list once, then invalidate from the first gap and the trailing edge.
+        previous.sort_unstable_by_key(|(id, _)| id.as_u64());
+        for group in previous.chunk_by(|a, b| a.0 == b.0) {
+            let old = group[0].0;
+            self.doc.nodes[old].insert_damage(ALL_DAMAGE);
+            let mut siblings = mem::take(&mut self.doc.nodes[old].children);
+            let mut first = None;
+            let mut kept = 0;
+            siblings.retain(|id| {
+                if self.doc.nodes[*id].parent == Some(old) {
+                    kept += 1;
+                    true
+                } else {
+                    first.get_or_insert(kept);
+                    false
+                }
+            });
+            self.doc.nodes[old].children = siblings;
+            if group.iter().any(|(_, live)| *live) {
+                let start = first.unwrap_or(0);
+                self.restyle_for_child_list_change(old, start..start);
+                if group.len() > 1
+                    && start < kept
+                    && self.doc.nodes[old]
+                        .selector_flags()
+                        .get()
+                        .contains(ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR)
+                {
+                    self.restyle_for_child_list_change(old, kept..kept);
+                }
             }
-
-            self.maybe_record_node(old_parent_id);
+            self.maybe_record_node(old);
         }
 
         let new_parent = &mut self.doc.nodes[parent_id];
@@ -2802,6 +2831,49 @@ mod test {
             },
             |m, ids| m.set_attribute(ids[1], qual_name!("style"), "font-size: 40px"),
         );
+    }
+
+    #[test]
+    fn disjoint_batch_moves_restyle_both_edges_and_keep_anchor_order() {
+        check_incremental_restyle(
+            "div { height: 10px; width: 50px } div:first-child { height: 20px } div:last-child { width: 200px } div:nth-child(2) { color: red } .marker { width: 83px }",
+            |m| {
+                let ids = parent_with_children(m, 8);
+                m.set_attribute(ids[1], qual_name!("class"), "marker");
+                ids
+            },
+            |m, ids| {
+                m.insert_nodes_before(ids[4], &[ids[8], ids[1], ids[6]]);
+                assert_eq!(
+                    m.child_ids(ids[0]).as_slice(),
+                    &[
+                        ids[2], ids[3], ids[8], ids[1], ids[6], ids[4], ids[5], ids[7]
+                    ]
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn direct_layout_attributes_follow_the_reader() {
+        use crate::local_name;
+        for (tag, attribute) in [
+            ("ol", "start"),
+            ("ol", "reversed"),
+            ("textarea", "rows"),
+            ("textarea", "cols"),
+            ("iframe", "srcdoc"),
+        ] {
+            assert!(super::layout_attribute(&tag.into(), &attribute.into()));
+            assert!(!super::layout_attribute(
+                &local_name!("div"),
+                &attribute.into()
+            ));
+        }
+        assert!(super::layout_attribute(
+            &local_name!("div"),
+            &local_name!("colspan")
+        ));
     }
 
     #[test]
