@@ -806,7 +806,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                                 cx.draw_svg(scene);
                                 #[cfg(feature = "custom-widget")]
                                 cx.draw_custom_widget(scene);
-                                cx.draw_sub_document(scene, sink);
+                                cx.draw_sub_document(scene);
                                 cx.draw_input(scene);
                                 cx.draw_text_input_text(scene, content_position);
                                 cx.draw_inline_layout(scene, content_position);
@@ -1684,30 +1684,34 @@ impl ElementCx<'_, '_> {
         }
     }
 
-    fn draw_sub_document<S: PaintScene>(&self, scene: &mut S, sink: Option<crate::GroupSink<S>>) {
-        if let Some(sub_doc) = self.element.sub_doc_data().map(|doc| doc.inner()) {
-            let scale = self.scale;
-            let width = self.frame.content_box.width() as u32;
-            let height = self.frame.content_box.height() as u32;
-
-            // TODO: Support arbitrary transforms of subdocuments
-            let translation = self.transform.translation();
-            let initial_x = translation.x + self.frame.content_box.origin().x;
-            let initial_y = translation.y + self.frame.content_box.origin().y;
-            // let transform = self.transform.then_translate(Vec2 { x, y });
-
-            let painter = ApaceDomPainter::new(
-                &sub_doc,
-                scale,
-                width,
-                height,
-                initial_x,
-                initial_y,
-                self.custom_widget_scenes,
-                self.cache,
-            );
-            painter.paint_scene(scene, sink);
+    fn draw_sub_document<S: PaintScene>(&self, scene: &mut S) {
+        let Some(sub_doc) = self.element.sub_doc_data().map(|doc| doc.inner()) else {
+            return;
+        };
+        let bounds = self.frame.content_box;
+        if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
+            return;
         }
+        // The child paints in its own device pixels. Keep its culling and
+        // scrolling local and compose the parent transform only on replay.
+        let painter = ApaceDomPainter::new(
+            &sub_doc,
+            self.scale,
+            bounds.width().ceil() as u32,
+            bounds.height().ceil() as u32,
+            0.0,
+            0.0,
+            self.custom_widget_scenes,
+            self.cache,
+        );
+        let mut child = Scene::new();
+        painter.paint_scene(&mut child, None);
+        scene.push_clip_layer(Fill::NonZero, self.transform, &bounds);
+        scene.append_scene(
+            child,
+            self.transform * Affine::translate(bounds.origin().to_vec2()),
+        );
+        scene.pop_layer();
     }
 
     fn stroke_devtools(&self, scene: &mut impl PaintScene) {

@@ -1815,6 +1815,35 @@ impl Node {
             .or_else(|| self.layout_parent.get())
     }
 
+    /// Map child viewport CSS pixels to parent page CSS pixels.
+    pub(crate) fn subdocument_to_page(&self, scale: f64) -> Affine {
+        let layout = self.final_layout();
+        let mut matrix = Affine::translate((
+            (layout.border.left + layout.padding.left) as f64,
+            (layout.border.top + layout.padding.top) as f64,
+        ));
+        let mut current = self;
+        let mut offset = kurbo::Vec2::ZERO;
+        loop {
+            let loc = current.final_layout().location;
+            let scroll = current.scroll_offset();
+            if let Some(t) = current.transform().as_deref() {
+                matrix = Affine::scale(1.0 / scale) * *t * Affine::scale(scale) * matrix;
+            }
+            // Paint applies scroll with then_translate in device axes.
+            offset -= kurbo::Vec2::new(scroll.x, scroll.y);
+            matrix = Affine::translate((loc.x as f64, loc.y as f64)) * matrix;
+            if current.flags.is_top_layer() {
+                let viewport = current.tree().viewport_scroll();
+                return matrix.then_translate(offset + kurbo::Vec2::new(viewport.x, viewport.y));
+            }
+            let Some(parent) = current.containing_block() else {
+                return matrix.then_translate(offset);
+            };
+            current = current.with(parent);
+        }
+    }
+
     /// Computes the Document-relative coordinates of the `Node`
     pub fn absolute_position(&self, x: f32, y: f32) -> crate::util::Point<f32> {
         let x = x + self.final_layout().location.x - self.scroll_offset().x as f32;

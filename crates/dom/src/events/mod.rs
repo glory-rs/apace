@@ -18,20 +18,37 @@ use wheel::handle_wheel;
 use crate::BaseDocument;
 use crate::util::Point;
 
+#[derive(Clone, Copy)]
+enum EventOrigin {
+    Document(kurbo::Affine),
+    Widget(Point<f32>),
+}
+
 fn adjust_coords_for_subdocument(
     coords: &mut PointerCoords,
-    offset: Point<f32>,
+    offset: EventOrigin,
     viewport_scroll: Point<f64>,
 ) {
-    coords.page_x -= offset.x - viewport_scroll.x as f32;
-    coords.page_y -= offset.y - viewport_scroll.y as f32;
-    coords.client_x -= offset.x;
-    coords.client_y -= offset.y;
+    let EventOrigin::Document(offset) = offset else {
+        let EventOrigin::Widget(pos) = offset else {
+            unreachable!()
+        };
+        coords.page_x -= pos.x;
+        coords.page_y -= pos.y;
+        coords.client_x -= pos.x;
+        coords.client_y -= pos.y;
+        return;
+    };
+    let local = offset * kurbo::Point::new(coords.page_x as f64, coords.page_y as f64);
+    coords.client_x = local.x as f32;
+    coords.client_y = local.y as f32;
+    coords.page_x = (local.x + viewport_scroll.x) as f32;
+    coords.page_y = (local.y + viewport_scroll.y) as f32;
 }
 
 fn map_dom_event_to_ui_event(
     event: &mut DomEvent,
-    node_offset: Point<f32>,
+    node_offset: EventOrigin,
     viewport_scroll: Point<f64>,
 ) -> Option<UiEvent> {
     // TODO: eliminate clone
@@ -118,7 +135,18 @@ pub(crate) fn handle_dom_event<F: FnMut(DomEvent)>(
 
     let target_node_id = event.target;
     let node = &mut doc.nodes[target_node_id];
-    let pos = node.absolute_position(0.0, 0.0);
+    let pos = if node
+        .element_data()
+        .and_then(|el| el.sub_doc_data())
+        .is_some()
+    {
+        EventOrigin::Document(
+            node.subdocument_to_page(doc.viewport.scale() as f64)
+                .inverse(),
+        )
+    } else {
+        EventOrigin::Widget(node.absolute_position(0.0, 0.0))
+    };
 
     // Whether this event can move the caret/selection (or change the text) of a text input,
     // in which case we need to update the input's scroll offset afterwards.
@@ -324,4 +352,46 @@ pub(crate) fn handle_dom_event<F: FnMut(DomEvent)>(
             doc.clamp_text_input_scroll(focus_id);
         }
     }
+}
+
+#[test]
+fn transformed_subdocument_inverts_device_scale_and_adds_child_scroll_once() {
+    use apace_traits::shell::Viewport;
+
+    use crate::{DocumentConfig, UserAgentStylesheet, qual_name};
+    let mut doc = BaseDocument::new(DocumentConfig {
+        viewport: Some(Viewport::new(800, 600, 1.25, Default::default())),
+        ..Default::default()
+    });
+    doc.add_user_agent_stylesheet(UserAgentStylesheet::parse("html,body{display:block;margin:0}body{transform-origin:0 0;transform:translate(80px,40px)}div{display:block;width:100px;height:80px;transform-origin:0 0;transform:rotate(90deg) scale(2,0.5)}"));
+    let root = doc.root_node().id;
+    let mut m = doc.mutate();
+    let html = m.create_element(qual_name!("html", html), vec![]);
+    let body = m.create_element(qual_name!("body", html), vec![]);
+    let frame = m.create_element(qual_name!("div", html), vec![]);
+    m.append_children(root, &[html]);
+    m.append_children(html, &[body]);
+    m.append_children(body, &[frame]);
+    drop(m);
+    doc.resolve(0.);
+    let transform = doc.get_node(frame).unwrap().subdocument_to_page(1.25);
+    let mut coords = PointerCoords {
+        page_x: 76.,
+        page_y: 60.,
+        screen_x: 100.,
+        screen_y: 120.,
+        client_x: 0.,
+        client_y: 0.,
+    };
+    adjust_coords_for_subdocument(
+        &mut coords,
+        EventOrigin::Document(transform.inverse()),
+        Point { x: 2.5, y: 3.5 },
+    );
+    assert!(
+        (coords.client_x - 10.).abs() < 0.01 && (coords.client_y - 8.).abs() < 0.01,
+        "{coords:?} {transform:?}"
+    );
+    assert!((coords.page_x - 12.5).abs() < 0.01 && (coords.page_y - 11.5).abs() < 0.01);
+    assert_eq!(coords.screen_x, 100.);
 }
