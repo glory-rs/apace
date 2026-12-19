@@ -29,15 +29,15 @@ fn adjust_coords_for_subdocument(
     offset: EventOrigin,
     viewport_scroll: Point<f64>,
 ) {
-    let EventOrigin::Document(offset) = offset else {
-        let EventOrigin::Widget(pos) = offset else {
-            unreachable!()
-        };
-        coords.page_x -= pos.x;
-        coords.page_y -= pos.y;
-        coords.client_x -= pos.x;
-        coords.client_y -= pos.y;
-        return;
+    let offset = match offset {
+        EventOrigin::Document(transform) => transform,
+        EventOrigin::Widget(pos) => {
+            coords.page_x -= pos.x;
+            coords.page_y -= pos.y;
+            coords.client_x -= pos.x;
+            coords.client_y -= pos.y;
+            return;
+        }
     };
     let local = offset * kurbo::Point::new(coords.page_x as f64, coords.page_y as f64);
     coords.client_x = local.x as f32;

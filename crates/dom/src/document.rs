@@ -4470,3 +4470,33 @@ mod font_face_override_tests {
         );
     }
 }
+
+#[test]
+fn deep_move_retires_external_owners_without_recursing_or_losing_internal_edges() {
+    use crate::qual_name;
+    let mut doc = BaseDocument::new(Default::default());
+    let ids: Vec<_> = {
+        let mut m = doc.mutate();
+        (0..12000)
+            .map(|_| m.create_element(qual_name!("div", html), vec![]))
+            .collect()
+    };
+    // Build the fixture directly to isolate the retirement walk from style
+    // resolution and the unrelated cost of validating each ancestor on append.
+    for pair in ids.windows(2) {
+        let (parent, child) = (pair[0], pair[1]);
+        doc.nodes[parent].children.push(child);
+        doc.nodes[child].parent = Some(parent);
+        doc.nodes[child].layout_parent.set(Some(parent));
+    }
+    let leaf = *ids.last().unwrap();
+    doc.nodes[leaf].oof_containing_block.set(Some(ids[0]));
+    doc.nodes[ids[0]].hoisted_children.get_mut().push(leaf);
+    doc.retire_moved_layout_references(ids[1]);
+    assert_eq!(doc.nodes[ids[1]].layout_parent.get(), None);
+    assert_eq!(doc.nodes[leaf].oof_containing_block.get(), None);
+    assert!(doc.nodes[ids[0]].hoisted_children.borrow().is_empty());
+    for pair in ids[1..].windows(2) {
+        assert_eq!(doc.nodes[pair[1]].layout_parent.get(), Some(pair[0]));
+    }
+}
