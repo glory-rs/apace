@@ -16,57 +16,49 @@ use style::values::generics::text::{GenericTextDecorationInset, GenericTextDecor
 use crate::color::{Color, ToColorColor as _};
 use crate::{FONT_EMBOLDEN_ENABLED, SELECTION_COLOR};
 
-/// Draw the backgrounds of inline elements (e.g. `<span style="background: ...">`).
-///
-/// Each glyph run carries the node id of the innermost inline element it belongs to
-/// (via its brush). We look up that node's `background-color` and, if non-transparent,
-/// fill a rectangle covering the run's advance and its font's ascent/descent so that the
-/// background sits behind the text.
-///
-/// The inline root's own background is painted separately (as a normal block box), so
-/// runs belonging to the root are skipped to avoid drawing it twice.
-pub(crate) fn draw_inline_backgrounds<'a>(
+/// Foreground text and inline background masks must use identical glyph geometry.
+pub(crate) fn draw_glyph_run(
     scene: &mut impl PaintScene,
-    lines: impl Iterator<Item = Line<'a, TextBrush>>,
-    doc: &BaseDocument,
+    glyph_run: &parley::GlyphRun<'_, TextBrush>,
     transform: Affine,
-    inline_root_id: NodeId,
+    scale: f64,
+    fill_color: Color,
 ) {
-    for line in lines {
-        for item in line.items() {
-            let PositionedLayoutItem::GlyphRun(glyph_run) = item else {
-                continue;
-            };
+    let run = glyph_run.run();
+    let font = run.font();
+    let font_size = run.font_size();
+    let synthesis = run.synthesis();
+    let glyph_xform = synthesis
+        .skew()
+        .map(|angle| Affine::skew(-angle.to_radians().tan() as f64, 0.0));
 
-            let node_id = glyph_run.style().brush.id;
-            if node_id == inline_root_id {
-                continue;
-            }
+    let embolden = if FONT_EMBOLDEN_ENABLED {
+        let fs = font_size as f64 / scale;
+        kurbo::Vec2::new((0.015125 * fs).min(0.3), (0.0121 * fs).min(0.3))
+    } else {
+        kurbo::Vec2::default()
+    };
 
-            let Some(styles) = doc.get_node(node_id).and_then(|node| node.primary_styles()) else {
-                continue;
-            };
-
-            let current_color = styles.clone_color();
-            let bg_color = styles
-                .get_background()
-                .background_color
-                .resolve_to_absolute(&current_color)
-                .as_srgb_color();
-            if bg_color == Color::TRANSPARENT {
-                continue;
-            }
-
-            let metrics = glyph_run.run().font_metrics();
-            let x = glyph_run.offset() as f64;
-            let w = glyph_run.advance() as f64;
-            let baseline = glyph_run.baseline() as f64;
-            let y0 = baseline - metrics.ascent as f64;
-            let y1 = baseline + metrics.descent as f64;
-            let rect = Rect::new(x, y0, x + w, y1);
-
-            scene.fill(Fill::NonZero, transform, bg_color, None, &rect);
-        }
+    let normalized_coords: &[i16] = bytemuck::cast_slice(run.normalized_coords());
+    // Color glyphs can paint opaque even with a transparent brush.
+    if font_size > 0.0 && fill_color.components[3] > 0.0 {
+        scene.draw_glyphs(
+            font,
+            font_size,
+            !FONT_EMBOLDEN_ENABLED, // hint
+            normalized_coords,
+            embolden,
+            Fill::NonZero,
+            &anyrender::Paint::from(fill_color),
+            1.0, // alpha
+            transform,
+            glyph_xform,
+            glyph_run.positioned_glyphs().map(|glyph| anyrender::Glyph {
+                id: glyph.id as _,
+                x: glyph.x,
+                y: glyph.y,
+            }),
+        );
     }
 }
 
@@ -623,11 +615,6 @@ pub(crate) fn stroke_text<'a>(
                 let font_size = run.font_size();
                 let metrics = run.font_metrics();
                 let style = glyph_run.style();
-                let synthesis = run.synthesis();
-                let glyph_xform = synthesis
-                    .skew()
-                    .map(|angle| Affine::skew(-angle.to_radians().tan() as f64, 0.0));
-
                 let css_font_size = font_size as f64 / scale;
 
                 // Reconcile the stack with this run's ancestor path. Build the path
@@ -659,34 +646,7 @@ pub(crate) fn stroke_text<'a>(
                 let fill_color = brush_override
                     .unwrap_or_else(|| stack.last().map(|e| e.fill_color).unwrap_or(Color::BLACK));
 
-                let embolden = if FONT_EMBOLDEN_ENABLED {
-                    let fs = font_size as f64 / scale;
-                    kurbo::Vec2::new((0.015125 * fs).min(0.3), (0.0121 * fs).min(0.3))
-                } else {
-                    kurbo::Vec2::default()
-                };
-
-                let normalized_coords: &[i16] = bytemuck::cast_slice(run.normalized_coords());
-                // Color glyphs can paint opaque even with a transparent brush.
-                if font_size > 0.0 && fill_color.components[3] > 0.0 {
-                    scene.draw_glyphs(
-                        font,
-                        font_size,
-                        !FONT_EMBOLDEN_ENABLED, // hint
-                        normalized_coords,
-                        embolden,
-                        Fill::NonZero,
-                        &anyrender::Paint::from(fill_color),
-                        1.0, // alpha
-                        transform,
-                        glyph_xform,
-                        glyph_run.positioned_glyphs().map(|glyph| anyrender::Glyph {
-                            id: glyph.id as _,
-                            x: glyph.x,
-                            y: glyph.y,
-                        }),
-                    );
-                }
+                draw_glyph_run(scene, &glyph_run, transform, scale, fill_color);
 
                 // Accumulate this run's contribution to each decorating box on its ancestor
                 // path. The decoration is drawn once per box after the whole line has been
