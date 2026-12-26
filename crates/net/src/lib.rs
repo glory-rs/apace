@@ -170,6 +170,9 @@ async fn cancellable<T, E>(
 pub struct Provider {
     client: Client,
     waker: Arc<dyn NetWaker>,
+    // One private token per provider plus one clone per pending document fetch.
+    // Dropping a task also retires its clone, even before its first poll.
+    pending_documents: Arc<()>,
     per_host_limits: HostLimits,
     #[cfg(feature = "cache")]
     cache_manager: CACacheManager,
@@ -211,6 +214,7 @@ impl Provider {
         Self {
             client,
             waker,
+            pending_documents: Arc::new(()),
             per_host_limits: Limits::new(32, 256),
             #[cfg(feature = "cache")]
             cache_manager,
@@ -219,11 +223,14 @@ impl Provider {
     pub fn shared(waker: Option<Arc<dyn NetWaker>>) -> Arc<dyn NetProvider> {
         Arc::new(Self::new(waker))
     }
+    /// Whether all document requests have finished delivering their results.
     pub fn is_empty(&self) -> bool {
-        Arc::strong_count(&self.waker) == 1
+        self.count() == 0
     }
+    /// Pending [`NetProvider::fetch`] calls, including handlers awaiting capacity.
+    /// Direct async and callback requests do not participate in document wakes.
     pub fn count(&self) -> usize {
-        Arc::strong_count(&self.waker) - 1
+        Arc::strong_count(&self.pending_documents) - 1
     }
 
     #[cfg(feature = "cache")]
@@ -350,6 +357,7 @@ impl NetProvider for Provider {
     fn fetch(&self, doc_id: usize, request: Request, mut handler: Box<dyn NetHandler>) {
         let url = request.url.to_string();
         let waker = self.waker.clone();
+        let pending = self.pending_documents.clone();
         let signal = request.signal.clone();
         let fetch = self.start(request);
         spawn(async move {
@@ -369,6 +377,8 @@ impl NetProvider for Provider {
                 }
                 Err(error) => handler.error(url, error.to_string()),
             }
+            // A host may check for idle synchronously inside its final wake.
+            drop(pending);
             waker.wake(doc_id);
         });
     }
@@ -627,6 +637,39 @@ mod tests {
     }
 
     #[test]
+    fn pending_requests_are_local_to_the_provider_and_retired_on_task_drop() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let waker = Arc::new(DummyNetWaker);
+        let first = Provider::new(Some(waker.clone()));
+        let second = Provider::new(Some(waker));
+        assert_eq!(first.count(), 0);
+        let (tx, mut rx) = tokio::sync::oneshot::channel();
+        {
+            // Enter without driving the runtime, so the fetch cannot complete.
+            let _guard = runtime.enter();
+            first.fetch(
+                42,
+                Request::get("data:text/plain,unused".parse().unwrap()),
+                Box::new(Handler {
+                    tx,
+                    completed: Arc::new(AtomicBool::new(false)),
+                }),
+            );
+        }
+        assert_eq!(first.count(), 1);
+        assert!(second.is_empty());
+        drop(runtime);
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+        assert!(first.is_empty());
+    }
+
+    #[test]
     fn document_fetch_waits_for_preparation_and_can_abort_while_waiting() {
         use apace_traits::net::{AbortController, NetReady};
         use tokio::sync::oneshot;
@@ -667,7 +710,12 @@ mod tests {
                 let (release, gate) = oneshot::channel();
                 let (result, mut completion) = oneshot::channel();
                 let (tx, mut wakes) = tokio::sync::mpsc::unbounded_channel();
-                let provider = Provider::new(Some(Arc::new(move |id| tx.send(id).unwrap())));
+                let provider = Arc::new_cyclic(|weak: &std::sync::Weak<Provider>| {
+                    let weak = weak.clone();
+                    Provider::new(Some(Arc::new(move |id| {
+                        tx.send((id, weak.upgrade().unwrap().count())).unwrap();
+                    })))
+                });
                 provider.fetch(
                     42,
                     request,
@@ -681,6 +729,7 @@ mod tests {
                 waiting
                     .await
                     .expect("fetch must call prepare before delivery");
+                assert_eq!(provider.count(), 1);
                 assert!(matches!(
                     completion.try_recv(),
                     Err(oneshot::error::TryRecvError::Empty)
@@ -699,7 +748,8 @@ mod tests {
                     .expect("cancellation must interrupt preparation")
                     .unwrap();
                 assert_eq!(delivered, expected);
-                assert_eq!(wakes.try_recv().unwrap(), 42);
+                assert_eq!(wakes.try_recv().unwrap(), (42, 0));
+                assert!(provider.is_empty());
                 assert!(wakes.try_recv().is_err());
             }
         });
