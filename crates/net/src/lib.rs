@@ -147,10 +147,11 @@ where
     tokio::spawn(fut);
 }
 
-async fn cancellable<T>(
+async fn cancellable<T, E>(
     signal: Option<AbortSignal>,
-    fetch: impl Future<Output = Result<T, ProviderError>>,
-) -> Result<T, ProviderError> {
+    fetch: impl Future<Output = Result<T, E>>,
+    on_abort: impl Fn() -> E,
+) -> Result<T, E> {
     let Some(signal) = signal else {
         return fetch.await;
     };
@@ -158,7 +159,7 @@ async fn cancellable<T>(
     let mut fetch = pin!(fetch);
     std::future::poll_fn(|cx| {
         if cancelled.as_mut().poll(cx).is_ready() {
-            Poll::Ready(Err(ProviderError::Abort))
+            Poll::Ready(Err(on_abort()))
         } else {
             fetch.as_mut().poll(cx)
         }
@@ -330,7 +331,7 @@ impl Provider {
             let url = request.url.to_string();
             let signal = request.signal.take();
             let fetch = Self::fetch_inner(client, request, per_host_limits);
-            let result = cancellable(signal, fetch).await;
+            let result = cancellable(signal, fetch, || ProviderError::Abort).await;
 
             #[cfg(feature = "tracing")]
             match &result {
@@ -357,19 +358,30 @@ impl Provider {
 }
 
 impl NetProvider for Provider {
-    fn fetch(&self, doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
+    fn fetch(&self, doc_id: usize, request: Request, mut handler: Box<dyn NetHandler>) {
         let url = request.url.to_string();
         let waker = self.waker.clone();
-        self.fetch_with_callback(
-            request,
-            Box::new(move |result| {
-                match result {
-                    Ok((response_url, bytes)) => handler.bytes(response_url, bytes),
-                    Err(error) => handler.error(url, error.to_string()),
+        let signal = request.signal.clone();
+        let fetch = self.start(request);
+        spawn(async move {
+            match fetch.await {
+                Ok((response_url, bytes)) => {
+                    // Document capacity can become available after transport has finished.
+                    let ready = cancellable(
+                        signal,
+                        async { handler.prepare(&response_url, &bytes).await },
+                        || ProviderError::Abort.to_string(),
+                    )
+                    .await;
+                    match ready {
+                        Ok(()) => handler.bytes(response_url, bytes),
+                        Err(error) => handler.error(response_url, error),
+                    }
                 }
-                waker.wake(doc_id);
-            }),
-        );
+                Err(error) => handler.error(url, error.to_string()),
+            }
+            waker.wake(doc_id);
+        });
     }
 }
 
@@ -545,10 +557,14 @@ mod tests {
         let mut requests = Vec::new();
         for _ in 0..4 {
             // Two stalled reads and two queued requests, with no transport wake.
-            let mut fetch = Box::pin(cancellable(Some(controller.signal.clone()), async {
-                let _permit = slots.acquire().await.unwrap();
-                std::future::pending::<Result<(), ProviderError>>().await
-            }));
+            let mut fetch = Box::pin(cancellable(
+                Some(controller.signal.clone()),
+                async {
+                    let _permit = slots.acquire().await.unwrap();
+                    std::future::pending::<Result<(), ProviderError>>().await
+                },
+                || ProviderError::Abort,
+            ));
             let notified = Arc::new(Notified::default());
             let waker = Waker::from(notified.clone());
             assert!(
@@ -611,6 +627,85 @@ mod tests {
                 }),
             );
             assert_eq!(rx.await.unwrap().unwrap_err(), "request aborted");
+        });
+    }
+
+    #[test]
+    fn document_fetch_waits_for_preparation_and_can_abort_while_waiting() {
+        use apace_traits::net::{AbortController, NetReady};
+        use tokio::sync::oneshot;
+
+        struct GatedHandler {
+            started: Option<oneshot::Sender<()>>,
+            gate: oneshot::Receiver<Result<(), String>>,
+            result: oneshot::Sender<Result<Bytes, String>>,
+        }
+
+        impl NetHandler for GatedHandler {
+            fn prepare<'a>(&'a mut self, url: &'a str, bytes: &'a Bytes) -> NetReady<'a> {
+                assert_eq!(url, "data:text/plain,hello");
+                assert_eq!(bytes, "hello");
+                self.started.take().unwrap().send(()).unwrap();
+                Box::pin(async { (&mut self.gate).await.unwrap() })
+            }
+
+            fn bytes(self: Box<Self>, _url: String, bytes: Bytes) {
+                self.result.send(Ok(bytes)).unwrap();
+            }
+
+            fn error(self: Box<Self>, _url: String, error: String) {
+                self.result.send(Err(error)).unwrap();
+            }
+        }
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for decision in [Some(Ok(())), Some(Err("over budget".to_owned())), None] {
+                let controller = AbortController::default();
+                let request = Request::get("data:text/plain,hello".parse().unwrap())
+                    .signal(controller.signal.clone());
+                let (started, waiting) = oneshot::channel();
+                let (release, gate) = oneshot::channel();
+                let (result, mut completion) = oneshot::channel();
+                let (tx, mut wakes) = tokio::sync::mpsc::unbounded_channel();
+                let provider = Provider::new(Some(Arc::new(move |id| tx.send(id).unwrap())));
+                provider.fetch(
+                    42,
+                    request,
+                    Box::new(GatedHandler {
+                        started: Some(started),
+                        gate,
+                        result,
+                    }),
+                );
+
+                waiting
+                    .await
+                    .expect("fetch must call prepare before delivery");
+                assert!(matches!(
+                    completion.try_recv(),
+                    Err(oneshot::error::TryRecvError::Empty)
+                ));
+                assert!(wakes.try_recv().is_err());
+
+                let expected = if let Some(verdict) = decision {
+                    release.send(verdict.clone()).unwrap();
+                    verdict.map(|_| Bytes::from_static(b"hello"))
+                } else {
+                    controller.abort();
+                    Err("request aborted".to_owned())
+                };
+                let delivered = tokio::time::timeout(std::time::Duration::from_secs(5), completion)
+                    .await
+                    .expect("cancellation must interrupt preparation")
+                    .unwrap();
+                assert_eq!(delivered, expected);
+                assert_eq!(wakes.try_recv().unwrap(), 42);
+                assert!(wakes.try_recv().is_err());
+            }
         });
     }
 
