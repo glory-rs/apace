@@ -118,6 +118,23 @@ impl<'a> ImageLayerStyles<'a> {
     }
 }
 
+/// A visual fragment can contain several runs due to font fallback or bidi shaping.
+struct InlineFragment<'a> {
+    id: NodeId,
+    line: usize,
+    bounds: Rect,
+    runs: smallvec::SmallVec<[parley::GlyphRun<'a, TextBrush>; 1]>,
+}
+
+/// The positioning area of a sliced inline is its fragments joined end to end.
+#[derive(Default)]
+struct InlineStrip {
+    width: f64,
+    ascent: f64,
+    descent: f64,
+    consumed: f64,
+}
+
 impl ElementCx<'_, '_> {
     /// Parley positions each inline run in device pixels relative to the inline root.
     /// The root itself already has a box background.
@@ -127,7 +144,11 @@ impl ElementCx<'_, '_> {
         lines: impl Iterator<Item = parley::Line<'a, TextBrush>>,
         transform: Affine,
     ) {
-        for line in lines {
+        use style::computed_values::{box_decoration_break, direction};
+
+        let mut fragments: Vec<InlineFragment<'a>> = Vec::new();
+        let mut strips = std::collections::HashMap::<NodeId, InlineStrip>::new();
+        for (line_index, line) in lines.enumerate() {
             for item in line.items() {
                 let parley::PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
@@ -171,20 +192,71 @@ impl ElementCx<'_, '_> {
                     continue;
                 }
 
-                // Inline nodes don't own a block layout. Give the layer painter this
-                // fragment's dimensions, but keep the original glyph positions for its mask.
-                let mut layout = takia::Layout::new();
-                layout.size.width = (width / self.scale) as f32;
-                layout.size.height = (height / self.scale) as f32;
-                let fragment = self.context.element_cx(
-                    node,
-                    layout,
-                    transform * Affine::translate((x, y)),
-                    None,
-                );
-                fragment.draw_background_layers(scene, |scene| {
-                    crate::text::draw_glyph_run(scene, &run, transform, self.scale, Color::BLACK);
-                });
+                let bounds = Rect::new(x, y, x + width, y + height);
+                if *styles.get_box_decoration_break() == box_decoration_break::T::Slice {
+                    let strip = strips.entry(id).or_default();
+                    strip.width += width;
+                    strip.ascent = strip.ascent.max(f64::from(metrics.ascent));
+                    strip.descent = strip.descent.max(f64::from(metrics.descent));
+                }
+                if let Some(last) = fragments.last_mut()
+                    && last.id == id
+                    && last.line == line_index
+                    && (last.bounds.x1 - x).abs() < 0.01
+                {
+                    last.bounds = last.bounds.union(bounds);
+                    last.runs.push(run);
+                } else {
+                    fragments.push(InlineFragment {
+                        id,
+                        line: line_index,
+                        bounds,
+                        runs: smallvec::smallvec![run],
+                    });
+                }
+            }
+        }
+
+        for fragment in fragments {
+            let node = &self.context.dom.as_ref().tree()[fragment.id];
+            let bounds = fragment.bounds;
+            let mut area = bounds;
+            if let Some(strip) = strips.get_mut(&fragment.id) {
+                let rtl = node
+                    .primary_styles()
+                    .is_some_and(|s| s.clone_direction() == direction::T::Rtl);
+                let offset = if rtl {
+                    strip.width - strip.consumed - bounds.width()
+                } else {
+                    strip.consumed
+                };
+                strip.consumed += bounds.width();
+                let x = bounds.x0 - offset;
+                let y = f64::from(fragment.runs[0].baseline()) - strip.ascent;
+                area = Rect::new(x, y, x + strip.width, y + strip.ascent + strip.descent);
+            }
+
+            // Position every layer against the joined strip. Only this line's slice
+            // is visible, including when some layers use a non-text clip.
+            let mut layout = takia::Layout::new();
+            layout.size.width = (area.width() / self.scale) as f32;
+            layout.size.height = (area.height() / self.scale) as f32;
+            let cx = self.context.element_cx(
+                node,
+                layout,
+                transform * Affine::translate((area.x0, area.y0)),
+                None,
+            );
+            if area != bounds {
+                scene.push_clip_layer(Fill::NonZero, transform, &bounds);
+            }
+            cx.draw_background_layers(scene, |scene| {
+                for run in &fragment.runs {
+                    crate::text::draw_glyph_run(scene, run, transform, self.scale, Color::BLACK);
+                }
+            });
+            if area != bounds {
+                scene.pop_layer();
             }
         }
     }
