@@ -1,5 +1,5 @@
 use anyrender::PaintScene;
-use apace_dom::node::{ImageData, ImageResourceData, SpecialElementData};
+use apace_dom::node::{ImageData, ImageResourceData, SpecialElementData, TextBrush};
 use apace_dom::{CopyStyleGetters, NodeId};
 use kurbo::{self, Affine, BezPath, Point, Rect, Shape, Size, Vec2};
 use peniko::{self, BlendMode, Compose, Fill, Mix};
@@ -119,7 +119,88 @@ impl<'a> ImageLayerStyles<'a> {
 }
 
 impl ElementCx<'_, '_> {
+    /// Parley positions each inline run in device pixels relative to the inline root.
+    /// The root itself already has a box background.
+    pub(super) fn draw_inline_backgrounds<'a>(
+        &self,
+        scene: &mut impl PaintScene,
+        lines: impl Iterator<Item = parley::Line<'a, TextBrush>>,
+        transform: Affine,
+    ) {
+        for line in lines {
+            for item in line.items() {
+                let parley::PositionedLayoutItem::GlyphRun(run) = item else {
+                    continue;
+                };
+                let id = run.style().brush.id;
+                if id == self.node.id {
+                    continue;
+                }
+                let Some(node) = self.context.dom.get_node(id) else {
+                    continue;
+                };
+                let Some(styles) = node.primary_styles() else {
+                    continue;
+                };
+                let bg = styles.get_background();
+                let clip_text = bg.background_clip.0.contains(&StyloBackgroundClip::Text);
+                let color = bg
+                    .background_color
+                    .resolve_to_absolute(&styles.clone_color())
+                    .as_srgb_color();
+                if !clip_text && color == Color::TRANSPARENT {
+                    continue;
+                }
+
+                let metrics = run.run().font_metrics();
+                let x = run.offset() as f64;
+                let y = f64::from(run.baseline()) - f64::from(metrics.ascent);
+                let width = run.advance() as f64;
+                let height = f64::from(metrics.ascent) + f64::from(metrics.descent);
+                if !clip_text {
+                    scene.fill(
+                        Fill::NonZero,
+                        transform,
+                        color,
+                        None,
+                        &Rect::new(x, y, x + width, y + height),
+                    );
+                    continue;
+                }
+                if node.element_data().is_none() {
+                    continue;
+                }
+
+                // Inline nodes don't own a block layout. Give the layer painter this
+                // fragment's dimensions, but keep the original glyph positions for its mask.
+                let mut layout = takia::Layout::new();
+                layout.size.width = (width / self.scale) as f32;
+                layout.size.height = (height / self.scale) as f32;
+                let fragment = self.context.element_cx(
+                    node,
+                    layout,
+                    transform * Affine::translate((x, y)),
+                    None,
+                );
+                fragment.draw_background_layers(scene, |scene| {
+                    crate::text::draw_glyph_run(scene, &run, transform, self.scale, Color::BLACK);
+                });
+            }
+        }
+    }
+
     pub(super) fn draw_background(&self, scene: &mut impl PaintScene) {
+        self.draw_background_layers(scene, |scene| {
+            self.context
+                .draw_text_mask(scene, self.node.id, self.transform, true);
+        });
+    }
+
+    fn draw_background_layers<S: PaintScene>(
+        &self,
+        scene: &mut S,
+        draw_text_mask: impl Fn(&mut S),
+    ) {
         let bg_styles = &self.style.get_background();
         let image_data = &self.element.background_images;
         let layer_count = bg_styles.background_image.0.len();
@@ -142,7 +223,7 @@ impl ElementCx<'_, '_> {
             let layer = ImageLayerStyles::from_background(bg_styles, image_data, idx);
             if layer.text_clip != text_run {
                 if text_run {
-                    self.end_text_clip_group(scene);
+                    self.end_text_clip_group(scene, &draw_text_mask);
                 } else {
                     self.begin_text_clip_group(scene);
                 }
@@ -168,7 +249,7 @@ impl ElementCx<'_, '_> {
             );
         }
         if text_run {
-            self.end_text_clip_group(scene);
+            self.end_text_clip_group(scene, &draw_text_mask);
         }
     }
 
@@ -188,18 +269,20 @@ impl ElementCx<'_, '_> {
 
     /// Ends the group started by [`begin_text_clip_group`](Self::begin_text_clip_group):
     /// draws the text mask in a `DestIn` layer, then pops both layers.
-    fn end_text_clip_group(&self, scene: &mut impl PaintScene) {
+    fn end_text_clip_group<S: PaintScene>(&self, scene: &mut S, draw_text_mask: &impl Fn(&mut S)) {
         scene.push_layer(
             Fill::NonZero,
             BlendMode::new(Mix::Normal, Compose::DestIn),
             1.0,
             self.transform,
-            &self.frame.border_box_path(),
+            // The outer group already clips the background. Cover its fractional
+            // edges fully here: applying the same antialiased clip again leaves
+            // a sliver of unmasked color between adjacent inline runs.
+            &self.frame.border_box.inflate(1.0, 1.0),
             None,
             None,
         );
-        self.context
-            .draw_text_mask(scene, self.node.id, self.transform, true);
+        draw_text_mask(scene);
         scene.pop_layer();
         scene.pop_layer();
     }
