@@ -286,18 +286,7 @@ impl Provider {
     ) -> Result<(String, Bytes), ProviderError> {
         let _permit = per_host_limits.acquire(request.url.host_str()).await?;
 
-        let mut req = client
-            .request(request.method, request.url)
-            .headers(request.headers)
-            .header("User-Agent", USER_AGENT);
-
-        if let Some(content_type) = request.content_type.as_ref() {
-            req = req.header("Content-Type", content_type);
-        }
-
-        let req = req
-            .apply_body(request.body, request.content_type.as_deref())
-            .await;
+        let req = build_request(client, request).await?;
         let response = req.send().await?;
         let status = response.status();
         let final_url = response.url().to_string();
@@ -448,42 +437,49 @@ impl From<reqwest_middleware::Error> for ProviderError {
     }
 }
 
-trait ReqwestExt {
-    async fn apply_body(self, body: Body, content_type: Option<&str>) -> Self;
-}
-impl ReqwestExt for RequestBuilder {
-    async fn apply_body(self, body: Body, content_type: Option<&str>) -> Self {
-        match body {
-            Body::Bytes(bytes) => self.body(bytes),
-            Body::Form(form_data) => match content_type {
-                Some("application/x-www-form-urlencoded") => self.form(&form_data),
-                #[cfg(feature = "multipart")]
-                Some("multipart/form-data") => {
-                    use apace_traits::net::{Entry, EntryValue};
-                    let mut form_data = form_data;
-                    let mut form = reqwest::multipart::Form::new();
-                    for Entry { name, value } in form_data.0.drain(..) {
-                        form = match value {
-                            EntryValue::String(value) => form.text(name, value),
-                            EntryValue::File(path_buf) => form
-                                .file(name, path_buf)
-                                .await
-                                .expect("Couldn't read form file from disk"),
-                            EntryValue::EmptyFile => form.part(
-                                name,
-                                reqwest::multipart::Part::bytes(&[])
-                                    .mime_str("application/octet-stream")
-                                    .unwrap(),
-                            ),
-                        };
-                    }
-                    self.multipart(form)
-                }
-                _ => self,
-            },
-            Body::Empty => self,
+async fn build_request(client: Client, request: Request) -> Result<RequestBuilder, ProviderError> {
+    let builder = |headers| {
+        client
+            .request(request.method, request.url)
+            .headers(headers)
+            .header("User-Agent", USER_AGENT)
+    };
+
+    let content_type = request.content_type.as_deref();
+    #[cfg(feature = "multipart")]
+    if content_type == Some("multipart/form-data")
+        && let Body::Form(form_data) = request.body
+    {
+        use apace_traits::net::{Entry, EntryValue};
+
+        let mut form = reqwest::multipart::Form::new();
+        for Entry { name, value } in form_data.0 {
+            form = match value {
+                EntryValue::String(value) => form.text(name, value),
+                EntryValue::File(path) => form.file(name, path).await?,
+                EntryValue::EmptyFile => form.part(
+                    name,
+                    reqwest::multipart::Part::bytes(&[]).mime_str("application/octet-stream")?,
+                ),
+            };
         }
+        // Only reqwest knows the generated boundary. Let it supply the entire header.
+        let mut headers = request.headers;
+        headers.remove(reqwest::header::CONTENT_TYPE);
+        return Ok(builder(headers).multipart(form));
     }
+
+    let mut req = builder(request.headers);
+    if let Some(content_type) = content_type {
+        req = req.header("Content-Type", content_type);
+    }
+    Ok(match request.body {
+        Body::Bytes(bytes) => req.body(bytes),
+        Body::Form(form_data) if content_type == Some("application/x-www-form-urlencoded") => {
+            req.form(&form_data)
+        }
+        Body::Form(_) | Body::Empty => req,
+    })
 }
 
 struct DummyNetWaker;
@@ -765,6 +761,71 @@ mod tests {
             limits.active.available_permits(),
             PER_HOST_MAX_CONCURRENT + 1
         );
+    }
+
+    #[cfg(feature = "multipart")]
+    fn upload_request(value: apace_traits::net::EntryValue) -> Request {
+        use apace_traits::net::{Entry, FormData, Method};
+
+        let mut request = Request::get("http://127.0.0.1/upload".parse().unwrap());
+        request.method = Method::POST;
+        request.content_type = Some("multipart/form-data".into());
+        request.body = Body::Form(FormData(vec![Entry {
+            name: "upload".into(),
+            value,
+        }]));
+        request
+    }
+
+    #[cfg(feature = "multipart")]
+    #[test]
+    fn missing_upload_file_completes_with_an_error_and_wakes_the_document() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let missing = std::env::current_exe().unwrap().join("missing-upload");
+            let request = upload_request(apace_traits::net::EntryValue::File(missing));
+            let completed = Arc::new(AtomicBool::new(false));
+            let observed = completed.clone();
+            let (wake, mut wakes) = tokio::sync::mpsc::unbounded_channel();
+            let provider = Provider::new(Some(Arc::new(move |id| {
+                assert!(observed.load(Ordering::SeqCst));
+                wake.send(id).unwrap();
+            })));
+            assert!(matches!(
+                provider.fetch_async(request.clone()).await,
+                Err(ProviderError::Io(_))
+            ));
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            provider.fetch(42, request, Box::new(Handler { tx, completed }));
+            let error = rx.await.unwrap().unwrap_err();
+            assert!(error.starts_with("io error:"), "{error}");
+            assert_eq!(wakes.try_recv().unwrap(), 42);
+            assert!(wakes.try_recv().is_err());
+        });
+    }
+
+    #[cfg(feature = "multipart")]
+    #[test]
+    fn multipart_content_type_has_one_value_with_a_boundary() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let request = upload_request(apace_traits::net::EntryValue::EmptyFile);
+            let request = build_request(Provider::new(None).client, request)
+                .await
+                .unwrap()
+                .build()
+                .unwrap();
+            let values = request.headers().get_all(reqwest::header::CONTENT_TYPE);
+            assert_eq!(values.iter().count(), 1);
+            let value = values.iter().next().unwrap().to_str().unwrap();
+            assert!(value.starts_with("multipart/form-data; boundary="));
+        });
     }
 
     #[test]
