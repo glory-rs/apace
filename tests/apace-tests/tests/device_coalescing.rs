@@ -109,3 +109,47 @@ fn color_scheme_change_recascades_styles() {
     // Layout is unaffected.
     assert_eq!(used_width(&doc, "#static"), 100.0);
 }
+
+#[test]
+fn fractional_scale_keeps_borders_and_shared_edges_on_device_pixels() {
+    let mut doc = HtmlDocument::from_html(
+        r#"<!doctype html><style>
+          body { margin: 0; display: flex; padding: 0.35px }
+          div { box-sizing: border-box; width: 40.3px; height: 23.5px;
+                border: 1px solid; border-radius: 6px }
+        </style><div id="a"></div><div id="b"></div>"#,
+        DocumentConfig {
+            viewport: Some(Viewport::new(800, 600, 1.0, ColorScheme::Light)),
+            html_parser_provider: Some(Arc::new(HtmlProvider) as _),
+            ..Default::default()
+        },
+    );
+    doc.resolve(0.0);
+    for (dpi, zoom) in [(1.5, 1.0), (1.0, 1.25), (2.625, 1.0), (1.0, 1.0)] {
+        doc.viewport_mut().set_hidpi_scale(dpi);
+        doc.zoom_to(zoom);
+        doc.resolve(0.0);
+        let scale = dpi * zoom;
+        let layout = |selector| {
+            *doc.get_node(doc.query_selector(selector).unwrap().unwrap())
+                .unwrap()
+                .final_layout()
+        };
+        let a = layout("#a");
+        let b = layout("#b");
+        for edge in [
+            a.border.left,
+            a.border.right,
+            a.border.top,
+            a.border.bottom,
+            b.border.left,
+        ] {
+            assert!(
+                (edge * scale - scale.floor()).abs() < 0.001,
+                "{scale}: {edge}"
+            );
+        }
+        assert!((a.location.x + a.size.width - b.location.x).abs() < 0.001);
+        assert!((b.location.x * scale - (b.location.x * scale).round()).abs() < 0.001);
+    }
+}

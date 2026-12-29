@@ -892,12 +892,39 @@ impl takia::LayoutGridContainer for LayoutPassState<'_> {
     }
 }
 
+// The rounding pass works in device pixels. Keep both the cached layout
+// and the final layout in CSS pixels so hit testing and paint agree.
+fn scale_layout(mut layout: Layout, factor: f32) -> Layout {
+    if factor == 1.0 {
+        return layout;
+    }
+    let scale = |v: f32| v * factor;
+    layout.location = layout.location.map(scale);
+    layout.size = layout.size.map(scale);
+    layout.scrollbar_size = layout.scrollbar_size.map(scale);
+    layout.padding = layout.padding.map(scale);
+    layout.border = layout.border.map(scale);
+    let overflow = layout.scrollable_overflow_rect;
+    layout.scrollable_overflow_rect =
+        takia::ScrollableOverflow::new(overflow.rect().map(scale), overflow.is_reversed());
+    // Margins do not participate in rounding and pass through unchanged.
+    layout
+}
+
 impl RoundTree for LayoutPassState<'_> {
     fn get_unrounded_layout(&self, node_id: NodeId) -> Layout {
-        *self.node_from_id(node_id).unrounded_layout()
+        let scale = self.viewport.scale();
+        let mut layout = scale_layout(*self.node_from_id(node_id).unrounded_layout(), scale);
+        if scale != 1.0 {
+            // Restore the integral device widths before snapping inner edges.
+            // Conversion through Stylo app units can leave a small residue.
+            layout.border = layout.border.map(f32::round);
+        }
+        layout
     }
 
     fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
+        let layout = &scale_layout(*layout, self.viewport.scale().recip());
         // Rounding visits clean descendants too. Preserve their paint versions.
         if self.node_from_id(node_id).final_layout() != layout {
             *self.node_from_id_mut(node_id).final_layout_mut() = *layout;

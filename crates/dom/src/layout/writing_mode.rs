@@ -227,10 +227,12 @@ impl LayoutPassState<'_> {
     /// which it replaces: rounding is applied to cumulative physical positions so that adjacent
     /// boxes never gain gaps or overlaps.
     pub(crate) fn physicalise_and_round_layout(&mut self, root: NodeId) {
+        // Match the device-pixel coordinates supplied by RoundTree.
         let viewport = self.stylist.device().au_viewport_size();
+        let scale = self.viewport.scale();
         let viewport = Size {
-            width: viewport.width.to_f32_px(),
-            height: viewport.height.to_f32_px(),
+            width: viewport.width.to_f32_px() * scale,
+            height: viewport.height.to_f32_px() * scale,
         };
         let root_wm = self.layout_wm_of(dom_node_id(root));
         self.physicalise_and_round_inner(root, root_wm, viewport, Point::ZERO, Point::ZERO);

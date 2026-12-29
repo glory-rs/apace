@@ -49,8 +49,8 @@ fn nested_frame_pixels_and_click_agree_at_fractional_dpi() {
     {
         let mut middle = outer.subdoc_mut(a).unwrap().inner_mut();
         let mut leaf = middle.subdoc_mut(b).unwrap().inner_mut();
-        // 65 CSS pixels at 1.25x occupy 81.25 device pixels.
-        assert_eq!(leaf.viewport().window_size, (80, 82));
+        // The content edges at 28 and 93 CSS px snap to 35 and 116 device px.
+        assert_eq!(leaf.viewport().window_size, (80, 81));
         assert_eq!(leaf.query_selector("#hit:checked").unwrap(), None);
         leaf.set_viewport_scroll(Point { x: 0., y: 16. });
     }
