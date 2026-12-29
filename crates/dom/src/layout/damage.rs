@@ -430,7 +430,10 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
     };
 
     let text_shaping_needs_recollect = || {
-        if old.clone_direction() != new.clone_direction()
+        // Anonymous inline roots use their block container's overflow marker.
+        if old.get_text().text_overflow != new.get_text().text_overflow
+            || old.get_box().overflow_x != new.get_box().overflow_x
+            || old.clone_direction() != new.clone_direction()
             || old.clone_unicode_bidi() != new.clone_unicode_bidi()
             // nowrap <-> normal changes wrapping without changing whitespace
             // collapse. The Parley layout retains its collected wrap mode, so

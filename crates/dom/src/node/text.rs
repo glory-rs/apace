@@ -21,8 +21,18 @@ impl TextBrush {
     }
 }
 
+/// The marker is shaped separately so ellipsizing does not modify line
+/// breaking, the source text, selection offsets or the scrollable extent.
+#[derive(Clone)]
+pub struct OverflowMarker {
+    pub owner: NodeId,
+    pub width: f32,
+    pub layout: parley::Layout<TextBrush>,
+}
+
 #[derive(Clone, Default)]
 pub struct TextLayout {
+    pub overflow_marker: Option<Box<OverflowMarker>>,
     pub text: String,
     pub content_widths: Option<ContentWidths>,
     pub layout: parley::layout::Layout<TextBrush>,

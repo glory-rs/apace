@@ -251,8 +251,15 @@ impl ElementCx<'_, '_> {
                 scene.push_clip_layer(Fill::NonZero, transform, &bounds);
             }
             cx.draw_background_layers(scene, |scene| {
+                let cut = self.cuts.as_ref().and_then(|cuts| cuts.line(fragment.line));
+                if let Some(cut) = cut {
+                    scene.push_clip_layer(Fill::NonZero, transform, &cut.clip());
+                }
                 for run in &fragment.runs {
                     crate::text::draw_glyph_run(scene, run, transform, self.scale, Color::BLACK);
+                }
+                if cut.is_some() {
+                    scene.pop_layer();
                 }
             });
             if area != bounds {
