@@ -2,6 +2,7 @@
 use apace_stylo_takia::CopyStyleGetters;
 use apace_traits::node_id::NodeId;
 use style::values::computed::Overflow;
+use style::values::generics::box_::{BlockEllipsis, MaxLinesKeyword};
 use style::values::specified::box_::DisplayInside;
 use style::values::specified::text::TextOverflowSide;
 
@@ -9,6 +10,43 @@ use crate::node::{OverflowMarker, TextBrush};
 use crate::{BaseDocument, stylo_to_parley};
 
 impl BaseDocument {
+    /// Intersect a line count with the lines fitting the definite content
+    /// height for auto clamping. Keep at least the first line.
+    pub(super) fn clamped_lines(
+        &self,
+        id: NodeId,
+        layout: &parley::Layout<TextBrush>,
+        count: usize,
+        height: Option<f32>,
+    ) -> Option<usize> {
+        let style = self.nodes[id].primary_styles()?;
+        let clamp = &style.get_box().line_clamp;
+        if clamp.max_lines.is_none()
+            || clamp.webkit_legacy
+            || !matches!(
+                style.clone_display().inside(),
+                DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell
+            )
+        {
+            return None;
+        }
+        let mut limit = clamp
+            .max_lines
+            .lines_value()
+            .map_or(count, |n| n.0 as usize);
+        if matches!(clamp.max_lines.kw, MaxLinesKeyword::Auto)
+            && let Some(height) = height
+        {
+            let fit = layout
+                .lines()
+                .take(limit)
+                .take_while(|line| line.metrics().block_max_coord <= height + 0.01)
+                .count();
+            limit = limit.min(fit.max(1));
+        }
+        (limit < count).then_some(limit)
+    }
+
     pub(super) fn overflow_marker(
         &mut self,
         id: NodeId,
@@ -21,7 +59,7 @@ impl BaseDocument {
         } else {
             id
         };
-        let styles = self.nodes[owner].primary_styles()?;
+        let styles = self.nodes[owner].primary_styles()?.clone();
         // Text in an anonymous flex/grid item is not a line of its parent.
         if styles.get_box().overflow_x == Overflow::Visible
             || !matches!(
@@ -55,10 +93,41 @@ impl BaseDocument {
             return None;
         }
 
+        self.shape_marker(owner, layout, width, text, &styles, false)
+    }
+
+    pub(super) fn block_ellipsis(
+        &mut self,
+        id: NodeId,
+        layout: &parley::Layout<TextBrush>,
+        width: f32,
+    ) -> Option<Box<OverflowMarker>> {
+        let styles = self.nodes[id].primary_styles()?.clone();
+        let text = match &styles.get_box().line_clamp.block_ellipsis {
+            BlockEllipsis::NoEllipsis => return None,
+            BlockEllipsis::Ellipsis => "…",
+            BlockEllipsis::String(value) => value.as_ref(),
+        };
+        self.shape_marker(id, layout, width, text, &styles, true)
+    }
+
+    fn shape_marker(
+        &mut self,
+        owner: NodeId,
+        layout: &parley::Layout<TextBrush>,
+        width: f32,
+        text: &str,
+        styles: &style::properties::ComputedValues,
+        block: bool,
+    ) -> Option<Box<OverflowMarker>> {
         // A custom marker occupies one line. Treat forced breaks like a
         // segment break under normal white-space, even in a preformatted block.
-        let mut style = stylo_to_parley::style(owner, &styles);
-        style.white_space_collapse = parley::WhiteSpaceCollapse::Collapse;
+        let mut style = stylo_to_parley::style(owner, styles);
+        style.white_space_collapse = if block {
+            parley::WhiteSpaceCollapse::Preserve
+        } else {
+            parley::WhiteSpaceCollapse::Collapse
+        };
         let mut fonts = self.font_ctx.lock().unwrap();
         let mut builder =
             self.layout_ctx
@@ -69,7 +138,14 @@ impl BaseDocument {
             parley::BaseDirection::Ltr
         });
         const BREAKS: [char; 5] = ['\u{000b}', '\u{0085}', '\u{2028}', '\u{2029}', '\u{000c}'];
-        if text.contains(BREAKS) {
+        if block && (text.contains(BREAKS) || text.contains(['\r', '\n'])) {
+            builder.push_text(
+                &text
+                    .replace("\r\n", " ")
+                    .replace(['\r', '\n'], " ")
+                    .replace(BREAKS, " "),
+            );
+        } else if text.contains(BREAKS) {
             builder.push_text(&text.replace(BREAKS, "\n"));
         } else {
             builder.push_text(text);
