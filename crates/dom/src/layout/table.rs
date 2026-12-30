@@ -84,6 +84,37 @@ pub struct TableCell {
     style: takia::Style<Atom>,
 }
 
+impl TableCell {
+    fn spans(&self) -> (usize, usize) {
+        let takia::GridPlacement::Span(rows) = self.style.grid_row.end else {
+            unreachable!()
+        };
+        let takia::GridPlacement::Span(cols) = self.style.grid_column.end else {
+            unreachable!()
+        };
+        (usize::from(rows), usize::from(cols))
+    }
+
+    // A definite cell height contributes a minimum to its row. Measure
+    // contents without clipping them to that minimum, then stretch the cell
+    // to the full grid area so the trailing rule cannot cut through it.
+    fn stretch_to_rows(&mut self) {
+        let style = &mut self.style;
+        if style.size.height.tag() == takia::CompactLength::LENGTH_TAG {
+            self.measure_contents = true;
+            let height = style.size.height.value();
+            if style.min_size.height.is_auto()
+                || style.min_size.height.into_raw().tag() == takia::CompactLength::LENGTH_TAG
+                    && style.min_size.height.into_raw().value() < height
+            {
+                style.min_size.height = style_helpers::length(height);
+            }
+            style.size.height = style_helpers::auto();
+            style.max_size.height = style_helpers::auto();
+        }
+    }
+}
+
 // Takia limits the positive half of its grid to 10,000 tracks per axis.
 // Bound both the explicit templates and the placements before converting to
 // its signed line numbers. Cells outside this range have no distinct track.
@@ -438,13 +469,11 @@ pub(crate) fn build_table_context(
             // Rows, columns and their groups own independent borders. Restrict
             // a group's edges to its perimeter; spanning cells have no seams.
             for cell in &cells {
-                let n = &doc.nodes[cell.node_id];
                 let r = usize::from(cell.row);
                 let c = usize::from(cell.column);
-                let end_r = (r + table_span(n.attr(local_name!("rowspan")), MAX_TRACKS - r))
-                    .min(rows.len());
-                let end_c =
-                    (c + table_span(n.attr(local_name!("colspan")), MAX_COLSPAN)).min(num_columns);
+                let (rowspan, colspan) = cell.spans();
+                let end_r = (r + rowspan).min(rows.len());
+                let end_c = (c + colspan).min(num_columns);
                 let mut edge = widths(cell.node_id);
                 has_cell_borders |= edge != takia::Rect::ZERO;
                 let mut group_edge = takia::Rect::ZERO;
@@ -519,6 +548,11 @@ pub(crate) fn build_table_context(
                 && fits_frame(physical_gap.height, frame_widths.top, frame_widths.bottom)
             {
                 if paint.is_some() && !uniform {
+                    for cell in &mut cells {
+                        if cell.spans().0 > 1 {
+                            cell.stretch_to_rows();
+                        }
+                    }
                     collapsed_edges = edges;
                 }
                 first_cell_border = paint;
@@ -724,6 +758,7 @@ fn collect_table_cells(
         | DisplayInside::TableFooterGroup
         | DisplayInside::Contents => {
             let first_row = rows.len();
+            let first_cell = cells.len();
             let children = std::mem::take(&mut doc.nodes[node_id].children);
             for child_id in children.iter().copied() {
                 doc.nodes[child_id]
@@ -744,6 +779,17 @@ fn collect_table_cells(
             }
             doc.nodes[node_id].children = children;
             if display.inside() != DisplayInside::Contents {
+                // Row spans stop at their row group's boundary. Release just
+                // the occupied columns, leaving the column count intact.
+                for cell in &mut cells[first_cell..] {
+                    let (rowspan, colspan) = cell.spans();
+                    let remaining = rows.len().saturating_sub(usize::from(cell.row)).max(1);
+                    if rowspan > remaining {
+                        cell.style.grid_row.end = style_helpers::span(remaining as u16);
+                        let col = usize::from(cell.column);
+                        cursor.free_at[col..col + colspan].fill(rows.len());
+                    }
+                }
                 for row in &mut rows[first_row..] {
                     row.group.get_or_insert(node_id);
                 }
@@ -924,33 +970,18 @@ fn collect_table_cells(
                 }
             }
 
-            // A definite cell height contributes a minimum to its row.
-            // Measure its contents without clipping them to that minimum.
-            // Scroll containers have no automatic content minimum in grid.
-            // A spanning cell also has to stretch to the combined row
-            // heights. Otherwise its trailing rule cuts through the span.
-            let measure_contents = (rowspan > 1
-                || style.overflow.y.is_scroll_container() && !node.children.is_empty())
-                && style.size.height.tag() == takia::CompactLength::LENGTH_TAG;
-            if measure_contents {
-                let height = style.size.height.value();
-                if style.min_size.height.is_auto()
-                    || style.min_size.height.into_raw().tag() == takia::CompactLength::LENGTH_TAG
-                        && style.min_size.height.into_raw().value() < height
-                {
-                    style.min_size.height = style_helpers::length(height);
-                }
-                style.size.height = style_helpers::auto();
-                style.max_size.height = style_helpers::auto();
-            }
             style.size.width = style_helpers::auto();
-            cells.push(TableCell {
-                measure_contents,
+            let mut cell = TableCell {
+                measure_contents: false,
                 node_id,
                 row: row as u16,
                 column: col,
                 style,
-            });
+            };
+            if cell.style.overflow.y.is_scroll_container() && !node.children.is_empty() {
+                cell.stretch_to_rows();
+            }
+            cells.push(cell);
         }
         DisplayInside::Flow
         | DisplayInside::FlowRoot
