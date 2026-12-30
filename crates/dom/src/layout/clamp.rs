@@ -143,6 +143,7 @@ impl LayoutPassState<'_> {
             // positive bottom margin can extend the candidate boundary.
             let mut after = layout.margin.bottom;
             if !independent
+                && !style.is_replaced()
                 && layout.size.height == 0.
                 && layout.margin.top > 0.
                 && after > 0.
