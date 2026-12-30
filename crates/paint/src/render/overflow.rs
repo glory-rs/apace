@@ -143,11 +143,6 @@ impl ElementCx<'_, '_> {
         let end = text.shaping_offset(end);
         let anchor = Cursor::from_byte_index(layout, start, Affinity::Downstream);
         let focus = Cursor::from_byte_index(layout, end, Affinity::Downstream);
-        let mut highlight = |rect: Rect| {
-            if rect.x0 < rect.x1 {
-                scene.fill(Fill::NonZero, transform, SELECTION_COLOR, None, &rect);
-            }
-        };
         let visible = |id| {
             self.context
                 .dom
@@ -157,46 +152,7 @@ impl ElementCx<'_, '_> {
                     styles.get_inherited_box().visibility == super::StyloVisibility::Visible
                 })
         };
-        let mixed_visibility = layout.styles().iter().any(|style| !visible(style.brush.id));
-        Selection::new(anchor, focus).geometry_with(layout, |rect, index| {
-            if index >= text.visible_lines() {
-                return;
-            }
-            let mut rect = Rect::new(rect.x0, rect.y0, rect.x1, rect.y1);
-            if let Some(cut) = self.cuts.as_ref().and_then(|cuts| cuts.line(index)) {
-                let edge = f64::from(cut.edge);
-                if let Some(bounds) = text.replacement_line_bounds(index) {
-                    rect.y0 = f64::from(bounds.start);
-                    rect.y1 = f64::from(bounds.end);
-                }
-                if cut.rtl {
-                    rect.x0 = rect.x0.max(edge);
-                } else {
-                    rect.x1 = rect.x1.min(edge);
-                }
-            }
-            // Parley can return one rectangle spanning multiple styled
-            // runs. A visible descendant may interrupt a hidden ancestor.
-            if !mixed_visibility {
-                highlight(rect);
-            } else if let Some(line) = layout.get(index) {
-                for item in line.items() {
-                    if let PositionedLayoutItem::GlyphRun(run) = item
-                        && visible(run.style().brush.id)
-                    {
-                        let x0 = f64::from(run.offset());
-                        let x1 = x0 + f64::from(run.advance());
-                        highlight(Rect::new(
-                            rect.x0.max(x0),
-                            rect.y0,
-                            rect.x1.min(x1),
-                            rect.y1,
-                        ));
-                    }
-                }
-            }
-        });
-
+        let mut markers = SmallVec::<[(usize, Rect); 1]>::new();
         // Bidi selections may produce several rectangles on one line. Paint
         // the marker just once, and only for a complete selection of its text.
         if let Some(cuts) = &self.cuts {
@@ -238,13 +194,79 @@ impl ElementCx<'_, '_> {
                         m.block_min_coord.min(m.content_block_min_coord)
                             ..m.block_max_coord.max(m.content_block_max_coord)
                     });
-                    highlight(Rect::new(
-                        bounds.start.into(),
-                        vertical.start.into(),
-                        bounds.end.into(),
-                        vertical.end.into(),
+                    markers.push((
+                        index,
+                        Rect::new(
+                            bounds.start.into(),
+                            vertical.start.into(),
+                            bounds.end.into(),
+                            vertical.end.into(),
+                        ),
                     ));
                 }
+            }
+        }
+
+        // Fill adjacent selection and marker coverage once. Painting two
+        // rectangles at a fractional cut leaves an antialiased seam. Do
+        // not bridge gaps between disjoint bidi runs or hidden fragments.
+        let mut highlight = |index: usize, rect: Rect| {
+            if rect.x0 >= rect.x1 {
+                return;
+            }
+            if let Ok(i) = markers.binary_search_by_key(&index, |(line, _)| *line) {
+                let marker = &mut markers[i].1;
+                if rect.y0 == marker.y0
+                    && rect.y1 == marker.y1
+                    && (rect.x1 == marker.x0 || rect.x0 == marker.x1)
+                {
+                    *marker = marker.union(rect);
+                    return;
+                }
+            }
+            scene.fill(Fill::NonZero, transform, SELECTION_COLOR, None, &rect);
+        };
+        let mixed_visibility = layout.styles().iter().any(|style| !visible(style.brush.id));
+        Selection::new(anchor, focus).geometry_with(layout, |rect, index| {
+            if index >= text.visible_lines() {
+                return;
+            }
+            let mut rect = Rect::new(rect.x0, rect.y0, rect.x1, rect.y1);
+            if let Some(cut) = self.cuts.as_ref().and_then(|cuts| cuts.line(index)) {
+                let edge = f64::from(cut.edge);
+                if let Some(bounds) = text.replacement_line_bounds(index) {
+                    rect.y0 = f64::from(bounds.start);
+                    rect.y1 = f64::from(bounds.end);
+                }
+                if cut.rtl {
+                    rect.x0 = rect.x0.max(edge);
+                } else {
+                    rect.x1 = rect.x1.min(edge);
+                }
+            }
+            // Parley can return one rectangle spanning multiple styled
+            // runs. A visible descendant may interrupt a hidden ancestor.
+            if !mixed_visibility {
+                highlight(index, rect);
+            } else if let Some(line) = layout.get(index) {
+                for item in line.items() {
+                    if let PositionedLayoutItem::GlyphRun(run) = item
+                        && visible(run.style().brush.id)
+                    {
+                        let x0 = f64::from(run.offset());
+                        let x1 = x0 + f64::from(run.advance());
+                        highlight(
+                            index,
+                            Rect::new(rect.x0.max(x0), rect.y0, rect.x1.min(x1), rect.y1),
+                        );
+                    }
+                }
+            }
+        });
+
+        for (_, rect) in markers {
+            if rect.x0 < rect.x1 {
+                scene.fill(Fill::NonZero, transform, SELECTION_COLOR, None, &rect);
             }
         }
     }
