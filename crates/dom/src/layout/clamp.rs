@@ -65,7 +65,35 @@ impl LayoutPassState<'_> {
                 return false;
             };
             let scale = text.layout.scale();
-            for (index, line) in text.layout.lines().take(text.content_lines()).enumerate() {
+            // Find the clamp point before balancing the visible prefix. A
+            // taller span can occupy a different line after balancing.
+            let mut natural;
+            let layout = if budget.height.is_finite()
+                && text.layout.inline_boxes().len() == 0
+                && (2..=6).contains(&text.content_lines())
+                && node.primary_styles().is_some_and(|s| {
+                    matches!(
+                        s.get_inherited_text().text_wrap_style,
+                        style::values::specified::text::TextWrapStyle::Balance
+                    )
+                }) {
+                natural = text.layout.clone();
+                let width = text.layout.layout_max_advance();
+                natural.break_all_lines(Some(width));
+                let available = (budget.height - top - bottom - margin.resolve()) * scale;
+                let visible = natural
+                    .lines()
+                    .take(budget.remaining)
+                    .take_while(|l| l.metrics().block_max_coord <= available + 0.01)
+                    .count();
+                // Balancing the retained lines may itself increase their
+                // height. Check the resulting lines against the limit below.
+                super::inline::balance_lines(&mut natural, width, visible);
+                &natural
+            } else {
+                &text.layout
+            };
+            for (index, line) in layout.lines().take(text.content_lines()).enumerate() {
                 if budget.remaining == 0
                     || top + line.metrics().block_max_coord / scale + bottom + margin.resolve()
                         > budget.height + 0.01

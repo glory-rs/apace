@@ -220,6 +220,15 @@ impl TextLayout {
         {
             return Some(cut);
         }
+        // The line breaker leaves hanging space in the shaping runs.
+        // Place the marker against the last non-hanging cluster even if
+        // the balanced line has spare room in its alignment box.
+        let left = m.inline_min_coord + m.offset;
+        let (start, end) = if rtl {
+            (start.max(left + m.hanging_advance - width), end)
+        } else {
+            (start, end.min(left + m.advance - m.hanging_advance + width))
+        };
         cut_edge(&line, rtl, start, end, width).or(Some(TextCut {
             edge: m.inline_min_coord + m.offset,
             glyph_index: 0,
