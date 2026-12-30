@@ -121,6 +121,28 @@ impl BaseDocument {
             damage.insert(RestyleDamage::RELAYOUT);
         }
 
+        // Paint-only changes retain the shaped paragraph. Refresh its
+        // pseudo style as well, since it may inherit e.g. a new text color.
+        if damage == RestyleDamage::REPAINT
+            && let Some(old) = self.nodes[node_id]
+                .element_data()
+                .and_then(|el| el.inline_layout_data.as_deref())
+                .and_then(|text| text.first_line_style.as_ref())
+        {
+            if let Some(first) = super::inline::first_line_style(self, node_id) {
+                damage |= compute_layout_damage(old, &first);
+                if let Some(text) = self.nodes[node_id]
+                    .element_data_mut()
+                    .and_then(|el| el.inline_layout_data.as_deref_mut())
+                {
+                    text.first_line_style = Some(first);
+                }
+            } else {
+                // Retain the old style until layout restores the normal runs.
+                damage.insert(RestyleDamage::RELAYOUT);
+            }
+        }
+
         // Compute damage to propagate to parent
         let mut damage_for_parent = damage; // & RestyleDamage::RELAYOUT;
 

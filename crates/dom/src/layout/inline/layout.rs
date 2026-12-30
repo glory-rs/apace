@@ -19,7 +19,7 @@ use takia::{BlockItemStyle as _, Clear, Float, prelude::TakiaMaxContent};
 use crate::layout::{LayoutPassState, resolve_calc_value};
 use crate::stylo_to_parley;
 
-fn first_line_style(
+pub(in crate::layout) fn first_line_style(
     doc: &crate::BaseDocument,
     id: NodeId,
 ) -> Option<style::servo_arc::Arc<style::properties::ComputedValues>> {
@@ -77,13 +77,16 @@ fn first_line_style(
         {
             break;
         }
-        if parent
-            .layout_children
-            .borrow()
-            .as_ref()
-            .and_then(|ids| ids.first())
-            .copied()
-            != Some(origin.id)
+        if parent.layout_children.borrow().as_ref().and_then(|ids| {
+            ids.iter().copied().find(|&id| {
+                let sibling = &nodes[id];
+                !sibling.flags.is_top_layer()
+                    && !sibling.primary_styles().is_some_and(|s| {
+                        s.clone_position().is_absolutely_positioned()
+                            || s.clone_float().is_floating()
+                    })
+            })
+        }) != Some(origin.id)
         {
             break;
         }
