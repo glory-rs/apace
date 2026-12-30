@@ -40,6 +40,7 @@ fn bidi_pair(mode: UnicodeBidi, dir: Direction) -> (&'static str, &'static str) 
 struct Controls<'a> {
     positions: &'a mut Vec<(usize, usize)>,
     plaintext: bool,
+    rtl: bool,
 }
 
 fn push_controls(builder: &mut TreeBuilder<TextBrush>, controls: &mut Controls<'_>, text: &str) {
@@ -55,6 +56,48 @@ fn push_controls(builder: &mut TreeBuilder<TextBrush>, controls: &mut Controls<'
         controls
             .positions
             .push((offset - controls.positions.len() * 3, offset));
+    }
+}
+
+// Parley resolves a single bidi sequence across forced breaks. Give trailing
+// neutrals the paragraph's end direction so that strong text on the next
+// line cannot reorder punctuation or an isolate on this one.
+fn finish_paragraph(builder: &mut TreeBuilder<TextBrush>, controls: &mut Controls<'_>) {
+    use icu_properties::CodePointMapData;
+    use icu_properties::props::BidiClass as B;
+
+    if controls.plaintext {
+        return;
+    }
+    let classes = CodePointMapData::<B>::new();
+    let mut depth = 0usize;
+    for (i, ch) in builder.text().chars().rev().enumerate() {
+        let rtl = match classes.get(ch) {
+            B::ParagraphSeparator => return,
+            B::PopDirectionalIsolate => {
+                depth += 1;
+                continue;
+            }
+            B::LeftToRightIsolate | B::RightToLeftIsolate | B::FirstStrongIsolate => {
+                if depth == 0 {
+                    return;
+                }
+                depth -= 1;
+                continue;
+            }
+            _ if depth != 0 => continue,
+            B::LeftToRight => false,
+            B::RightToLeft | B::ArabicLetter | B::ArabicNumber => true,
+            _ => continue,
+        };
+        if i > 0 && rtl != controls.rtl {
+            push_controls(
+                builder,
+                controls,
+                if controls.rtl { "\u{200f}" } else { "\u{200e}" },
+            );
+        }
+        return;
     }
 }
 
@@ -127,6 +170,9 @@ pub(crate) fn build_inline_layout_into(
     text_layout.bidi_controls.clear();
     let controls = &mut Controls {
         positions: &mut text_layout.bidi_controls,
+        rtl: root_node_style
+            .as_ref()
+            .is_some_and(|s| s.clone_direction() == Direction::Rtl),
         plaintext: root_node_style
             .as_ref()
             .is_some_and(|s| s.clone_unicode_bidi() == UnicodeBidi::Plaintext),
@@ -341,6 +387,7 @@ pub(crate) fn build_inline_layout_into(
                                     WhiteSpaceCollapse::Preserve,
                                 ),
                             ]);
+                            finish_paragraph(builder, controls);
                             builder.push_text("\n");
                             builder.pop_style_span();
                             text_transformer.word_break(builder);
@@ -422,13 +469,10 @@ pub(crate) fn build_inline_layout_into(
 
                 let text =
                     text_transformer.transform(&data.content, parent_text_transform, builder);
-                if !controls.plaintext {
+                if !controls.plaintext && !text.contains('\n') {
                     builder.push_text(text);
                     return;
                 }
-                // Parley has one base level per layout. Start a fresh first-strong
-                // isolate after forced breaks. A paragraph separator terminates
-                // the isolate. Keep generated controls out of DOM offsets.
                 let mode = node
                     .parent
                     .and_then(|id| nodes[id].primary_styles())
@@ -439,6 +483,26 @@ pub(crate) fn build_inline_layout_into(
                     })
                     .unwrap_or(WhiteSpaceCollapse::Collapse);
                 let preserve = !matches!(mode, WhiteSpaceCollapse::Collapse);
+                if !controls.plaintext {
+                    if !preserve {
+                        builder.push_text(text);
+                        return;
+                    }
+                    for part in text.split_inclusive('\n') {
+                        if let Some(prefix) = part.strip_suffix('\n') {
+                            if !prefix.is_empty() {
+                                builder.push_text(prefix);
+                            }
+                            finish_paragraph(builder, controls);
+                            builder.push_text("\n");
+                        } else {
+                            builder.push_text(part);
+                        }
+                    }
+                    return;
+                }
+                // Plaintext uses a fresh first-strong isolate after forced breaks.
+                // A paragraph separator terminates the preceding isolate.
                 for part in text.split_inclusive(|ch| preserve && ch == '\n') {
                     let mut part = part;
                     if builder.text().ends_with('\n') {
