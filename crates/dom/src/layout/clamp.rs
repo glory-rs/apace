@@ -11,6 +11,14 @@ use takia::{
 use super::{LayoutPassState, resolve_calc_value};
 use crate::{NodeId, dom_node_id};
 
+// A fieldset establishes an independent formatting context. Its legend
+// and anonymous content box do not expose their lines to either a clamp
+// on the fieldset itself or a clamp further up the tree.
+pub(super) fn is_fieldset(node: &crate::node::Node) -> bool {
+    node.data
+        .is_element_with_tag_name(&markup5ever::local_name!("fieldset"))
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Target {
     pub owner: NodeId,
@@ -32,7 +40,11 @@ impl Budget {
     pub(super) fn new(node: &crate::node::Node) -> Option<Self> {
         let styles = node.primary_styles()?;
         let clamp = &styles.get_box().line_clamp;
-        if clamp.max_lines.is_none() || clamp.webkit_legacy || styles.is_multicol() {
+        if clamp.max_lines.is_none()
+            || clamp.webkit_legacy
+            || styles.is_multicol()
+            || is_fieldset(node)
+        {
             return None;
         }
         Some(Budget {
@@ -145,6 +157,7 @@ impl LayoutPassState<'_> {
                 continue;
             }
             let independent = !style.is_block()
+                || is_fieldset(item)
                 || style.overflow().x.is_scroll_container()
                 || style.overflow().y.is_scroll_container();
             let offset = top + layout.location.y;

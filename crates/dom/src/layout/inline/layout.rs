@@ -1837,9 +1837,9 @@ impl LayoutPassState<'_> {
             // end even when every line fits and no ellipsis is inserted.
             if is_bfc_root
                 && clamp.is_none()
-                && !self.nodes[node_id]
-                    .primary_styles()
-                    .is_some_and(|style| super::overflow::has_line_clamp(&style))
+                && !self.nodes[node_id].primary_styles().is_some_and(|style| {
+                    super::overflow::has_line_clamp(&self.nodes[node_id], &style)
+                })
             {
                 height = height.max(float_height_contribution * scale)
             };
