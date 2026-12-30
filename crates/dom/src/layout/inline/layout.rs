@@ -123,6 +123,7 @@ pub(in crate::layout) fn balance_lines(
     width: f32,
     count: usize,
     marker_width: f32,
+    mut suffix: Option<(&str, &mut parley::Layout<crate::node::TextBrush>)>,
 ) -> Option<f32> {
     if !(2..=6).contains(&count)
         || !width.is_finite()
@@ -147,19 +148,42 @@ pub(in crate::layout) fn balance_lines(
         let mid = (low + high) * 0.5;
         // Only probe the visible prefix. A clamped paragraph can have
         // arbitrarily many more lines after it.
-        let mut probe = layout.break_lines();
+        // Words moved off ::first-line lose its spacing and font. Choose
+        // the break in the styled run, then measure the remainder with
+        // the paragraph style, without reshaping at every trial width.
+        let (candidate, first) = if let Some((text, plain)) = suffix.as_mut() {
+            let mut probe = layout.break_lines();
+            probe.state_mut().set_layout_max_advance(mid);
+            probe.state_mut().set_line_max_advance(mid);
+            probe.break_next();
+            probe.finish();
+            let line = layout.get(0)?;
+            if line.break_reason() == parley::BreakReason::Emergency {
+                low = mid;
+                continue;
+            }
+            let chars = text[..line.text_range().end].chars().count() as u32;
+            (&mut **plain, Some(chars))
+        } else {
+            (&mut *layout, None)
+        };
+        let mut probe = candidate.break_lines();
         probe.state_mut().set_layout_max_advance(mid);
-        for _ in 0..count {
+        if let Some(chars) = first {
+            probe.state_mut().set_line_max_advance(mid);
+            probe.break_next_with_length(chars);
+        }
+        for _ in usize::from(first.is_some())..count {
             probe.state_mut().set_line_max_advance(mid);
             if probe.break_next().is_none() {
                 break;
             }
         }
         probe.finish();
-        if !layout
+        if !candidate
             .lines()
             .any(|l| l.break_reason() == parley::BreakReason::Emergency)
-            && layout.get(count - 1).is_some_and(|l| {
+            && candidate.get(count - 1).is_some_and(|l| {
                 // Balance only the retained text. The final line must
                 // leave room for its marker in the same candidate width.
                 let m = l.metrics();
@@ -1546,8 +1570,27 @@ impl LayoutPassState<'_> {
                 let marker_width = balanced_marker
                     .as_ref()
                     .map_or(0., |m| m.layout.full_width());
-                balanced_measure =
-                    balance_lines(&mut inline_layout.layout, width, visible, marker_width);
+                let mut plain = if first_chars.is_some()
+                    && (2..=6).contains(&visible)
+                    && !inline_layout.has_float_exclusions
+                    && inline_layout.bidi_controls.is_empty()
+                {
+                    let mut styled = inline_layout.layout.clone();
+                    self.shape_first_line(node_id, &mut inline_layout, 0);
+                    std::mem::swap(&mut styled, &mut inline_layout.layout);
+                    Some(styled)
+                } else {
+                    None
+                };
+                balanced_measure = balance_lines(
+                    &mut inline_layout.layout,
+                    width,
+                    visible,
+                    marker_width,
+                    plain
+                        .as_mut()
+                        .map(|layout| (inline_layout.text.as_str(), layout)),
+                );
             }
             if let Some(measure) = balanced_measure
                 && first_end > 0
