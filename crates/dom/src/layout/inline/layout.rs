@@ -830,22 +830,40 @@ impl LayoutPassState<'_> {
             state.set_line_x(initial_slot.x * scale);
             state.set_line_y((initial_slot.y * scale) as f64);
 
-            // TODO: revert state and retry layout if a line doesn't fit
-            //
-            // Save initial state. Saved state is used to revert the layout to a previous state if
-            // needed (e.g. to revert a line that doesn't fit in the space it was laid out into)
-            //
-            // let mut saved_state = breaker.state().clone();
-
+            let place_float =
+                |ctx: &mut BlockContext<'_>, id, layout: &mut takia::Layout, y, side, clear| {
+                    let pos = ctx.place_floated_box(
+                        crate::takia_node_id(id).into(),
+                        layout.size + layout.margin.sum_axes(),
+                        y,
+                        side,
+                        clear,
+                        false,
+                    );
+                    layout.location = takia::Point {
+                        x: pos.x + layout.margin.left + container_pb.left,
+                        y: pos.y + layout.margin.top + container_pb.top,
+                    };
+                };
+            let mut deferred = Vec::<(NodeId, takia::FloatDirection, Clear)>::new();
             while let Some(yield_data) = breaker.break_next() {
                 match yield_data {
-                    YieldData::LineBreak(_line_break_data) => {
+                    YieldData::LineBreak(line) => {
                         let state = breaker.state_mut();
+                        for (id, side, clear) in deferred.drain(..) {
+                            let layout = self.nodes[id].unrounded_layout_mut();
+                            place_float(
+                                &mut block_ctx,
+                                id,
+                                layout,
+                                line.line_y_end as f32 / scale,
+                                side,
+                                clear,
+                            );
+                            has_active_floats = true;
+                        }
 
                         if has_active_floats {
-                            // TODO: revert state and retry layout if a line doesn't fit
-                            // saved_state = state.clone();
-
                             let min_y = state.line_y() / scale as f64;
                             let next_slot = line_slot(&block_ctx, min_y as f32);
                             has_active_floats = next_slot.segment_id.is_some();
@@ -892,58 +910,36 @@ impl LayoutPassState<'_> {
                             crate::takia_node_id(node_id),
                             float_child_inputs,
                         );
-                        let min_y = state.line_y() as f32 / scale;
-
-                        // Note: `pos` is content-box relative
-                        let pos = block_ctx.place_floated_box(
-                            crate::takia_node_id(node_id).into(),
-                            output.size + margin_sum,
-                            min_y,
-                            direction,
-                            clear,
-                            false,
-                        );
-
-                        let min_y = state.line_y() / scale as f64; //.max(pos.y as f64);
-                        let next_slot = line_slot(&block_ctx, min_y as f32);
-                        has_active_floats = next_slot.segment_id.is_some();
-
-                        state.set_line_max_advance(next_slot.width * scale);
-                        state.set_line_x(next_slot.x * scale);
-                        state.set_line_y((next_slot.y * scale) as f64);
-
-                        let location = takia::Point {
-                            x: pos.x + margin.left + container_pb.left,
-                            y: pos.y + margin.top + container_pb.top,
-                        };
                         let layout = self.nodes[node_id].unrounded_layout_mut();
                         layout.size = output.size;
-                        layout.location = location;
                         layout.margin = margin;
-
-                        // The final relative inset can depend on the container height.
-                        // Defer translating anchors until that size is known.
                         if !output.oof_candidates.is_empty() {
                             float_candidates.push((node_id, output.oof_candidates));
                         }
-
-                        // dbg!(&layout.size);
-                        // dbg!(&layout.location);
-
-                        // Floats are out-of-flow and must not contribute to the line's height.
+                        // Floats are out of flow and must not contribute to line height.
                         state.append_inline_box_to_line(
                             box_break_data.advance,
                             f32::NEG_INFINITY,
                             f32::NEG_INFINITY,
                         );
-
-                        // if float.is_floated() {
-                        //     println!("INLINE FLOATED BOX ({}) {:?}", ibox.id, float);
-                        //     println!(
-                        //         "w:{} h:{} x:{}, y:{}",
-                        //         layout.size.width, layout.size.height, 0, 0
-                        //     );
-                        // }
+                        // If the float doesn't fit beside preceding text, place it
+                        // below the completed line. Later floats cannot pass it.
+                        let outer = output.size + margin_sum;
+                        if !deferred.is_empty()
+                            || (box_break_data.advance > 0.
+                                && box_break_data.advance + outer.width * scale
+                                    > state.line_max_advance())
+                        {
+                            deferred.push((node_id, direction, clear));
+                            continue;
+                        }
+                        let min_y = state.line_y() as f32 / scale;
+                        place_float(&mut block_ctx, node_id, layout, min_y, direction, clear);
+                        let next_slot = line_slot(&block_ctx, min_y);
+                        has_active_floats = next_slot.segment_id.is_some();
+                        state.set_line_max_advance(next_slot.width * scale);
+                        state.set_line_x(next_slot.x * scale);
+                        state.set_line_y((next_slot.y * scale) as f64);
                     }
                 }
             }
