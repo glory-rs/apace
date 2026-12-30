@@ -1014,7 +1014,9 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         let mut hoisted_cuts = overflow::HoistedCuts::default();
         if let Some(hoisted) = &node.stacking_context {
             for hoisted_child in hoisted.neg_z_hoisted_children() {
-                if hoisted_cuts.hides(self.dom, node.id, hidden, hoisted_child.node_id) {
+                if hoisted_child.is_clamped(node.tree(), node.id)
+                    || hoisted_cuts.hides(self.dom, node.id, hidden, hoisted_child.node_id)
+                {
                     continue;
                 }
                 let position = hoisted_child.position(node.tree(), node.id);
@@ -1084,7 +1086,9 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
 
         if let Some(hoisted) = &node.stacking_context {
             for hoisted_child in hoisted.pos_z_hoisted_children() {
-                if hoisted_cuts.hides(self.dom, node.id, hidden, hoisted_child.node_id) {
+                if hoisted_child.is_clamped(node.tree(), node.id)
+                    || hoisted_cuts.hides(self.dom, node.id, hidden, hoisted_child.node_id)
+                {
                     continue;
                 }
                 let position = hoisted_child.position(node.tree(), node.id);

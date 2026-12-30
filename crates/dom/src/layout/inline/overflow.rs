@@ -23,6 +23,7 @@ impl BaseDocument {
         let clamp = &style.get_box().line_clamp;
         if clamp.max_lines.is_none()
             || clamp.webkit_legacy
+            || style.is_multicol()
             || !matches!(
                 style.clone_display().inside(),
                 DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell
@@ -98,12 +99,14 @@ impl BaseDocument {
 
     pub(super) fn block_ellipsis(
         &mut self,
+        owner: NodeId,
         id: NodeId,
         layout: &parley::Layout<TextBrush>,
         width: f32,
     ) -> Option<Box<OverflowMarker>> {
         let styles = self.nodes[id].primary_styles()?.clone();
-        let text = match &styles.get_box().line_clamp.block_ellipsis {
+        let clamp_style = self.nodes[owner].primary_styles()?.clone();
+        let text = match &clamp_style.get_box().line_clamp.block_ellipsis {
             BlockEllipsis::NoEllipsis => return None,
             BlockEllipsis::Ellipsis => "…",
             BlockEllipsis::String(value) => value.as_ref(),
