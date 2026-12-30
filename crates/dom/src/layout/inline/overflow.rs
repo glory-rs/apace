@@ -70,7 +70,7 @@ pub(super) fn has_line_clamp(
     let clamp = &style.get_box().line_clamp;
     !clamp.max_lines.is_none()
         && !clamp.webkit_legacy
-        && !style.is_multicol()
+        && !style.get_column().is_multicol()
         && !crate::layout::clamp::is_fieldset(node)
         // Use the same inner display as box construction. An input button
         // lays out a value label even when its specified display is flex.

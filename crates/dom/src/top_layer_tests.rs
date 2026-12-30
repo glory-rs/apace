@@ -120,6 +120,33 @@ fn top_layer_order_update_reopen_modal_backdrop_and_nested_roots() {
 }
 
 #[test]
+fn topmost_modal_state_follows_the_stack_across_update_and_detach() {
+    use style_dom::ElementState;
+    let (mut doc, [_, _, a, b, _]) = fixture();
+    let modal = Some(TopLayerConfig {
+        modal: true,
+        ..Default::default()
+    });
+    let top = |doc: &BaseDocument, id| {
+        doc.get_node(id)
+            .unwrap()
+            .element_state()
+            .contains(ElementState::TOPMOST_MODAL)
+    };
+    doc.set_top_layer(a, modal).unwrap();
+    doc.set_top_layer(b, modal).unwrap();
+    assert!(!top(&doc, a) && top(&doc, b));
+    doc.set_top_layer(b, Some(TopLayerConfig::default()))
+        .unwrap();
+    assert!(top(&doc, a) && !top(&doc, b));
+    doc.set_top_layer(b, modal).unwrap();
+    doc.mutate().remove_node(b);
+    assert!(top(&doc, a) && !top(&doc, b));
+    doc.set_top_layer(a, None).unwrap();
+    assert!(!top(&doc, a));
+}
+
+#[test]
 fn top_layer_detach_and_drop_retire_entries_and_reused_slots_never_reopen() {
     let (mut doc, [body, clip, a, b, _]) = fixture();
     doc.set_top_layer(a, Some(TopLayerConfig::default()))

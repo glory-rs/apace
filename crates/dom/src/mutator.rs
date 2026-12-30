@@ -2720,6 +2720,46 @@ mod test {
     }
 
     #[test]
+    fn borrowed_hints_track_attribute_mutation_and_the_cells_current_table() {
+        let mut doc = BaseDocument::new(DocumentConfig::default());
+        let root = doc.root_node().id;
+        let mut m = doc.mutate();
+        let html = m.create_element(qual_name!("html", html), vec![]);
+        let table = m.create_element(qual_name!("table", html), vec![attr("cellpadding", "3")]);
+        let other = m.create_element(qual_name!("table", html), vec![attr("cellpadding", "9")]);
+        let row = m.create_element(qual_name!("tr", html), vec![]);
+        let cell = m.create_element(qual_name!("td", html), vec![attr("bgcolor", "#ff0000")]);
+        m.append_children(root, &[html]);
+        m.append_children(html, &[table, other]);
+        m.append_children(table, &[row]);
+        m.append_children(row, &[cell]);
+        drop(m);
+        doc.resolve(0.);
+        assert_eq!(doc.resolved_style_value(cell, "padding-left"), "3px");
+        assert_eq!(
+            doc.resolved_style_value(cell, "background-color"),
+            "rgb(255, 0, 0)"
+        );
+        let mut m = doc.mutate();
+        m.set_attribute(table, qual_name("cellpadding"), "5");
+        m.set_attribute(cell, qual_name("bgcolor"), "#0000ff");
+        drop(m);
+        doc.resolve(0.);
+        assert_eq!(doc.resolved_style_value(cell, "padding-left"), "5px");
+        assert_eq!(
+            doc.resolved_style_value(cell, "background-color"),
+            "rgb(0, 0, 255)"
+        );
+        doc.mutate().append_children(other, &[row]);
+        doc.resolve(0.);
+        assert_eq!(doc.resolved_style_value(cell, "padding-left"), "9px");
+        doc.mutate()
+            .clear_attribute(other, qual_name("cellpadding"));
+        doc.resolve(0.);
+        assert_ne!(doc.resolved_style_value(cell, "padding-left"), "9px");
+    }
+
+    #[test]
     fn class_change_restyles_descendants() {
         check_incremental_restyle(
             "div { height: 10px; width: 100px } .wide div { width: 300px }",

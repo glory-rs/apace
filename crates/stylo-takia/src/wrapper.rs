@@ -196,7 +196,7 @@ impl<T: Deref<Target = ComputedValues>> takia::CoreStyle for TakiaStyloStyle<T> 
             // A clamping block establishes its own formatting context.
             && (self.style.get_box().line_clamp.max_lines.is_none()
                 || self.style.get_box().line_clamp.webkit_legacy
-                || self.style.is_multicol())
+                || self.style.get_column().is_multicol())
     }
 
     #[inline]

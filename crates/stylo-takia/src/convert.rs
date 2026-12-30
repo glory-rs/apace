@@ -299,7 +299,7 @@ pub fn display(input: stylo::Display) -> takia::Display {
         stylo::DisplayOutside::Inline => {}
         stylo::DisplayOutside::Block => {}
         stylo::DisplayOutside::TableCaption => {}
-        stylo::DisplayOutside::InternalTable => {}
+        stylo::DisplayOutside::InternalTable | stylo::DisplayOutside::InternalRuby => {}
     };
 
     display

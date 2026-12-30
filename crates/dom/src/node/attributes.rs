@@ -1,4 +1,5 @@
 use std::ops::{Deref, DerefMut};
+use std::sync::OnceLock;
 
 use markup5ever::QualName;
 use thin_vec::ThinVec;
@@ -12,15 +13,28 @@ pub struct Attribute {
     pub value: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Attributes {
     inner: ThinVec<Attribute>,
+    // Stylot borrows these blocks during matching. Mutation requires &mut
+    // access, so no outstanding borrow can outlive the attributes it used.
+    pub(crate) hints: OnceLock<crate::stylo::PresentationalHints>,
+}
+
+impl Clone for Attributes {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            hints: OnceLock::new(),
+        }
+    }
 }
 
 impl Attributes {
     pub fn new(inner: Vec<Attribute>) -> Self {
         Self {
             inner: inner.into_iter().collect(),
+            hints: OnceLock::new(),
         }
     }
 
@@ -29,7 +43,7 @@ impl Attributes {
     }
 
     pub fn set(&mut self, name: QualName, value: &str) {
-        let existing_attr = self.inner.iter_mut().find(|a| a.name == name);
+        let existing_attr = self.iter_mut().find(|a| a.name == name);
         if let Some(existing_attr) = existing_attr {
             existing_attr.value.clear();
             existing_attr.value.push_str(value);
@@ -43,7 +57,7 @@ impl Attributes {
 
     pub fn remove(&mut self, name: &QualName) -> Option<Attribute> {
         let idx = self.inner.iter().position(|attr| attr.name == *name);
-        idx.map(|idx| self.inner.remove(idx))
+        idx.map(|idx| self.deref_mut().remove(idx))
     }
 }
 
@@ -55,6 +69,7 @@ impl Deref for Attributes {
 }
 impl DerefMut for Attributes {
     fn deref_mut(&mut self) -> &mut Self::Target {
+        self.hints.take();
         &mut self.inner
     }
 }

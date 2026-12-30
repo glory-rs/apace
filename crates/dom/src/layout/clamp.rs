@@ -42,7 +42,7 @@ impl Budget {
         let clamp = &styles.get_box().line_clamp;
         if clamp.max_lines.is_none()
             || clamp.webkit_legacy
-            || styles.is_multicol()
+            || styles.get_column().is_multicol()
             || is_fieldset(node)
         {
             return None;
@@ -399,7 +399,7 @@ impl crate::node::Node {
             let clamp = &style.get_box().line_clamp;
             if !clamp.max_lines.is_none()
                 && !clamp.webkit_legacy
-                && !style.is_multicol()
+                && !style.get_column().is_multicol()
                 && matches!(node.takia_display(), Display::Block | Display::FlowRoot)
             {
                 // Final layout coordinates are physical. Clip only the

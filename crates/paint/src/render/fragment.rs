@@ -9,7 +9,6 @@ use apace_dom::NodeId;
 use apace_dom::node::SpecialElementData;
 use kurbo::Affine;
 use style::properties::ComputedValues;
-use style::properties::generated::longhands::background_clip::single_value::computed_value::T as Clip;
 use style::servo_arc::Arc;
 use style::values::computed::BorderStyle;
 use style::values::generics::image::GenericImage;
@@ -79,7 +78,11 @@ impl ElementCx<'_, '_> {
                 .0
                 .iter()
                 .all(|img| matches!(img, GenericImage::None))
-            && !bg.background_clip.0.contains(&Clip::Text)
+            && !bg
+                .background_clip
+                .0
+                .iter()
+                .any(super::background::clips_text)
             && [
                 b.border_left_style,
                 b.border_right_style,

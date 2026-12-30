@@ -15,7 +15,9 @@ use style::device::servo::MediaData;
 use style::media_queries::MediaType;
 use style::properties::ComputedValues;
 use style::properties::style_structs::Font;
-use style::queries::values::PrefersColorScheme;
+use style::queries::values::{
+    PrefersColorScheme, PrefersContrast, PrefersReducedMotion, PrefersReducedTransparency,
+};
 use style::servo::media_features::PointerCapabilities;
 
 use crate::font_metrics::ApaceFontMetricsProvider;
@@ -65,6 +67,7 @@ pub(crate) fn make_device(
     viewport: &Viewport,
     media_type: MediaType,
     font_ctx: Arc<Mutex<FontContext>>,
+    random_key: (u64, u64),
 ) -> Device {
     let (width, height) = viewport.logical_size();
     let viewport_size = euclid::Size2D::new(width, height);
@@ -74,7 +77,12 @@ pub(crate) fn make_device(
     Device::new(
         ComputedValues::initial_values_with_font_override(Font::initial_values()),
         Box::new(ApaceFontMetricsProvider { font_ctx }),
+        "Submit".into(),
+        random_key,
         MediaData {
+            prefers_contrast: PrefersContrast::NoPreference,
+            prefers_reduced_motion: PrefersReducedMotion::NoPreference,
+            prefers_reduced_transparency: PrefersReducedTransparency::NoPreference,
             media_type,
             viewport_size,
             device_size,

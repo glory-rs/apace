@@ -32,6 +32,15 @@ pub(super) enum BoxModelBox {
     ContentBox,
 }
 
+// Until border-area painting is available, preserve the text mask for
+// the combined value. The border-area preference stays off by default.
+pub(super) fn clips_text(clip: &StyloBackgroundClip) -> bool {
+    matches!(
+        clip,
+        StyloBackgroundClip::Text | StyloBackgroundClip::BorderAreaText
+    )
+}
+
 // Also covers MaskClip as the type is the same
 impl From<StyloBackgroundClip> for BoxModelBox {
     fn from(value: StyloBackgroundClip) -> Self {
@@ -42,7 +51,7 @@ impl From<StyloBackgroundClip> for BoxModelBox {
 
             // TODO: support BorderArea
             StyloBackgroundClip::BorderArea => Self::BorderBox,
-            StyloBackgroundClip::Text => Self::BorderBox,
+            StyloBackgroundClip::Text | StyloBackgroundClip::BorderAreaText => Self::BorderBox,
         }
     }
 }
@@ -91,7 +100,7 @@ impl<'a> ImageLayerStyles<'a> {
             repeat: get_cyclic(&bg_styles.background_repeat.0, idx),
             size: get_cyclic(&bg_styles.background_size.0, idx),
             clip: (*get_cyclic(&bg_styles.background_clip.0, idx)).into(),
-            text_clip: *get_cyclic(&bg_styles.background_clip.0, idx) == StyloBackgroundClip::Text,
+            text_clip: clips_text(get_cyclic(&bg_styles.background_clip.0, idx)),
             origin: (*get_cyclic(&bg_styles.background_origin.0, idx)).into(),
             attachment: *get_cyclic(&bg_styles.background_attachment.0, idx),
         }
@@ -180,8 +189,7 @@ impl ElementCx<'_, '_> {
                 let visible_box =
                     styles.get_inherited_box().visibility == super::StyloVisibility::Visible;
                 let bg = styles.get_background();
-                let clip_text =
-                    visible_box && bg.background_clip.0.contains(&StyloBackgroundClip::Text);
+                let clip_text = visible_box && bg.background_clip.0.iter().any(clips_text);
                 let color = if visible_box {
                     bg.background_color
                         .resolve_to_absolute(&styles.clone_color())
@@ -209,7 +217,7 @@ impl ElementCx<'_, '_> {
                     let bg = style.get_background();
                     if display.is_inline_flow()
                         && style.get_inherited_box().visibility == super::StyloVisibility::Visible
-                        && !bg.background_clip.0.contains(&StyloBackgroundClip::Text)
+                        && !bg.background_clip.0.iter().any(clips_text)
                     {
                         let fill = bg
                             .background_color
@@ -411,7 +419,7 @@ impl ElementCx<'_, '_> {
         let background_clip: BoxModelBox = last_clip.into();
 
         // Draw background color (if any)
-        let mut text_run = last_clip == StyloBackgroundClip::Text;
+        let mut text_run = clips_text(&last_clip);
         if text_run {
             self.begin_text_clip_group(scene);
         }

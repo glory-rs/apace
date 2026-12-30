@@ -9,7 +9,7 @@ use apace_traits::node_id::NodeId;
 use markup5ever::{LocalName, LocalNameStaticSet, Namespace, NamespaceStaticSet, local_name, ns};
 use selectors::attr::{AttrSelectorOperation, NamespaceConstraint};
 use selectors::bloom::BLOOM_HASH_MASK;
-use selectors::matching::{ElementSelectorFlags, MatchingContext, VisitedHandlingMode};
+use selectors::matching::{ElementSelectorFlags, MatchingContext};
 use selectors::sink::Push;
 use selectors::{Element, OpaqueElement};
 use style::CaseSensitivityExt;
@@ -41,7 +41,7 @@ use style::invalidation::element::restyle_hints::RestyleHint;
 use style::properties::{
     ComputedValues, Importance, PropertyDeclaration, PropertyDeclarationBlock,
 };
-use style::rule_tree::{CascadeLevel, CascadeOrigin};
+use style::rule_tree::{CascadeLevel, CascadeOrigin, StyleSourceBorrow};
 use style::selector_parser::{NonTSPseudoClass, PseudoElement, RestyleDamage, SelectorImpl};
 use style::servo_arc::{Arc, ArcBorrow};
 use style::shared_lock::{Locked, SharedRwLock, StylesheetGuards};
@@ -259,9 +259,6 @@ impl crate::document::BaseDocument {
             }
         }
         self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
-
-        // Maybe run garbage collection. Stylo has internal to determine whether to run or not.
-        self.stylist.rule_tree().maybe_gc();
 
         style::thread_state::exit(ThreadState::LAYOUT);
     }
@@ -580,7 +577,10 @@ impl selectors::Element for ApaceNode<'_> {
                 .contains(ElementState::PLACEHOLDER_SHOWN),
             NonTSPseudoClass::ReadWrite => false,
             NonTSPseudoClass::ReadOnly => false,
-            NonTSPseudoClass::ServoNonZeroBorder => false,
+            NonTSPseudoClass::MozTableBorderNonzero => self.is_table_border_nonzero(),
+            NonTSPseudoClass::MozTopmostModal => {
+                self.element_state().contains(ElementState::TOPMOST_MODAL)
+            }
             NonTSPseudoClass::Target => false,
             NonTSPseudoClass::Visited => false,
             NonTSPseudoClass::Autofill => false,
@@ -979,30 +979,185 @@ impl<'a> TElement for ApaceNode<'a> {
         root_element.children.contains(&self.id)
     }
 
-    fn synthesize_presentational_hints_for_legacy_attributes<V>(
-        &self,
-        _visited_handling: VisitedHandlingMode,
-        hints: &mut V,
-    ) where
-        V: Push<style::applicable_declarations::ApplicableDeclarationBlock>,
+    fn synthesize_presentational_hints_for_legacy_attributes<'h, V>(&self, hints: &mut V)
+    where
+        V: Push<ApplicableDeclarationBlock<'h>>,
+        Self: 'h,
     {
-        let Some(elem) = self.data.downcast_element() else {
+        let node = *self;
+        let Some(elem) = node.data.downcast_element() else {
             return;
         };
-
         let tag = &elem.name.local;
-
-        let mut push_style = |decl: PropertyDeclaration| {
+        let mut push = |block: &'h Arc<Locked<PropertyDeclarationBlock>>| {
             hints.push(ApplicableDeclarationBlock::from_declarations(
-                Arc::new(
-                    self.guard()
-                        .wrap(PropertyDeclarationBlock::with_one(decl, Importance::Normal)),
-                ),
+                StyleSourceBorrow::from_declarations(block.borrow_arc()),
                 CascadeLevel::new(CascadeOrigin::PresHints),
                 LayerOrder::root(),
             ));
         };
 
+        // https://html.spec.whatwg.org/multipage/rendering.html#tables-2
+        // A table's cellpadding is a hint on its own HTML cells. Stop at
+        // the innermost table even when it has no cellpadding attribute.
+        if elem.name.ns == ns!(html) && matches!(*tag, local_name!("td") | local_name!("th")) {
+            let mut parent = self.parent_node();
+            while let Some(node) = parent {
+                let Some(ancestor) = node.element_data() else {
+                    break;
+                };
+                if ancestor.name.local == local_name!("table") {
+                    if let Some(block) = &node.presentational_hints(ancestor).cell_padding {
+                        push(block);
+                    }
+                    break;
+                }
+                if !matches!(
+                    ancestor.name.local,
+                    local_name!("tr")
+                        | local_name!("tbody")
+                        | local_name!("thead")
+                        | local_name!("tfoot")
+                ) {
+                    break;
+                }
+                parent = node.parent_node();
+            }
+        }
+
+        if let Some(block) = &node.presentational_hints(elem).own {
+            push(block);
+        }
+    }
+
+    fn local_name(&self) -> &LocalName {
+        &self.element_data().expect("Not an element").name.local
+    }
+
+    fn namespace(&self) -> &Namespace {
+        &self.element_data().expect("Not an element").name.ns
+    }
+
+    fn query_container_size(
+        &self,
+        _display: &style::values::specified::Display,
+    ) -> euclid::default::Size2D<Option<app_units::Au>> {
+        // FIXME: Implement container queries. For now this effectively disables them without
+        // panicking.
+        Default::default()
+    }
+
+    fn each_custom_state<F>(&self, _callback: F)
+    where
+        F: FnMut(&AtomIdent),
+    {
+        todo!()
+    }
+
+    fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
+        self.selector_flags().get().contains(flags)
+    }
+
+    fn relative_selector_search_direction(&self) -> ElementSelectorFlags {
+        let flags = self.selector_flags().get();
+        if flags.contains(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING)
+        {
+            ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING
+        } else if flags.contains(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR)
+        {
+            ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR
+        } else if flags.contains(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING) {
+            ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING
+        } else {
+            ElementSelectorFlags::empty()
+        }
+    }
+
+    fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) -> RestyleDamage {
+        compute_layout_damage(old, new)
+        // ALL_DAMAGE
+    }
+
+    // fn update_animations(
+    //     &self,
+    //     before_change_style: Option<Arc<ComputedValues>>,
+    //     tasks: style::context::UpdateAnimationsTasks,
+    // ) {
+    //     todo!()
+    // }
+
+    // fn process_post_animation(&self, tasks: style::context::PostAnimationTasks) {
+    //     todo!()
+    // }
+
+    // fn needs_transitions_update(
+    //     &self,
+    //     before_change_style: &ComputedValues,
+    //     after_change_style: &ComputedValues,
+    // ) -> bool {
+    //     todo!()
+    // }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct PresentationalHints {
+    own: Option<Arc<Locked<PropertyDeclarationBlock>>>,
+    // Borrow from the current table so a moved cell never retains old padding.
+    cell_padding: Option<Arc<Locked<PropertyDeclarationBlock>>>,
+}
+
+impl Node {
+    pub(crate) fn is_table_border_nonzero(&self) -> bool {
+        self.element_data().is_some_and(|elem| {
+            elem.name.ns == ns!(html)
+                && elem.name.local == local_name!("table")
+                && elem.attr(local_name!("border")).is_some_and(|value| {
+                    style::servo::attr::parse_unsigned_integer(value.chars()) != Ok(0)
+                })
+        })
+    }
+
+    fn presentational_hints<'a>(&self, elem: &'a crate::ElementData) -> &'a PresentationalHints {
+        elem.attrs.hints.get_or_init(|| {
+            let mut hints = PresentationalHints::default();
+            if elem.attrs().is_empty() {
+                return hints;
+            }
+            let mut block = PropertyDeclarationBlock::new();
+            Self::collect_presentational_hints(elem, |decl| {
+                block.push(decl, Importance::Normal);
+            });
+            if !block.is_empty() {
+                hints.own = Some(Arc::new(self.guard().wrap(block)));
+            }
+            if elem.name.local == local_name!("table")
+                && let Some(value) = elem.attr(local_name!("cellpadding"))
+                && let Ok(px) = style::servo::attr::parse_unsigned_integer(value.chars())
+            {
+                use style::values::generics::NonNegative;
+                use style::values::specified::{LengthPercentage, NoCalcLength};
+                let padding =
+                    NonNegative(LengthPercentage::Length(NoCalcLength::from_px(px as f32)));
+                let mut block = PropertyDeclarationBlock::new();
+                for decl in [
+                    PropertyDeclaration::PaddingTop(padding.clone()),
+                    PropertyDeclaration::PaddingRight(padding.clone()),
+                    PropertyDeclaration::PaddingBottom(padding.clone()),
+                    PropertyDeclaration::PaddingLeft(padding),
+                ] {
+                    block.push(decl, Importance::Normal);
+                }
+                hints.cell_padding = Some(Arc::new(self.guard().wrap(block)));
+            }
+            hints
+        })
+    }
+
+    fn collect_presentational_hints(
+        elem: &crate::ElementData,
+        mut push_style: impl FnMut(PropertyDeclaration),
+    ) {
+        let tag = &elem.name.local;
         fn parse_color_attr(value: &str) -> Option<(u8, u8, u8, f32)> {
             if !value.starts_with('#') {
                 return None;
@@ -1143,43 +1298,6 @@ impl<'a> TElement for ApaceNode<'a> {
                 .drain()
                 .declarations
                 .find(|declaration| matches!(declaration, PropertyDeclaration::FontFamily(_)))
-        }
-
-        // https://html.spec.whatwg.org/multipage/rendering.html#tables-2
-        // A table's cellpadding is a hint on its own HTML cells. Stop at
-        // the innermost table even when it has no cellpadding attribute.
-        if elem.name.ns == ns!(html) && matches!(*tag, local_name!("td") | local_name!("th")) {
-            use style::values::generics::NonNegative;
-            use style::values::specified::{LengthPercentage, NoCalcLength};
-            let mut parent = self.parent_node();
-            while let Some(node) = parent {
-                let Some(ancestor) = node.element_data() else {
-                    break;
-                };
-                if ancestor.name.local == local_name!("table") {
-                    if let Some(value) = ancestor.attr(local_name!("cellpadding"))
-                        && let Ok(px) = style::servo::attr::parse_unsigned_integer(value.chars())
-                    {
-                        let padding =
-                            NonNegative(LengthPercentage::Length(NoCalcLength::from_px(px as f32)));
-                        push_style(PropertyDeclaration::PaddingTop(padding.clone()));
-                        push_style(PropertyDeclaration::PaddingRight(padding.clone()));
-                        push_style(PropertyDeclaration::PaddingBottom(padding.clone()));
-                        push_style(PropertyDeclaration::PaddingLeft(padding));
-                    }
-                    break;
-                }
-                if !matches!(
-                    ancestor.name.local,
-                    local_name!("tr")
-                        | local_name!("tbody")
-                        | local_name!("thead")
-                        | local_name!("tfoot")
-                ) {
-                    break;
-                }
-                parent = node.parent_node();
-            }
         }
 
         // `<input type=image>` is the only input type that is replaced
@@ -1465,74 +1583,6 @@ impl<'a> TElement for ApaceNode<'a> {
             push_style(PropertyDeclaration::XLang(XLang(Atom::from(lang))));
         }
     }
-
-    fn local_name(&self) -> &LocalName {
-        &self.element_data().expect("Not an element").name.local
-    }
-
-    fn namespace(&self) -> &Namespace {
-        &self.element_data().expect("Not an element").name.ns
-    }
-
-    fn query_container_size(
-        &self,
-        _display: &style::values::specified::Display,
-    ) -> euclid::default::Size2D<Option<app_units::Au>> {
-        // FIXME: Implement container queries. For now this effectively disables them without
-        // panicking.
-        Default::default()
-    }
-
-    fn each_custom_state<F>(&self, _callback: F)
-    where
-        F: FnMut(&AtomIdent),
-    {
-        todo!()
-    }
-
-    fn has_selector_flags(&self, flags: ElementSelectorFlags) -> bool {
-        self.selector_flags().get().contains(flags)
-    }
-
-    fn relative_selector_search_direction(&self) -> ElementSelectorFlags {
-        let flags = self.selector_flags().get();
-        if flags.contains(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING)
-        {
-            ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR_SIBLING
-        } else if flags.contains(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR)
-        {
-            ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_ANCESTOR
-        } else if flags.contains(ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING) {
-            ElementSelectorFlags::RELATIVE_SELECTOR_SEARCH_DIRECTION_SIBLING
-        } else {
-            ElementSelectorFlags::empty()
-        }
-    }
-
-    fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) -> RestyleDamage {
-        compute_layout_damage(old, new)
-        // ALL_DAMAGE
-    }
-
-    // fn update_animations(
-    //     &self,
-    //     before_change_style: Option<Arc<ComputedValues>>,
-    //     tasks: style::context::UpdateAnimationsTasks,
-    // ) {
-    //     todo!()
-    // }
-
-    // fn process_post_animation(&self, tasks: style::context::PostAnimationTasks) {
-    //     todo!()
-    // }
-
-    // fn needs_transitions_update(
-    //     &self,
-    //     before_change_style: &ComputedValues,
-    //     after_change_style: &ComputedValues,
-    // ) -> bool {
-    //     todo!()
-    // }
 }
 
 pub struct Traverser<'a> {

@@ -368,7 +368,14 @@ pub(crate) fn white_space_collapse(input: stylo::WhiteSpaceCollapse) -> parley::
 pub(crate) fn vertical_align(style: &stylo::ComputedValues) -> parley::VerticalAlign {
     let box_styles = style.get_box();
     let alignment = match box_styles.slow_clone_alignment_baseline() {
-        stylo::AlignmentBaseline::Baseline => parley::AlignmentBaseline::Baseline,
+        // Parley exposes only the CSS 2 baselines. Approximate the extra
+        // metrics when Stylot's modern baseline preference is enabled.
+        stylo::AlignmentBaseline::Baseline
+        | stylo::AlignmentBaseline::Alphabetic
+        | stylo::AlignmentBaseline::Mathematical => parley::AlignmentBaseline::Baseline,
+        stylo::AlignmentBaseline::Ideographic => parley::AlignmentBaseline::TextBottom,
+        stylo::AlignmentBaseline::Central => parley::AlignmentBaseline::Middle,
+        stylo::AlignmentBaseline::Hanging => parley::AlignmentBaseline::TextTop,
         stylo::AlignmentBaseline::TextTop => parley::AlignmentBaseline::TextTop,
         stylo::AlignmentBaseline::TextBottom => parley::AlignmentBaseline::TextBottom,
         stylo::AlignmentBaseline::Middle => parley::AlignmentBaseline::Middle,

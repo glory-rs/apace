@@ -102,6 +102,7 @@ impl BaseDocument {
         if index.map(|i| self.top_layers[i].config) == config {
             return Ok(false);
         }
+        let previous = self.topmost_modal();
         match (index, config) {
             (Some(i), Some(config)) => self.top_layers[i].config = config,
             (Some(i), None) => {
@@ -111,6 +112,7 @@ impl BaseDocument {
             (None, None) => return Ok(false),
         }
         self.update_top_layer_state(node_id, config);
+        self.update_topmost_modal(previous);
         self.changed_nodes.insert(node_id);
         self.shell_provider.request_redraw();
         Ok(true)
@@ -143,8 +145,32 @@ impl BaseDocument {
             .iter()
             .position(|entry| entry.node_id == node_id)
         {
+            let previous = self.topmost_modal();
             self.top_layers.remove(index);
             self.update_top_layer_state(node_id, None);
+            self.update_topmost_modal(previous);
+        }
+    }
+
+    fn topmost_modal(&self) -> Option<NodeId> {
+        self.top_layers
+            .iter()
+            .rfind(|layer| layer.config.modal)
+            .map(|layer| layer.node_id)
+    }
+
+    fn update_topmost_modal(&mut self, previous: Option<NodeId>) {
+        let current = self.topmost_modal();
+        if previous == current {
+            return;
+        }
+        for id in previous.into_iter().chain(current) {
+            self.snapshot_node_and(id, ElementState::TOPMOST_MODAL, |node| {
+                node.element_state_mut()
+                    .set(ElementState::TOPMOST_MODAL, Some(id) == current);
+                node.set_restyle_hint(RestyleHint::RESTYLE_SELF);
+                node.mark_ancestors_dirty();
+            });
         }
     }
 

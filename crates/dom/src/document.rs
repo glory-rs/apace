@@ -37,7 +37,7 @@ use style::invalidation::element::restyle_hints::RestyleHint;
 use style::media_queries::{MediaList, MediaType};
 use style::properties::ComputedValues;
 use style::properties::style_structs::Font;
-use style::selector_parser::{ServoElementSnapshot, SnapshotMap};
+use style::selector_parser::{ServoElementSnapshot, SnapshotFlags, SnapshotMap};
 use style::servo_arc::Arc as ServoArc;
 use style::shared_lock::{SharedRwLock, StylesheetGuards};
 use style::stylesheets::{AllowImportRules, DocumentStyleSheet, Origin, Stylesheet};
@@ -123,7 +123,7 @@ pub(crate) fn init_stylo_prefs() {
         style_config::set_pref!("layout.css.scrollbar-styling.enabled", true);
         style_config::set_pref!("layout.css.text-decoration-inset.enabled", true);
         style_config::set_pref!("layout.css.text-overflow.enabled", true);
-        style_config::set_pref!("layout.css.text-underline.enabled", true);
+        style_config::set_pref!("layout.css.text-underline-position.enabled", true);
         style_config::set_pref!("layout.css.view-transitions.enabled", true);
         style_config::set_pref!("layout.css.writing-mode.text-orientation.enabled", true);
         style_config::set_pref!("layout.css.zoom.enabled", true);
@@ -283,6 +283,8 @@ pub enum DocumentEvent {
 pub struct BaseDocument {
     /// ID of the document
     id: usize,
+    // CSS random() must remain stable across viewport/device updates.
+    style_random_key: (u64, u64),
     pub(crate) profile: Option<crate::profile::Profile>,
 
     // Config
@@ -507,7 +509,15 @@ impl BaseDocument {
 
         let viewport = config.viewport.unwrap_or_default();
         let media_type = config.media_type.unwrap_or_else(MediaType::screen);
-        let device = make_device(&viewport, media_type.clone(), font_ctx.clone());
+        use std::hash::{BuildHasher, RandomState};
+        let seed = RandomState::new();
+        let style_random_key = (seed.hash_one(0u8), seed.hash_one(1u8));
+        let device = make_device(
+            &viewport,
+            media_type.clone(),
+            font_ctx.clone(),
+            style_random_key,
+        );
         let stylist = Stylist::new(device, QuirksMode::NoQuirks);
         let snapshots = SnapshotMap::new();
         let nodes = Box::new(NodeTree::new(viewport.scale()));
@@ -537,6 +547,7 @@ impl BaseDocument {
 
         let mut doc = Self {
             id,
+            style_random_key,
             profile: None,
             tx,
             rx: Some(rx),
@@ -1907,15 +1918,24 @@ impl BaseDocument {
             (None, Vec::new())
         };
 
+        let mut flags = SnapshotFlags::empty();
+        if needs_attrs {
+            flags = SnapshotFlags::CLASS_CHANGED
+                | SnapshotFlags::ID_CHANGED
+                | SnapshotFlags::OTHER_ATTRIBUTES_CHANGED
+                | SnapshotFlags::HAS_OTHER_PSEUDO_CLASS_STATE;
+            flags.set(
+                SnapshotFlags::IS_TABLE_BORDER_NONZERO,
+                self.nodes[node_id].is_table_border_nonzero(),
+            );
+        }
         if let Some(snapshot) = self.snapshots.get_mut(&opaque_node_id) {
             // The existing snapshot's state is preserved: it records the state before
             // the *first* change since the last style flush.
             if needs_attrs {
                 snapshot.attrs = attrs;
                 snapshot.changed_attrs = changed_attrs;
-                snapshot.class_changed = true;
-                snapshot.id_changed = true;
-                snapshot.other_attributes_changed = true;
+                snapshot.flags |= flags;
             } else if let Some(attr) = changed_attr {
                 if !snapshot.changed_attrs.iter().any(|name| name.0 == *attr) {
                     snapshot.changed_attrs.push(GenericAtomIdent(attr.clone()));
@@ -1928,9 +1948,7 @@ impl BaseDocument {
                     state: Some(*self.nodes[node_id].element_state()),
                     attrs,
                     changed_attrs,
-                    class_changed: needs_attrs,
-                    id_changed: needs_attrs,
-                    other_attributes_changed: needs_attrs,
+                    flags,
                 },
             );
         }
@@ -2584,6 +2602,7 @@ impl BaseDocument {
             &self.viewport,
             self.media_type.clone(),
             self.font_ctx.clone(),
+            self.style_random_key,
         ));
         self.scroll_viewport_by(0.0, 0.0); // Clamp scroll offset
 

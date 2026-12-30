@@ -44,13 +44,13 @@ apace-debug-timing = { version = "=0.1.5", path = "./crates/debug-timing" }
 apace-accesskit-adapter = { version = "=0.2.6", path = "./crates/accesskit-adapter", default-features = false }
 apace-test-harness = { path = "./crates/test-harness" }
 
-# Servo dependencies
-style = { version = "0.23.0", package = "stylo" }
-style_traits = { version = "0.23.0", package = "stylo_traits" }
-style_atoms = { version = "0.23.0", package = "stylo_atoms" }
-style_config = { version = "0.23.0", package = "stylo_static_prefs" }
-style_dom = { version = "0.23.0", package = "stylo_dom" }
-selectors = { version = "0.42.0", package = "selectors" }
+# Local Stylot engine and shared types
+style = { version = "=0.26.0", path = "../stylot/style", package = "stylot" }
+style_traits = { version = "=0.26.0", path = "../stylot/style_traits", package = "stylot-traits" }
+style_atoms = { version = "=0.26.0", path = "../stylot/stylo_atoms", package = "stylot-atoms" }
+style_config = { version = "=0.26.0", path = "../stylot/stylo_static_prefs", package = "stylot-static-prefs" }
+style_dom = { version = "=0.26.0", path = "../stylot/stylo_dom", package = "stylot-dom" }
+selectors = { version = "=0.44.0", path = "../stylot/selectors", package = "stylot-selectors" }
 cssparser = { version = "0.38.0" }
 
 # HTML5ever dependencies
@@ -265,11 +265,3 @@ rustc-hash = { workspace = true }
 # vello_gpu = { path = "../vello/sparse_strips/vello_gpu" }
 # vello_common = { path = "../vello/sparse_strips/vello_common" }
 # glifo = { path = "../vello/glifo" }
-
-# [patch.crates-io]
-# style = { path = "../stylo/style", package = "stylo" }
-# style_traits = { path = "../stylo/style_traits", package = "stylo_traits" }
-# style_atoms = { path = "../stylo/stylo_atoms", package = "stylo_atoms" }
-# style_config = { path = "../stylo/stylo_config", package = "stylo_config" }
-# style_dom = { path = "../stylo/stylo_dom", package = "stylo_dom" }
-# selectors = { path = "../stylo/selectors", package = "selectors" }
