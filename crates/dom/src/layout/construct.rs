@@ -432,6 +432,18 @@ fn collect_layout_children_with_wrap(
     }
 
     flush_pseudo_elements(doc, container_node_id);
+    // A single text base and annotation form an atomic inline with two
+    // independent line boxes. Keep the anonymous base out of the DOM.
+    if doc.nodes[container_node_id].simple_ruby() {
+        doc.nodes[container_node_id]
+            .flags
+            .insert(NodeFlags::SIMPLE_RUBY);
+        let base = doc.nodes[container_node_id].children[0];
+        let rt = doc.nodes[container_node_id].children[1];
+        out.push_wrapped(container_node_id, base, doc);
+        out.push(rt, doc);
+        return;
+    }
 
     if let Some(el) = doc.nodes[container_node_id].data.downcast_element() {
         // Handle text inputs
@@ -1029,7 +1041,7 @@ pub(crate) fn find_inline_layout_embedded_boxes(
         doc.iter_children_mut(node_id, |child_id, doc| {
             flush_pseudo_elements(doc, child_id);
             let display = doc.nodes[child_id]
-                .display_style()
+                .construction_display()
                 .unwrap_or(Display::inline());
             let do_recurse = match (display.outside(), display.inside()) {
                 (DisplayOutside::None, DisplayInside::Contents) => true,
@@ -1082,7 +1094,7 @@ pub(crate) fn find_inline_layout_embedded_boxes(
                     }
                 }
 
-                let display = node.display_style().unwrap_or(Display::inline());
+                let display = node.construction_display().unwrap_or(Display::inline());
 
                 match (display.outside(), display.inside()) {
                     (DisplayOutside::None, DisplayInside::None) => {

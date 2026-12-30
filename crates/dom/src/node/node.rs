@@ -55,6 +55,7 @@ bitflags! {
         const IS_INLINE_ROOT = 0b00000001;
         /// Inline root with one text child and no generated content.
         const PLAIN_TEXT_LEAF = 0b10000000;
+        const SIMPLE_RUBY = 1 << 8;
         /// Whether the node is the root node of an Table formatting context
         const IS_TABLE_ROOT = 0b00000010;
         /// Whether the node is "in the document" (~= has a parent and isn't a template node)
@@ -99,7 +100,7 @@ impl NodeFlags {
 
     #[inline(always)]
     pub fn reset_construction_flags(&mut self) {
-        self.remove(Self::IS_INLINE_ROOT | Self::PLAIN_TEXT_LEAF);
+        self.remove(Self::IS_INLINE_ROOT | Self::PLAIN_TEXT_LEAF | Self::SIMPLE_RUBY);
         self.remove(Self::IS_TABLE_ROOT);
         self.remove(Self::IS_INLINE_WITH_ONLY_BLOCK_CHILDREN);
     }
@@ -556,8 +557,38 @@ impl Node {
         )
     }
 
+    pub(crate) fn simple_ruby(&self) -> bool {
+        if !self.data.is_element_with_tag_name(&local_name!("ruby"))
+            || self.display_style() != Some(StyloDisplay::Inline)
+        {
+            return false;
+        }
+        let [base, rt] = self.children.as_slice() else {
+            return false;
+        };
+        let rt = &self.tree()[*rt];
+        self.before().is_none()
+            && self.after().is_none()
+            && self.tree()[*base].is_text_node()
+            && !self.tree()[*base].is_collapsible_whitespace_node()
+            && rt.data.is_element_with_tag_name(&local_name!("rt"))
+            && rt.display_style() == Some(StyloDisplay::Inline)
+            && rt.children.len() == 1
+            && self.tree()[rt.children[0]].is_text_node()
+    }
+
+    pub(crate) fn construction_display(&self) -> Option<StyloDisplay> {
+        let display = self.display_style()?;
+        if display.is_inline_flow() && self.simple_ruby() {
+            return Some(StyloDisplay::InlineBlock);
+        }
+        Some(display)
+    }
+
     pub fn is_or_contains_block(&self) -> bool {
-        let display = self.display_style().unwrap_or(StyloDisplay::inline());
+        let display = self
+            .construction_display()
+            .unwrap_or(StyloDisplay::inline());
 
         // display: contents generates no box (so its own position and float don't apply):
         // its children participate in the parent's formatting context in its place

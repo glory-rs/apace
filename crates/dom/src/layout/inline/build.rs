@@ -204,7 +204,7 @@ pub(crate) fn build_inline_layout_into(
                     }
                 }
 
-                let display = node.display_style().unwrap_or(Display::inline());
+                let display = node.construction_display().unwrap_or(Display::inline());
                 let position = style
                     .map(|s| s.clone_position())
                     .unwrap_or(PositionProperty::Static);
