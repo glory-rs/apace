@@ -1257,16 +1257,9 @@ impl Node {
             }
         }
 
-        #[cfg(feature = "writing-mode")]
-        {
-            // Own-layout_wm by default: the node's own algorithm reads its style in its own axes
-            let layout_wm = styles.writing_mode;
-            apace_stylo_takia::TakiaStyloStyle::new_in(styles, flags, layout_wm)
-        }
-        #[cfg(not(feature = "writing-mode"))]
-        {
-            apace_stylo_takia::TakiaStyloStyle::new(styles, flags)
-        }
+        let mut style = apace_stylo_takia::TakiaStyloStyle::new(styles, flags);
+        style.device_scale = Some(self.tree().layout_scale);
+        style
     }
 
     /// The node's style for Takia, expressed in the axes of the writing mode `layout_wm` (the

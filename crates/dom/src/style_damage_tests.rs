@@ -393,7 +393,7 @@ fn idle_resolve_skips_post_layout_until_viewport_font_or_focus_changes() {
 
     // A completed font load invalidates inline contexts without a DOM edit.
     profile.reset();
-    doc.invalidate_inline_contexts();
+    doc.invalidate_font_or_scale_dependent_layout();
     doc.resolve(3.);
     assert!(profile.snapshot().sample(Phase::TextShape).calls > 0);
     assert!(doc.set_focus_to(row));

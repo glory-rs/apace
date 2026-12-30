@@ -201,7 +201,8 @@ impl BaseDocument {
         for &node_id in &self.sub_document_nodes {
             let node = &mut self.nodes[node_id];
             // The child viewport starts inside the host's border and padding.
-            // Match the painter's content clip and cover partial device pixels.
+            // Final edges are snapped to device pixels. Round away any error
+            // from converting the content box back through CSS coordinates.
             let size = node.final_layout().content_box_size();
             if let Some(mut sub_doc) = node.subdoc_mut().map(|doc| doc.inner_mut()) {
                 // Set viewport
@@ -213,8 +214,8 @@ impl BaseDocument {
 
                 let viewport_scale = self.viewport.scale();
                 sub_viewport.window_size = (
-                    (size.width * viewport_scale).ceil() as u32,
-                    (size.height * viewport_scale).ceil() as u32,
+                    (size.width * viewport_scale).round() as u32,
+                    (size.height * viewport_scale).round() as u32,
                 );
                 drop(sub_viewport);
 

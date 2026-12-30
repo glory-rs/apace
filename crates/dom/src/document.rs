@@ -506,7 +506,7 @@ impl BaseDocument {
         let device = make_device(&viewport, media_type.clone(), font_ctx.clone());
         let stylist = Stylist::new(device, QuirksMode::NoQuirks);
         let snapshots = SnapshotMap::new();
-        let nodes = Box::new(NodeTree::new());
+        let nodes = Box::new(NodeTree::new(viewport.scale()));
         let guard = SharedRwLock::new();
         let nodes_to_id = HashMap::new();
 
@@ -1723,7 +1723,7 @@ impl BaseDocument {
                 if let Some(root_id) = self.try_root_element().map(|root| root.id) {
                     self.nodes[root_id].set_restyle_hint(RestyleHint::recascade_subtree());
                 }
-                self.invalidate_inline_contexts();
+                self.invalidate_font_or_scale_dependent_layout();
             }
             Resource::None => {
                 // Do nothing
@@ -2583,18 +2583,18 @@ impl BaseDocument {
         ));
         self.scroll_viewport_by(0.0, 0.0); // Clamp scroll offset
 
-        // Text is shaped at a specific scale factor, so cached inline layouts
-        // must be invalidated when the scale changes, as must every node's
-        // transform and scrollable overflow (kept in device pixels).
+        // Shaped text and used border widths depend on the device scale,
+        // as do transforms and scrollable overflow (kept in device pixels).
         if changes.contains(DeviceChanges::SCALE) {
-            self.invalidate_inline_contexts();
+            self.invalidate_font_or_scale_dependent_layout();
+            // A DPI change can leave the viewport size in CSS pixels unchanged.
+            self.nodes.rounded_root = None;
             self.flags.insert(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
         }
 
-        // Color-scheme changes affect values that are resolved at cascade time
-        // (`light-dark()`, system colors) without necessarily flipping any
-        // media query result, so conservatively recascade the whole tree.
-        if changes.contains(DeviceChanges::COLOR_SCHEME) {
+        // Stylo resolves system colors and snaps border widths to device
+        // pixels at cascade time, even if no media query changes.
+        if changes.intersects(DeviceChanges::COLOR_SCHEME | DeviceChanges::SCALE) {
             if let Some(root_id) = self.try_root_element().map(|el| el.id) {
                 self.nodes[root_id].set_restyle_hint(RestyleHint::recascade_subtree());
             }

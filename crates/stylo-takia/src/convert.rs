@@ -182,10 +182,56 @@ pub fn border(
     width: &stylo::BorderSideWidth,
     style: stylo::BorderStyle,
 ) -> takia::LengthPercentage {
+    takia::style_helpers::length(border_width(width, style, None))
+}
+
+#[inline]
+fn border_width(
+    width: &stylo::BorderSideWidth,
+    style: stylo::BorderStyle,
+    scale: Option<f32>,
+) -> f32 {
     if style.none_or_hidden() {
-        return takia::style_helpers::zero();
+        return 0.0;
     }
-    takia::style_helpers::length(width.0.to_f32_px())
+    let width = width.0.to_f32_px();
+    // Stylo's device-pixel widths can lose precision in app units. Restore
+    // them before sizing and placement so siblings agree on shared edges.
+    match scale {
+        Some(scale) if width > 0.0 => (width * scale).round().max(1.0) / scale,
+        _ => width,
+    }
+}
+
+#[test]
+fn positive_subpixel_borders_survive_device_rounding() {
+    use stylo::BorderStyle::{Hidden, None as NoBorder, Solid};
+    let thin = stylo::BorderSideWidth(stylo::CSSPixelLength::new(0.2).into());
+    let zero = stylo::BorderSideWidth(stylo::CSSPixelLength::new(0.0).into());
+    for scale in [1.0, 1.5] {
+        assert_eq!(border_width(&thin, Solid, Some(scale)), 1.0 / scale);
+        assert_eq!(border_width(&zero, Solid, Some(scale)), 0.0);
+        assert_eq!(border_width(&thin, Hidden, Some(scale)), 0.0);
+        assert_eq!(border_width(&thin, NoBorder, Some(scale)), 0.0);
+    }
+}
+
+/// Used physical border widths in CSS pixels, optionally snapped to a device scale.
+#[inline]
+pub fn border_widths(
+    border: &style::properties::style_structs::Border,
+    scale: Option<f32>,
+) -> takia::Rect<f32> {
+    takia::Rect {
+        left: border_width(&border.border_left_width, border.border_left_style, scale),
+        right: border_width(&border.border_right_width, border.border_right_style, scale),
+        top: border_width(&border.border_top_width, border.border_top_style, scale),
+        bottom: border_width(
+            &border.border_bottom_width,
+            border.border_bottom_style,
+            scale,
+        ),
+    }
 }
 
 #[inline]
@@ -955,6 +1001,13 @@ pub fn to_takia_style_in(
 }
 
 pub fn to_takia_style(style: &stylo::ComputedValues) -> takia::Style<Atom> {
+    to_takia_style_at_scale(style, None)
+}
+
+pub(crate) fn to_takia_style_at_scale(
+    style: &stylo::ComputedValues,
+    scale: Option<f32>,
+) -> takia::Style<Atom> {
     let display = style.clone_display();
     let pos = style.get_position();
     let margin = style.get_margin();
@@ -1009,12 +1062,7 @@ pub fn to_takia_style(style: &stylo::ComputedValues) -> takia::Style<Atom> {
             top: self::length_percentage(&padding.padding_top.0),
             bottom: self::length_percentage(&padding.padding_bottom.0),
         },
-        border: takia::Rect {
-            left: self::border(&border.border_left_width, border.border_left_style),
-            right: self::border(&border.border_right_width, border.border_right_style),
-            top: self::border(&border.border_top_width, border.border_top_style),
-            bottom: self::border(&border.border_bottom_width, border.border_bottom_style),
-        },
+        border: border_widths(border, scale).map(takia::style_helpers::length),
 
         // Gap
         #[cfg(any(feature = "flexbox", feature = "grid"))]

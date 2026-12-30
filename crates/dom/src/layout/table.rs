@@ -17,7 +17,7 @@ use style::values::computed::calc::CalcPercentageLeaf;
 use style::values::computed::length_percentage::{
     CalcLengthPercentage, CalcNode, ComputedLeaf, Unpacked as UnpackedLengthPercentage,
 };
-use style::values::computed::{BorderStyle, Length, LengthPercentage};
+use style::values::computed::{Length, LengthPercentage};
 use style::values::generics::Optional;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 use style_traits::values::specified::AllowedNumericType;
@@ -144,9 +144,6 @@ pub struct TableRow {
     pub is_constrained: bool,
 }
 
-/// The used width of one border side: border widths are not adjusted for
-/// border-style in computed styles, so a border with `none`/`hidden` style
-/// must be treated as zero-width.
 /// The writing mode the table's grid runs in (the table's own)
 #[cfg_attr(not(feature = "writing-mode"), allow(unused_variables))]
 fn table_wm(doc: &BaseDocument, table_root_node_id: NodeId) -> WritingMode {
@@ -165,16 +162,14 @@ fn table_wm(doc: &BaseDocument, table_root_node_id: NodeId) -> WritingMode {
 }
 
 /// Convert a table part's style into the table's writing mode
-fn table_takia_style(style: &ComputedValues, table_wm: WritingMode) -> takia::Style<Atom> {
-    apace_stylo_takia::to_takia_style_in(style, table_wm)
-}
-
-fn side_width(width: app_units::Au, style: BorderStyle) -> f32 {
-    if style.none_or_hidden() {
-        0.0
-    } else {
-        width.to_f32_px()
-    }
+fn table_takia_style(
+    style: &ComputedValues,
+    table_wm: WritingMode,
+    scale: f32,
+) -> takia::Style<Atom> {
+    let mut style = apace_stylo_takia::TakiaStyloStyle::new_in(style, Default::default(), table_wm);
+    style.device_scale = Some(scale);
+    style.into()
 }
 
 /// Build a `calc(<percent> + <length>)` track sizing function. The calc value is
@@ -227,7 +222,7 @@ pub(crate) fn build_table_context(
         panic!("Ignoring table because it has no styles");
     };
 
-    let mut style = table_takia_style(&stylo_styles, wm);
+    let mut style = table_takia_style(&stylo_styles, wm, doc.viewport.scale());
     style.item_is_table = true;
     style.grid_auto_columns = Vec::new();
     style.grid_auto_rows = Vec::new();
@@ -389,12 +384,10 @@ pub(crate) fn build_table_context(
         BorderCollapse::Collapse => first_cell_border
             .as_ref()
             .map(|border| {
-                let x = side_width(border.border_left_width.0, border.border_left_style).max(
-                    side_width(border.border_right_width.0, border.border_right_style),
-                );
-                let y = side_width(border.border_top_width.0, border.border_top_style).max(
-                    side_width(border.border_bottom_width.0, border.border_bottom_style),
-                );
+                let widths =
+                    apace_stylo_takia::convert::border_widths(border, Some(doc.viewport.scale()));
+                let x = widths.left.max(widths.right);
+                let y = widths.top.max(widths.bottom);
                 takia::Size {
                     width: style_helpers::length(x),
                     height: style_helpers::length(y),
@@ -467,7 +460,8 @@ fn collect_columns(
             }
         }
         DisplayInside::TableColumn => {
-            let style = table_takia_style(&node.primary_styles().unwrap(), wm);
+            let style =
+                table_takia_style(&node.primary_styles().unwrap(), wm, doc.viewport.scale());
             let span = table_span(node.attr(local_name!("span")), MAX_COLSPAN)
                 .min(MAX_TRACKS - columns.len());
             let column: TrackSizingFunction = match style.size.width.tag() {
@@ -628,7 +622,7 @@ fn collect_table_cells(
                 return;
             };
             let stylo_style = &node.primary_styles().unwrap();
-            let mut style = table_takia_style(stylo_style, wm);
+            let mut style = table_takia_style(stylo_style, wm, doc.viewport.scale());
             // In the collapsed borders model the borders are laid out as gutters between
             // the cells (see the table's `gap`) rather than as part of the cells
             if border_collapse == BorderCollapse::Collapse {
