@@ -706,18 +706,19 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         // descendants are not clipped to the element's border box.
         let blend = convert_blend_mode(effects.mix_blend_mode);
         let isolate = styles.get_box().isolation == Isolation::Isolate;
+        let viewport = Rect::new(
+            self.initial_x,
+            self.initial_y,
+            self.initial_x + self.width as f64,
+            self.initial_y + self.height as f64,
+        );
         let blend_layer_pushed = self.layer_manager.maybe_push_layer(
             scene,
             isolate || blend != BlendMode::default(),
             blend,
             if isolate { 1.0 - f32::EPSILON } else { 1.0 },
             Affine::IDENTITY,
-            &Rect::new(
-                self.initial_x,
-                self.initial_y,
-                self.initial_x + self.width as f64,
-                self.initial_y + self.height as f64,
-            ),
+            &viewport,
             None,
             None,
         );
@@ -766,24 +767,27 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                     .unwrap_or(Rect::ZERO);
 
                 let has_effect = has_opacity || filter.is_some() || backdrop_filter.is_some();
-                let mut effect_layer_clip = if has_effect {
-                    cx.frame.border_box_path().bounding_box()
-                } else {
-                    Rect::ZERO
-                };
+                // Opacity groups include overflowing descendants. Use scene
+                // coordinates just as for blending, leaving CSS clipping to
+                // the content layer. Filters still use local expansion bounds.
+                let (effect_transform, mut effect_layer_clip) =
+                    if filter.is_some() || backdrop_filter.is_some() {
+                        (cx.transform, cx.frame.border_box_path().bounding_box())
+                    } else {
+                        (Affine::IDENTITY, viewport)
+                    };
                 effect_layer_clip.x0 += filter_expansion_area.x0;
                 effect_layer_clip.y0 += filter_expansion_area.y0;
                 effect_layer_clip.x1 += filter_expansion_area.x1;
                 effect_layer_clip.y1 += filter_expansion_area.y1;
 
                 // Opacity/Filter layer if box has opacity or a filter.
-                // Clipped to border-box as it needs to include the background and borders.
                 self.layer_manager.maybe_with_layer(
                     scene,
                     has_effect,
                     BlendMode::default(),
                     opacity,
-                    cx.transform,
+                    effect_transform,
                     &effect_layer_clip,
                     filter,
                     backdrop_filter,
