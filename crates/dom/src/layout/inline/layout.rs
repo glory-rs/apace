@@ -874,19 +874,22 @@ impl LayoutPassState<'_> {
             .height
             .or(node_max_size.height)
             .map(|h| (h - content_box_inset.vertical_axis_sum()).max(0.) * scale);
-        let target = self.clamp_target.filter(|t| t.id == node_id && count > 0);
-        let clamp = target.map(|t| t.lines.min(count)).or_else(|| {
-            self.doc
-                .clamped_lines(node_id, &inline_layout.layout, count, height_limit)
-        });
+        let target = self
+            .clamp_target
+            .filter(|t| t.id == node_id && t.lines.is_some() && count > 0);
+        let clamp = target
+            .and_then(|t| t.lines)
+            .map(|lines| lines.min(count))
+            .or_else(|| {
+                self.doc
+                    .clamped_lines(node_id, &inline_layout.layout, count, height_limit)
+            });
         let visible = clamp.unwrap_or(count);
         if let Some(n) = clamp {
-            height = inline_layout
-                .layout
-                .get(n - 1)
-                .unwrap()
-                .metrics()
-                .block_max_coord;
+            height = n
+                .checked_sub(1)
+                .and_then(|i| inline_layout.layout.get(i))
+                .map_or(0., |line| line.metrics().block_max_coord);
         }
 
         #[cfg(feature = "floats")]
@@ -1168,7 +1171,7 @@ impl LayoutPassState<'_> {
         let line_baseline =
             |line: parley::Line<'_, _>| (line.metrics().baseline / scale) + line_box_top;
         let exports_baseline = has_inline_content && !suppresses_baseline;
-        let first_baseline = exports_baseline
+        let first_baseline = (exports_baseline && visible > 0)
             .then(|| inline_layout.layout.lines().next().map(line_baseline))
             .flatten();
         let last_line_index = visible.checked_sub(1);
