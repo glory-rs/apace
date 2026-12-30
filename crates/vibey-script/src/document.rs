@@ -197,6 +197,7 @@ impl ScriptDocument {
         self.runtime
             .set_ready_state(crate::state::ReadyState::Interactive);
         self.runtime.dispatch_document_event("DOMContentLoaded");
+        self.runtime.dispatch_initial_srcdoc_loads();
         self.runtime
             .set_ready_state(crate::state::ReadyState::Complete);
         self.runtime.install_body_onload_attribute();
