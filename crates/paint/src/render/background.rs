@@ -146,6 +146,9 @@ impl ElementCx<'_, '_> {
     ) {
         use style::computed_values::{box_decoration_break, direction};
 
+        let mut ancestors = Vec::new();
+        let mut fills = Vec::<(Color, Rect)>::new();
+        let mut latest = std::collections::HashMap::<NodeId, usize>::new();
         let mut fragments: Vec<InlineFragment<'a>> = Vec::new();
         let mut strips = std::collections::HashMap::<NodeId, InlineStrip>::new();
         for (line_index, line) in lines.enumerate() {
@@ -181,7 +184,39 @@ impl ElementCx<'_, '_> {
                     .background_color
                     .resolve_to_absolute(&styles.clone_color())
                     .as_srgb_color();
-                if !clip_text && color == Color::TRANSPARENT {
+                // The run's brush identifies the innermost span. Ancestor
+                // inline backgrounds also extend through this fragment.
+                ancestors.clear();
+                let mut parent = node.parent;
+                while let Some(id) = parent
+                    && id != self.node.id
+                {
+                    let Some(ancestor) = self.context.dom.get_node(id) else {
+                        break;
+                    };
+                    let Some(style) = ancestor.primary_styles() else {
+                        break;
+                    };
+                    let display = style.clone_display();
+                    if !display.is_inline_flow() && !display.is_contents() {
+                        break;
+                    }
+                    let bg = style.get_background();
+                    if display.is_inline_flow()
+                        && style.get_inherited_box().visibility == super::StyloVisibility::Visible
+                        && !bg.background_clip.0.contains(&StyloBackgroundClip::Text)
+                    {
+                        let fill = bg
+                            .background_color
+                            .resolve_to_absolute(&style.clone_color())
+                            .as_srgb_color();
+                        if fill != Color::TRANSPARENT {
+                            ancestors.push((id, fill));
+                        }
+                    }
+                    parent = ancestor.parent;
+                }
+                if ancestors.is_empty() && !clip_text && color == Color::TRANSPARENT {
                     continue;
                 }
 
@@ -191,6 +226,31 @@ impl ElementCx<'_, '_> {
                 // Ordinary text-overflow still paints the inline box.
                 let mut x = run.offset();
                 let mut end = x + run.advance();
+                // Collapsed end-of-line spaces have no box to paint. Actual
+                // hanging spaces under pre-wrap still have a background.
+                let m = line.metrics();
+                if m.hanging_advance > 0.
+                    && matches!(
+                        styles.clone_white_space_collapse(),
+                        style::computed_values::white_space_collapse::T::Collapse
+                            | style::computed_values::white_space_collapse::T::PreserveBreaks
+                    )
+                {
+                    let start = m.inline_min_coord + m.offset;
+                    if self
+                        .element
+                        .inline_layout_data
+                        .as_ref()
+                        .is_some_and(|t| t.layout.is_rtl())
+                    {
+                        x = x.max(start + m.hanging_advance);
+                    } else {
+                        end = end.min(start + m.advance - m.hanging_advance);
+                    }
+                    if end <= x {
+                        continue;
+                    }
+                }
                 if let Some(cut) = block_cut {
                     if cut.rtl {
                         x = x.max(cut.edge);
@@ -205,14 +265,27 @@ impl ElementCx<'_, '_> {
                 let x = f64::from(x);
                 let y = f64::from(run.baseline()) - f64::from(metrics.ascent);
                 let height = f64::from(metrics.ascent) + f64::from(metrics.descent);
+                // Fill each continuous background once. Separate subpixel
+                // edges leave a translucent seam where two runs meet.
+                let rect = Rect::new(x, y, x + width, y + height);
+                if !clip_text && color != Color::TRANSPARENT {
+                    ancestors.insert(0, (id, color));
+                }
+                for &(owner, fill) in ancestors.iter().rev() {
+                    if let Some(&index) = latest.get(&owner) {
+                        let prev = &mut fills[index].1;
+                        if prev.y0 == rect.y0
+                            && prev.y1 == rect.y1
+                            && (prev.x1 - rect.x0).abs() < 0.01
+                        {
+                            prev.x1 = rect.x1;
+                            continue;
+                        }
+                    }
+                    latest.insert(owner, fills.len());
+                    fills.push((fill, rect));
+                }
                 if !clip_text {
-                    scene.fill(
-                        Fill::NonZero,
-                        transform,
-                        color,
-                        None,
-                        &Rect::new(x, y, x + width, y + height),
-                    );
                     continue;
                 }
                 if node.element_data().is_none() {
@@ -242,6 +315,10 @@ impl ElementCx<'_, '_> {
                     });
                 }
             }
+            for (fill, rect) in fills.drain(..) {
+                scene.fill(Fill::NonZero, transform, fill, None, &rect);
+            }
+            latest.clear();
         }
 
         for fragment in fragments {
