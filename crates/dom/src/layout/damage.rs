@@ -15,7 +15,7 @@ use thin_vec::ThinVec;
 
 use crate::BaseDocument;
 use crate::net::{ImageHandler, ResourceHandler};
-use crate::node::{ImageResourceData, Node, NodeFlags, Status};
+use crate::node::{ImageResourceData, Node, NodeFlags, SpecialElementData, Status};
 use crate::tree::NodeTree;
 use crate::util::ImageLayerKind;
 
@@ -513,8 +513,10 @@ pub(crate) fn sort_layout_children_by_order(
 }
 
 impl BaseDocument {
-    pub(crate) fn invalidate_inline_contexts(&mut self) {
+    pub(crate) fn invalidate_font_or_scale_dependent_layout(&mut self) {
         let scale = self.viewport.scale();
+        let scale_changed = self.nodes.layout_scale != scale;
+        self.nodes.layout_scale = scale;
 
         let font_ctx = &self.font_ctx;
         let layout_ctx = &mut self.layout_ctx;
@@ -526,11 +528,22 @@ impl BaseDocument {
                 continue;
             }
 
+            // Different scales can produce identical Stylo app units but
+            // different used border widths. Tables also cache copied styles.
+            if scale_changed
+                && node
+                    .try_layout_data()
+                    .is_some_and(|data| data.unrounded_layout.border != takia::Rect::ZERO)
+            {
+                node.insert_damage(ONLY_RELAYOUT);
+            }
             let Some(element) = node.data.downcast_element_mut() else {
                 continue;
             };
 
-            if element.inline_layout_data.is_some() {
+            if scale_changed && matches!(element.special_data, SpecialElementData::TableRoot(_)) {
+                node.insert_damage(CONSTRUCT_BOX);
+            } else if element.inline_layout_data.is_some() {
                 if node.is_anonymous() {
                     anon_nodes.push(node.id);
                 } else {

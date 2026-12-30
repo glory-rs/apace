@@ -155,28 +155,61 @@ fn fractional_scale_keeps_borders_and_shared_edges_on_device_pixels() {
 }
 
 #[test]
-fn empty_boxes_fit_their_borders_at_fractional_scale() {
-    let mut doc = HtmlDocument::from_html(
-        r#"<!doctype html><style>
-          body { margin: 0; padding: 1.43333px }
-          div { width: 0; height: 0; border: 1px solid }
-        </style><div id="empty"></div>"#,
-        DocumentConfig {
-            viewport: Some(Viewport::new(800, 600, 1.75, ColorScheme::Light)),
-            ..Default::default()
-        },
-    );
-    doc.resolve(0.0);
-    let node = doc
-        .get_node(doc.get_element_by_id("empty").unwrap())
-        .unwrap();
-    let layout = node.final_layout();
-    // At this offset the two app-unit widths span only one pixel when
-    // rounding the outside edges, but each border needs a full pixel.
-    assert_eq!(layout.content_box_width(), 0.0);
-    assert_eq!(layout.content_box_height(), 0.0);
-    assert!((layout.size.width * 1.75 - 2.0).abs() < 0.001);
-    assert!((layout.size.height * 1.75 - 2.0).abs() < 0.001);
+fn adjacent_empty_boxes_share_snapped_edges() {
+    // At this offset, 175% scale and app-unit border widths used to
+    // place the second box at pixel 4 even though the first ended at 5.
+    let boxes = r#"<div id="a"></div><div id="b"></div>"#;
+    let table = r#"<table><tr><td id="a"></td><td id="b"></td></tr></table>"#;
+    for (container, children, horizontal) in [
+        ("display:flex", boxes, true),
+        ("display:block", boxes, false),
+        (
+            "display:grid; grid-template-columns:max-content max-content",
+            boxes,
+            true,
+        ),
+        ("display:block", table, true),
+    ] {
+        let mut doc = HtmlDocument::from_html(
+            &format!(
+                r#"<!doctype html><style>
+              body {{ margin:0; padding:1.43333px; {container} }}
+              table {{ border-spacing:0 }}
+              div, td {{ width:0; height:0; padding:0; border:1px solid }}
+            </style>{children}"#
+            ),
+            DocumentConfig {
+                viewport: Some(Viewport::new(700, 525, 1.75, ColorScheme::Light)),
+                ..Default::default()
+            },
+        );
+        // Preserve the CSS viewport and computed app-unit widths while
+        // changing the exact CSS length of one device pixel.
+        for (scale, size) in [(1.75, (700, 525)), (1.76, (704, 528))] {
+            doc.viewport_mut().window_size = size;
+            doc.viewport_mut().set_hidpi_scale(scale);
+            doc.resolve(0.0);
+            for (id, expected) in [("a", 3.0), ("b", 5.0)] {
+                let node = doc.get_node(doc.get_element_by_id(id).unwrap()).unwrap();
+                let layout = node.final_layout();
+                let pos = node.absolute_position(0.0, 0.0);
+                let start = if horizontal { pos.x } else { pos.y };
+                let check = |css: f32, pixels: f32| {
+                    let actual = css * scale;
+                    assert!(
+                        (actual - pixels).abs() < 0.001,
+                        "{container} {children} at {scale}x #{id}: expected {pixels}, got {actual}"
+                    );
+                };
+                check(node.unrounded_layout().border.left, 1.0);
+                check(start, expected);
+                check(layout.size.width, 2.0);
+                check(layout.size.height, 2.0);
+                assert_eq!(layout.content_box_width(), 0.0);
+                assert_eq!(layout.content_box_height(), 0.0);
+            }
+        }
+    }
 }
 
 #[test]

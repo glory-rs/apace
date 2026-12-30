@@ -46,6 +46,8 @@ pub struct TakiaStyloStyle<T: Deref<Target = ComputedValues>> {
     pub style: T,
     /// Extra node-derived flags that are not part of the stylo style
     pub flags: StyleFlags,
+    /// Device pixels per CSS pixel for border sizing. None preserves Stylo's app-unit widths.
+    pub device_scale: Option<f32>,
     /// The writing mode of the algorithm laying this box out, whose inline/block axes the Takia
     /// getters are expressed in (see [`crate::writing_mode`]). Defaults to the style's own.
     #[cfg(feature = "writing-mode")]
@@ -83,6 +85,7 @@ impl<T: Deref<Target = ComputedValues>> TakiaStyloStyle<T> {
         Self {
             style,
             flags,
+            device_scale: None,
             #[cfg(feature = "writing-mode")]
             layout_wm,
             #[cfg(feature = "writing-mode")]
@@ -99,6 +102,7 @@ impl<T: Deref<Target = ComputedValues>> TakiaStyloStyle<T> {
         Self {
             style,
             flags,
+            device_scale: None,
             #[cfg(feature = "writing-mode")]
             layout_wm,
             #[cfg(feature = "writing-mode")]
@@ -168,7 +172,7 @@ impl<T: Deref<Target = ComputedValues>> From<T> for TakiaStyloStyle<T> {
 // Into<takia::Style> impl
 impl<T: Deref<Target = ComputedValues>> From<TakiaStyloStyle<T>> for takia::Style<Atom> {
     fn from(value: TakiaStyloStyle<T>) -> Self {
-        let mut style = convert::to_takia_style(&value.style);
+        let mut style = convert::to_takia_style_at_scale(&value.style, value.device_scale);
         value.layout_wm().transpose_style(&mut style);
         style.item_is_replaced = value.flags.contains(StyleFlags::IS_REPLACED);
         style
@@ -321,25 +325,10 @@ impl<T: Deref<Target = ComputedValues>> takia::CoreStyle for TakiaStyloStyle<T> 
 
     #[inline]
     fn border(&self) -> takia::Rect<takia::LengthPercentage> {
-        let border_styles = self.style.get_border();
-        self.rect(takia::Rect {
-            left: convert::border(
-                &border_styles.border_left_width,
-                border_styles.border_left_style,
-            ),
-            right: convert::border(
-                &border_styles.border_right_width,
-                border_styles.border_right_style,
-            ),
-            top: convert::border(
-                &border_styles.border_top_width,
-                border_styles.border_top_style,
-            ),
-            bottom: convert::border(
-                &border_styles.border_bottom_width,
-                border_styles.border_bottom_style,
-            ),
-        })
+        self.rect(
+            convert::border_widths(self.style.get_border(), self.device_scale)
+                .map(takia::style_helpers::length),
+        )
     }
 }
 

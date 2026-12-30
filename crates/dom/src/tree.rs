@@ -41,6 +41,8 @@ pub struct NodeTree {
     // Coalesce writes between observations. Only painting opts into tracking.
     paint_observed: AtomicBool,
     paint_epoch: u64,
+    /// Scale used by layout styles to resolve device-pixel border widths.
+    pub(crate) layout_scale: f32,
     // Last single root rounded by Takia and its viewport size in app units.
     // A mutable node reference can change either layout, so only narrow writes
     // can preserve this proof.
@@ -53,12 +55,13 @@ pub struct NodeTree {
 }
 
 impl NodeTree {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(layout_scale: f32) -> Self {
         Self {
             map: SlotMap::with_key(),
             geometry_generation: AtomicU64::new(1),
             paint_observed: AtomicBool::new(false),
             paint_epoch: 0,
+            layout_scale,
             rounded_root: None,
             #[cfg(not(feature = "writing-mode"))]
             rounded_viewport: None,

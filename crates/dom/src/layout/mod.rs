@@ -911,47 +911,16 @@ fn scale_layout(mut layout: Layout, factor: f32) -> Layout {
     layout
 }
 
-fn device_layout(layout: Layout, scale: f32) -> Layout {
-    let mut layout = scale_layout(layout, scale);
-    // App-unit conversion can leave a residue, and animated widths
-    // can interpolate below half a device pixel even at 1x.
-    layout.border = layout.border.map(|width| {
-        if width > 0.0 {
-            width.round().max(1.0)
-        } else {
-            0.0
-        }
-    });
-    layout
-}
-
-#[test]
-fn positive_subpixel_borders_survive_device_rounding() {
-    let mut layout = Layout::default();
-    layout.border.top = 0.2;
-    for scale in [1.0, 1.5] {
-        let border = device_layout(layout, scale).border;
-        assert_eq!(border.top, 1.0);
-        assert_eq!(border.bottom, 0.0);
-    }
-}
-
 impl RoundTree for LayoutPassState<'_> {
     fn get_unrounded_layout(&self, node_id: NodeId) -> Layout {
-        device_layout(
+        scale_layout(
             *self.node_from_id(node_id).unrounded_layout(),
             self.viewport.scale(),
         )
     }
 
     fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        // Independently rounded outer edges can leave less room than the
-        // snapped borders and padding, especially on an empty box.
-        let mut layout = *layout;
-        let insets = layout.border.sum_axes() + layout.padding.sum_axes();
-        layout.size.width = layout.size.width.max(insets.width);
-        layout.size.height = layout.size.height.max(insets.height);
-        let layout = &scale_layout(layout, self.viewport.scale().recip());
+        let layout = &scale_layout(*layout, self.viewport.scale().recip());
         // Rounding visits clean descendants too. Preserve their paint versions.
         if self.node_from_id(node_id).final_layout() != layout {
             *self.node_from_id_mut(node_id).final_layout_mut() = *layout;
