@@ -422,6 +422,7 @@ pub(crate) fn build_table_context(
             let mut edges = Vec::with_capacity(cells.len());
             let mut uniform = cells.len() == num_columns.saturating_mul(rows.len());
             let mut paint = None;
+            let mut has_cell_borders = false;
             let mut widths = |id: NodeId| {
                 let Some(s) = doc.nodes[id].primary_styles() else {
                     return takia::Rect::ZERO;
@@ -445,6 +446,7 @@ pub(crate) fn build_table_context(
                 let end_c =
                     (c + table_span(n.attr(local_name!("colspan")), MAX_COLSPAN)).min(num_columns);
                 let mut edge = widths(cell.node_id);
+                has_cell_borders |= edge != takia::Rect::ZERO;
                 let mut group_edge = takia::Rect::ZERO;
                 if let Some(row) = rows.get(r) {
                     edge.top = edge.top.max(widths(row.node_id).top);
@@ -510,10 +512,11 @@ pub(crate) fn build_table_context(
                 .any(|e| e.group.top || e.group.bottom || e.group.left || e.group.right);
             let fits_frame =
                 |width: f32, a: f32, b: f32| (a == 0. || width <= a) && (b == 0. || width <= b);
-            if grouped
-                || (framed
-                    && fits_frame(physical_gap.width, frame_widths.left, frame_widths.right)
-                    && fits_frame(physical_gap.height, frame_widths.top, frame_widths.bottom))
+            // In an unframed table only pure group rules are unambiguous.
+            // Cell/group conflicts require independent per-edge resolution.
+            if (framed || (grouped && !has_cell_borders))
+                && fits_frame(physical_gap.width, frame_widths.left, frame_widths.right)
+                && fits_frame(physical_gap.height, frame_widths.top, frame_widths.bottom)
             {
                 if paint.is_some() && !uniform {
                     collapsed_edges = edges;
