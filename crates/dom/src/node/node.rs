@@ -1522,21 +1522,17 @@ impl Node {
             return None;
         }
 
-        // Don't hit on visibility:hidden elements
-        if let Some(style) = self.primary_styles() {
-            if matches!(
-                style.clone_visibility(),
-                Visibility::Hidden | Visibility::Collapse
-            ) {
-                return None;
-            }
-        }
-
-        // pointer-events:none makes this element transparent to hits, but its
-        // descendants are still tested (one may restore pointer-events:auto).
-        let pointer_events_none = self
+        // A descendant can restore visibility or pointer events.
+        let skip_self = self.primary_styles().is_some_and(|style| {
+            style.clone_visibility() != Visibility::Visible
+                || style.clone_pointer_events() == PointerEvents::None
+        });
+        if self
             .primary_styles()
-            .is_some_and(|style| style.clone_pointer_events() == PointerEvents::None);
+            .is_some_and(|s| s.clone_visibility() == Visibility::Collapse)
+        {
+            return None;
+        }
 
         let mut x = x - self.final_layout().location.x + self.scroll_offset().x as f32;
         let mut y = y - self.final_layout().location.y + self.scroll_offset().y as f32;
@@ -1630,6 +1626,7 @@ impl Node {
         // Descendants overwrite, so the innermost scroll container's thumb
         // wins. Thumb coords are border-box relative (unscrolled).
         if matches_self
+            && !skip_self
             && let Some(sb) = self.scrollbar_at_local(
                 (x - self.scroll_offset().x as f32) as f64,
                 (y - self.scroll_offset().y as f32) as f64,
@@ -1741,7 +1738,8 @@ impl Node {
                     let node_id = cluster.style().brush.id;
                     if let Some(text_node) = self.tree().get(node_id)
                         && !text_node.primary_styles().is_some_and(|style| {
-                            style.clone_pointer_events() == PointerEvents::None
+                            style.clone_visibility() != Visibility::Visible
+                                || style.clone_pointer_events() == PointerEvents::None
                         })
                     {
                         return Some(HitResult {
@@ -1756,7 +1754,7 @@ impl Node {
         }
 
         // Self (this node)
-        if matches_self && !pointer_events_none {
+        if matches_self && !skip_self {
             return Some(HitResult {
                 node_id: self.id,
                 x,
