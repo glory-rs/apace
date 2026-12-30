@@ -852,12 +852,23 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             NodeData::Element(_) | NodeData::AnonymousBlock(_) => {
                 // Clip in parent space so transforms on the float cannot
                 // rotate the clamp edge. Only the block-end side clips.
-                if let Some(edge) = node.float_clamp_edge() {
-                    let mut clip = parent_style_transform
+                if let Some(bounds) = node.float_clamp_clip() {
+                    // The viewport clip is screen-local, but the parent
+                    // transform already includes the scene origin.
+                    let scene_clip = clip_rect + Vec2::new(self.initial_x, self.initial_y);
+                    let viewport = parent_style_transform
                         .inverse()
-                        .transform_rect_bbox(clip_rect);
-                    clip.y1 = clip.y1.min(f64::from(edge) * self.scale);
-                    if clip.y1 <= clip.y0 || !clip.is_finite() {
+                        .transform_rect_bbox(scene_clip);
+                    if !viewport.is_finite() {
+                        return;
+                    }
+                    let clip = viewport.intersect(Rect::new(
+                        bounds.x0 * self.scale,
+                        bounds.y0 * self.scale,
+                        bounds.x1 * self.scale,
+                        bounds.y1 * self.scale,
+                    ));
+                    if clip.is_zero_area() {
                         return;
                     }
                     scene.push_clip_layer(Fill::NonZero, parent_style_transform, &clip);

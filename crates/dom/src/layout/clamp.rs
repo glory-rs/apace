@@ -1,5 +1,7 @@
 //! Count lines across the blocks participating in one formatting context.
 use apace_stylo_takia::CopyStyleGetters;
+#[cfg(feature = "writing-mode")]
+use apace_stylo_takia::WritingModeExt;
 use style::values::generics::box_::MaxLinesKeyword;
 use takia::{
     CollapsibleMarginSet, CoreStyle, Display, LayoutInput, LayoutOutput, ResolveOrZero, RunMode,
@@ -289,11 +291,11 @@ impl crate::node::Node {
     /// Unshaped block-end content edge, in the float parent's coordinates.
     /// A float belongs to its nearest formatting context and must not be
     /// clipped by a clamp outside that context.
-    pub fn float_clamp_edge(&self) -> Option<f32> {
+    pub fn float_clamp_clip(&self) -> Option<kurbo::Rect> {
         if !self.primary_styles()?.clone_float().is_floating() {
             return None;
         }
-        let mut offset = 0.;
+        let mut offset = takia::Point::<f32>::ZERO;
         let mut parent = self.layout_parent.get();
         while let Some(id) = parent {
             let node = self.tree().get(id)?;
@@ -305,9 +307,28 @@ impl crate::node::Node {
                 && !style.is_multicol()
                 && matches!(node.takia_display(), Display::Block | Display::FlowRoot)
             {
-                return Some(
-                    layout.size.height - layout.padding.bottom - layout.border.bottom - offset,
-                );
+                // Final layout coordinates are physical. Clip only the
+                // block-end side, which may be the left edge in vertical-rl.
+                let inf = f64::INFINITY;
+                #[cfg(feature = "writing-mode")]
+                {
+                    let wm = node.layout_data().writing_mode;
+                    if wm.swaps_axes() {
+                        return Some(if wm.block_left_is_end() {
+                            let left = layout.padding.left + layout.border.left - offset.x;
+                            kurbo::Rect::new(f64::from(left), -inf, inf, inf)
+                        } else {
+                            let right = layout.size.width
+                                - layout.padding.right
+                                - layout.border.right
+                                - offset.x;
+                            kurbo::Rect::new(-inf, -inf, f64::from(right), inf)
+                        });
+                    }
+                }
+                let bottom =
+                    layout.size.height - layout.padding.bottom - layout.border.bottom - offset.y;
+                return Some(kurbo::Rect::new(-inf, -inf, inf, f64::from(bottom)));
             }
             if node.takia_display() != Display::Block
                 || style.clone_float().is_floating()
@@ -320,7 +341,8 @@ impl crate::node::Node {
             {
                 return None;
             }
-            offset += layout.location.y;
+            offset.x += layout.location.x;
+            offset.y += layout.location.y;
             parent = node.layout_parent.get();
         }
         None
