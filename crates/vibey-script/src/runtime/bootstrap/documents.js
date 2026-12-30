@@ -8,7 +8,10 @@
 
     function Document() {
         if (!new.target) throw new TypeError("Illegal constructor");
-        const doc = createRoot.call(document);
+        return initDocument(createRoot.call(document), true);
+    }
+
+    function initDocument(doc, xml) {
         Object.defineProperties(doc, {
             defaultView: {value: null},
             getSelection: {value() { return null; }},
@@ -16,6 +19,9 @@
             head: {get() { return this.documentElement?.children.find(n => n.nodeName === "HEAD") || null; }},
             body: {get() { return this.documentElement?.children.find(n => n.nodeName === "BODY") || null; }},
             createCDATASection: {value(data) {
+                if (!xml) throw new DOMException("HTML document", "NotSupportedError");
+                data = String(data);
+                if (data.includes("]]>")) throw new DOMException("Invalid CDATA", "InvalidCharacterError");
                 const node = this.createTextNode(data);
                 Object.defineProperties(node, {
                     nodeType: {value: 4},
@@ -30,6 +36,26 @@
     documentProto.constructor = Document;
     globalThis.Document = Document;
 
+    globalThis.DOMParser = class DOMParser {
+        parseFromString(source, type) {
+            source = String(source);
+            type = String(type);
+            if (!["text/html", "text/xml", "application/xml", "application/xhtml+xml", "image/svg+xml"].includes(type)) {
+                throw new TypeError("Unsupported document type");
+            }
+            const xml = type !== "text/html";
+            const parsed = createRoot.call(document, source, xml);
+            const doc = initDocument(parsed || createRoot.call(document), xml);
+            Object.defineProperty(doc, "contentType", {value: type});
+            if (!parsed) {
+                const error = doc.createElementNS("http://www.mozilla.org/newlayout/xml/parsererror.xml", "parsererror");
+                error.textContent = "Malformed XML";
+                doc.appendChild(error);
+            }
+            return doc;
+        }
+    };
+
     const implementation = {
         createDocumentType(name, publicId, systemId) {
             return createType.call(document, name, publicId, systemId);
@@ -41,7 +67,7 @@
             return doc;
         },
         createHTMLDocument(title) {
-            const doc = new Document();
+            const doc = initDocument(createRoot.call(document), false);
             doc.appendChild(this.createDocumentType("html", "", ""));
             const html = doc.appendChild(doc.createElement("html"));
             const head = html.appendChild(doc.createElement("head"));

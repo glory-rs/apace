@@ -320,13 +320,6 @@ pub(crate) fn init_element_proto(proto: &JsObject, context: &mut Context) {
         attributes::get_attribute_names,
         context,
     );
-    define_accessor(
-        proto,
-        "attributes",
-        Some(attributes::attributes),
-        None,
-        context,
-    );
     define_method(proto, "focus", 0, form_controls::focus, context);
     define_method(proto, "blur", 0, form_controls::blur, context);
     define_method(

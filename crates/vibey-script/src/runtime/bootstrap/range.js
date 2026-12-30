@@ -32,7 +32,7 @@
 
     function checkNode(node) {
         if (!(node instanceof Node)) throw new TypeError("Expected a Node");
-        nodeType.call(node);
+        if (!attributeData.has(node)) nodeType.call(node);
         return node;
     }
 
@@ -204,7 +204,7 @@
             const text = start.nodeType === 3 || start.nodeType === 4;
             const parent = text ? start.parentNode : start;
             const count = node.nodeType === 11 ? length(node) : 1;
-            if (!parent || isData(parent) || start === node || node.contains(parent) ||
+            if (!parent || parent.nodeType === 2 || node.nodeType === 2 || isData(parent) || start === node || node.contains(parent) ||
                 node.nodeType === 9 || (node.nodeType === 10 && parent.nodeType !== 9)) {
                 fail("HierarchyRequestError");
             }

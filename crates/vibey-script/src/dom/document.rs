@@ -202,15 +202,25 @@ fn ready_state(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult
 
 fn create_detached_document(
     _: &JsValue,
-    _: &[JsValue],
+    args: &[JsValue],
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let id = ctx
-        .doc
-        .borrow_mut()
-        .create_node(NodeData::Document(Box::default()));
-    Ok(node_wrapper(&ctx, id, context).into())
+    let id = if let [source, xml] = args {
+        let source = to_rust_string(source, context)?;
+        apace_html::DocumentHtmlParser::parse_detached(
+            &mut ctx.doc.borrow_mut().mutate(),
+            &source,
+            xml.to_boolean(),
+        )
+    } else {
+        Some(
+            ctx.doc
+                .borrow_mut()
+                .create_node(NodeData::Document(Box::default())),
+        )
+    };
+    Ok(node_or_null(&ctx, id, context))
 }
 
 fn create_document_type(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {

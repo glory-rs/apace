@@ -1,10 +1,9 @@
 //! Element attributes and reflected HTML attributes.
 
 use apace_dom::{LocalName, NodeId, QualName};
-use boa_engine::object::JsObject;
 use boa_engine::{Context, JsResult, JsValue};
 
-use crate::dom::{define_value, dom_ctx, js_str, this_node_id, to_rust_string};
+use crate::dom::{dom_ctx, js_str, this_node_id, to_rust_string};
 use crate::state::DomCtx;
 
 /// Construct a `QualName` for an attribute (no namespace)
@@ -98,33 +97,6 @@ pub(super) fn get_attribute_names(
         .map(|(name, _)| js_str(&name))
         .collect();
     Ok(boa_engine::object::builtins::JsArray::from_iter(names, context).into())
-}
-
-/// `element.attributes`: a snapshot `NamedNodeMap` — an array-like of
-/// `Attr`-shaped objects (`name`, `value`, `nodeName`, `nodeValue`), which is
-/// what jQuery's `.data()` walks to collect `data-*` attributes.
-pub(super) fn attributes(
-    this: &JsValue,
-    _: &[JsValue],
-    context: &mut Context,
-) -> JsResult<JsValue> {
-    let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
-    let items: Vec<JsValue> = read_attrs(&ctx, node_id)
-        .into_iter()
-        .map(|(name, value)| {
-            let attr = JsObject::with_object_proto(context.intrinsics());
-            define_value(&attr, "name", js_str(&name), context);
-            define_value(&attr, "nodeName", js_str(&name), context);
-            define_value(&attr, "localName", js_str(&name), context);
-            define_value(&attr, "value", js_str(&value), context);
-            define_value(&attr, "nodeValue", js_str(&value), context);
-            define_value(&attr, "specified", JsValue::from(true), context);
-            attr.into()
-        })
-        .collect();
-    let map = boa_engine::object::builtins::JsArray::from_iter(items.iter().cloned(), context);
-    Ok(map.into())
 }
 
 pub(super) fn set_attribute(

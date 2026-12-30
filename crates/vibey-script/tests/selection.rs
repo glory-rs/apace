@@ -294,3 +294,29 @@ fn live_range_uses_dom_offsets_and_selection_uses_rendered_offsets() {
         ]
     );
 }
+
+#[test]
+fn parsed_documents_and_attribute_roots_do_not_replace_the_native_selection() {
+    assert_eq!(
+        select(
+            "<div id='item'>live</div>",
+            r#"
+        const s = getSelection();
+        s.selectAllChildren(item);
+        const xml = new DOMParser().parseFromString('<root><part>other</part></root>', 'application/xml');
+        const range = xml.createRange();
+        range.selectNodeContents(xml.documentElement);
+        __apace_send_message(String(range));
+        __apace_send_message(String(range.startContainer.ownerDocument === xml));
+        s.setBaseAndExtent(xml.documentElement, 0, xml.documentElement, 1);
+        const attr = item.getAttributeNode("id");
+        __apace_send_message(String(item.attributes[0] === attr));
+        range.selectNodeContents(attr);
+        s.setBaseAndExtent(attr, 0, attr, 0);
+        __apace_send_message(String(s));
+        __apace_send_message(document.body.textContent);
+    "#
+        ),
+        ["other", "true", "true", "live", "live"]
+    );
+}

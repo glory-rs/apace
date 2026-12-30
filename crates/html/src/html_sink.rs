@@ -44,6 +44,9 @@ impl HtmlParserProvider for HtmlProvider {
 pub struct DocumentHtmlParser<'m, 'doc> {
     document_mutator: RefCell<&'m mut DocumentMutator<'doc>>,
 
+    document_id: NodeId,
+    xml_error: Option<&'m Cell<bool>>,
+
     /// Errors that occurred during parsing.
     pub errors: RefCell<Vec<Cow<'static, str>>>,
 
@@ -63,6 +66,8 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
 impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
     pub fn new(mutr: &'m mut DocumentMutator<'doc>) -> DocumentHtmlParser<'m, 'doc> {
         DocumentHtmlParser {
+            document_id: mutr.doc.root_node().id,
+            xml_error: None,
             document_mutator: RefCell::new(mutr),
             errors: RefCell::new(Vec::new()),
             quirks_mode: Cell::new(QuirksMode::NoQuirks),
@@ -95,24 +100,47 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
         if is_xhtml_doc {
             Self::parse_xml_into_mutator(mutr, html);
         } else {
-            // Parse as HTML
-            let mut sink = DocumentHtmlParser::new(mutr);
-            sink.is_xml = false;
-            let opts = ParseOpts {
-                tokenizer: TokenizerOpts::default(),
-                tree_builder: TreeBuilderOpts {
-                    exact_errors: false,
-                    scripting_enabled: false, // Enables parsing of <noscript> tags
-                    iframe_srcdoc: false,
-                    drop_doctype: false,
-                    quirks_mode: QuirksMode::NoQuirks,
-                },
-            };
-            html5ever::parse_document(sink, opts)
-                .from_utf8()
-                .read_from(&mut html.as_bytes())
-                .unwrap();
+            DocumentHtmlParser::new(mutr).parse_html(html);
         }
+    }
+
+    /// Parse into an independent document root without changing the live page
+    /// or running scripts. The caller supplies the DOMParser MIME type mode.
+    pub fn parse_detached(
+        mutr: &mut DocumentMutator<'_>,
+        source: &str,
+        xml: bool,
+    ) -> Option<NodeId> {
+        let id = mutr
+            .doc
+            .create_node(apace_dom::NodeData::Document(Box::default()));
+        let error = Cell::new(false);
+        let mut sink = DocumentHtmlParser::new(mutr);
+        sink.document_id = id;
+        if xml {
+            sink.xml_error = Some(&error);
+            sink.parse_xml(source);
+        } else {
+            sink.parse_html(source);
+        }
+        (!error.get()).then_some(id)
+    }
+
+    fn parse_html(self, html: &str) {
+        let opts = ParseOpts {
+            tokenizer: TokenizerOpts::default(),
+            tree_builder: TreeBuilderOpts {
+                exact_errors: false,
+                scripting_enabled: false, // Enables parsing of <noscript> tags
+                iframe_srcdoc: false,
+                drop_doctype: false,
+                quirks_mode: QuirksMode::NoQuirks,
+            },
+        };
+        html5ever::parse_document(self, opts)
+            .from_utf8()
+            .read_from(&mut html.as_bytes())
+            .unwrap();
     }
 
     /// Parse the input as XML (XHTML), regardless of its content.
@@ -123,9 +151,12 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
     /// information (a `Content-Type` header or an `.xht`/`.xhtml` file extension) should use
     /// this method instead.
     pub fn parse_xml_into_mutator<'a, 'd>(mutr: &'a mut DocumentMutator<'d>, xml: &str) {
-        let mut sink = DocumentHtmlParser::new(mutr);
-        sink.is_xml = true;
-        xml5ever::driver::parse_document(sink, Default::default())
+        DocumentHtmlParser::new(mutr).parse_xml(xml);
+    }
+
+    fn parse_xml(mut self, xml: &str) {
+        self.is_xml = true;
+        xml5ever::driver::parse_document(self, Default::default())
             .from_utf8()
             .read_from(&mut xml.as_bytes())
             .unwrap();
@@ -183,11 +214,14 @@ impl<'m, 'doc> TreeSink for DocumentHtmlParser<'m, 'doc> {
     }
 
     fn parse_error(&self, msg: Cow<'static, str>) {
+        if let Some(error) = self.xml_error {
+            error.set(true);
+        }
         self.errors.borrow_mut().push(msg);
     }
 
     fn get_document(&self) -> Self::Handle {
-        self.document_mutator.borrow().doc.root_node().id
+        self.document_id
     }
 
     fn elem_name<'a>(&'a self, target: &'a Self::Handle) -> Self::ElemName<'a> {
