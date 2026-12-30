@@ -150,6 +150,11 @@ impl ElementCx<'_, '_> {
         let mut strips = std::collections::HashMap::<NodeId, InlineStrip>::new();
         for (line_index, line) in lines.enumerate() {
             let cut = self.cuts.as_ref().and_then(|cuts| cuts.line(line_index));
+            let block_cut = self
+                .element
+                .inline_layout_data
+                .as_deref()
+                .and_then(|text| text.block_cut(line_index));
             let mut cursor = 0;
             for item in line.items() {
                 let parley::PositionedLayoutItem::GlyphRun(run) = item else {
@@ -181,9 +186,24 @@ impl ElementCx<'_, '_> {
                 }
 
                 let metrics = run.run().font_metrics();
-                let x = run.offset() as f64;
+                // A block ellipsis replaces the discarded part of the
+                // line, including the backgrounds of hanging spaces.
+                // Ordinary text-overflow still paints the inline box.
+                let mut x = run.offset();
+                let mut end = x + run.advance();
+                if let Some(cut) = block_cut {
+                    if cut.rtl {
+                        x = x.max(cut.edge);
+                    } else {
+                        end = end.min(cut.edge);
+                    }
+                    if end <= x {
+                        continue;
+                    }
+                }
+                let width = f64::from(end - x);
+                let x = f64::from(x);
                 let y = f64::from(run.baseline()) - f64::from(metrics.ascent);
-                let width = run.advance() as f64;
                 let height = f64::from(metrics.ascent) + f64::from(metrics.descent);
                 if !clip_text {
                     scene.fill(
