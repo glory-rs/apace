@@ -31,6 +31,8 @@ pub(super) const BOOTSTRAP_JS: &str = concat!(
     "\n",
     include_str!("bootstrap/stylesheets.js"),
     "\n",
+    include_str!("bootstrap/animations.js"),
+    "\n",
     include_str!("bootstrap/fonts.js"),
     "\n",
     include_str!("bootstrap/node_constants.js"),
