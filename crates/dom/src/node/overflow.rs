@@ -194,23 +194,132 @@ pub struct OverflowView<'a> {
 impl TextLayout {
     /// Unlike inline overflow, a block marker is shown on the last retained
     /// line even when the line itself fits.
-    pub fn block_cut(&self, index: usize, line: &Line<'_, TextBrush>) -> Option<TextCut> {
+    pub fn block_cut(&self, index: usize) -> Option<TextCut> {
         if self.clamped_lines != Some(index + 1) {
             return None;
         }
-        let marker = self.block_ellipsis.as_deref()?;
+        self.block_ellipsis.as_ref().map(|ellipsis| ellipsis.1)
+    }
+
+    /// Compute once at layout time. Painting, selection and hit testing all
+    /// consume the same cluster boundary, including after a style change.
+    pub(crate) fn fit_block_marker(
+        &self,
+        tree: &NodeTree,
+        index: usize,
+        marker: &OverflowMarker,
+    ) -> Option<TextCut> {
+        let line = self.layout.get(index)?;
         let m = line.metrics();
         let start = m.inline_min_coord.max(0.);
         let end = m.inline_max_coord.min(marker.width);
         let width = marker.layout.full_width();
         let rtl = self.layout.is_rtl();
-        cut_edge(line, rtl, start, end, width).or(Some(TextCut {
+        if m.advance - m.hanging_advance + width > end - start + EPSILON
+            && let Some(cut) = self.wrap_cut(tree, &line, start, end, width)
+        {
+            return Some(cut);
+        }
+        cut_edge(&line, rtl, start, end, width).or(Some(TextCut {
             edge: m.inline_min_coord + m.offset,
             glyph_index: 0,
             cluster_index: 0,
             marker_width: width,
             rtl,
         }))
+    }
+
+    // The block marker replaces whole words at soft wrap opportunities.
+    // Inline text-overflow, by contrast, can remove individual clusters.
+    fn wrap_cut(
+        &self,
+        tree: &NodeTree,
+        line: &Line<'_, TextBrush>,
+        start: f32,
+        end: f32,
+        width: f32,
+    ) -> Option<TextCut> {
+        use apace_stylo_takia::CopyStyleGetters;
+        use icu_segmenter::LineSegmenter;
+
+        let rtl = self.layout.is_rtl();
+        // Keep the visual cut for interleaved bidi runs and atomic boxes.
+        if line.runs().any(|r| r.is_rtl() != rtl)
+            || (self.layout.inline_boxes().len() != 0
+                && line
+                    .items()
+                    .any(|i| matches!(i, PositionedLayoutItem::InlineBox(_))))
+        {
+            return None;
+        }
+        let bytes = line.text_range();
+        let from = self.text_offset(bytes.start);
+        let text = self.text.get(from..self.text_offset(bytes.end))?;
+        let segmenter = LineSegmenter::new_for_non_complex_scripts(Default::default());
+        let mut breaks = segmenter.segment_str(text).skip(1).peekable();
+        let mut runs = line.runs().collect::<Vec<_>>();
+        let mut cut = TextCut {
+            edge: if rtl {
+                end
+            } else {
+                start + line.metrics().offset
+            },
+            glyph_index: 0,
+            cluster_index: 0,
+            marker_width: width.min((end - start).max(0.)),
+            rtl,
+        };
+        if rtl {
+            runs.reverse();
+            for cluster in runs.iter().flat_map(|r| r.clusters()) {
+                cut.glyph_index += cluster.glyphs().count();
+                cut.cluster_index += 1;
+            }
+        }
+        let mut best = cut;
+        let mut trimmed = cut;
+        for cluster in runs.iter().flat_map(|r| r.clusters()) {
+            let range = cluster.text_range();
+            let a = self.text_offset(range.start).checked_sub(from)?;
+            let b = self.text_offset(range.end).checked_sub(from)?;
+            let part = text.get(a..b)?;
+            let space = !part.is_empty() && part.chars().all(char::is_whitespace);
+            let count = cluster.glyphs().count();
+            if rtl {
+                cut.edge -= cluster.advance();
+                cut.glyph_index -= count;
+                cut.cluster_index -= 1;
+            } else {
+                cut.edge += cluster.advance();
+                cut.glyph_index += count;
+                cut.cluster_index += 1;
+            }
+            if !space {
+                trimmed = cut;
+            }
+            if (rtl && trimmed.edge < start + width - EPSILON)
+                || (!rtl && trimmed.edge > end - width + EPSILON)
+            {
+                break;
+            }
+            while breaks.peek().is_some_and(|offset| *offset < b) {
+                breaks.next();
+            }
+            if breaks.peek() != Some(&b) || b == text.len() {
+                continue;
+            }
+            let node = tree.get(cluster.style().brush.id)?;
+            let style = node
+                .primary_styles()
+                .or_else(|| tree.get(node.parent?)?.primary_styles())?;
+            if matches!(
+                crate::stylo_to_parley::text_wrap_mode(style.clone_text_wrap_mode()),
+                parley::style::TextWrapMode::Wrap
+            ) {
+                best = trimmed;
+            }
+        }
+        Some(best)
     }
 
     /// Return a byte offset in the source text, excluding generated bidi controls.
@@ -232,9 +341,7 @@ impl TextLayout {
                 let m = line.metrics();
                 y >= m.block_min_coord && y < m.block_max_coord
             })?;
-        let cut = self
-            .block_cut(index, &line)
-            .or_else(|| overflow?.cut(&line))?;
+        let cut = self.block_cut(index).or_else(|| overflow?.cut(&line))?;
         if cut.marker_width <= 0.0 || (cut.rtl && x > cut.edge) || (!cut.rtl && x < cut.edge) {
             return None;
         }

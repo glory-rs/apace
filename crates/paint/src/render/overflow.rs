@@ -90,7 +90,7 @@ impl Cuts {
                 continue;
             }
             let Some(cut) = text
-                .block_cut(index, &line)
+                .block_cut(index)
                 .or_else(|| overflow.as_ref()?.cut(&line))
             else {
                 continue;
@@ -219,7 +219,7 @@ impl ElementCx<'_, '_> {
             .enumerate()
             .map(|(index, line)| {
                 let marker = if text.clamped_lines == Some(index + 1) {
-                    text.block_ellipsis.as_deref().or(marker)
+                    text.block_ellipsis.as_deref().map(|e| &e.0).or(marker)
                 } else {
                     marker
                 };

@@ -131,6 +131,7 @@ impl BaseDocument {
         let text = match &clamp_style.get_box().line_clamp.block_ellipsis {
             BlockEllipsis::NoEllipsis => return None,
             BlockEllipsis::Ellipsis => "…",
+            BlockEllipsis::String(value) if value.as_ref().is_empty() => return None,
             BlockEllipsis::String(value) => value.as_ref(),
         };
         self.shape_marker(id, layout.is_rtl(), width, text, &styles, true)
