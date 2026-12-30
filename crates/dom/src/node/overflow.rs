@@ -451,7 +451,7 @@ impl TextLayout {
             return None;
         }
         let x = x * self.layout.scale();
-        let y = (y - self.block_offset) * self.layout.scale();
+        let y = y * self.layout.scale();
         let (index, line) = self
             .layout
             .lines()
@@ -496,7 +496,13 @@ impl TextLayout {
         {
             return None;
         }
-        let scroll = owner.scroll_offset().x as f32 * self.layout.scale();
+        let offset = owner.scroll_offset();
+        let scroll = if owner.vertical_inline_text(self) {
+            offset.y
+        } else {
+            offset.x
+        } as f32
+            * self.layout.scale();
         let rtl = self.layout.is_rtl();
         Some(marker.view(rtl, scroll))
     }
@@ -519,7 +525,9 @@ impl OverflowView<'_> {
         let mut start = self.scroll;
         let mut end = self.scroll + self.marker.width;
         // Floats can make the line narrower than the container.
-        if m.inline_min_coord > EPSILON || m.inline_max_coord < self.marker.width - EPSILON {
+        // Relative positioning translates a full-width line without
+        // moving its scrollport. Only exclusions narrow the clip.
+        if m.inline_max_coord - m.inline_min_coord < self.marker.width - EPSILON {
             start = start.max(m.inline_min_coord);
             end = end.min(m.inline_max_coord);
         }
