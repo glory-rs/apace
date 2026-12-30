@@ -35,6 +35,10 @@ pub enum TopLayerError {
     Capacity,
 }
 
+pub(crate) fn is_manual_popover_value(value: &str) -> bool {
+    !value.is_empty() && !value.eq_ignore_ascii_case("auto") && !value.eq_ignore_ascii_case("hint")
+}
+
 impl BaseDocument {
     pub fn top_layers(&self) -> &[TopLayer] {
         &self.top_layers
@@ -112,6 +116,27 @@ impl BaseDocument {
         Ok(true)
     }
 
+    /// Open or close a manual HTML popover without taking over a host layer.
+    pub fn set_manual_popover(&mut self, id: NodeId, open: bool) -> Result<bool, TopLayerError> {
+        let node = self.nodes.get(id).ok_or(TopLayerError::MissingNode)?;
+        if node.flags.is_top_layer() && !node.flags.is_manual_popover() {
+            return Err(TopLayerError::InvalidTarget);
+        }
+        if open
+            && !node.element_data().is_some_and(|el| {
+                el.name.ns == markup5ever::ns!(html)
+                    && el
+                        .attr(crate::LocalName::from("popover"))
+                        .is_some_and(is_manual_popover_value)
+            })
+        {
+            return Err(TopLayerError::InvalidTarget);
+        }
+        let changed = self.set_top_layer(id, open.then(TopLayerConfig::default))?;
+        self.nodes[id].flags.set(NodeFlags::MANUAL_POPOVER, open);
+        Ok(changed)
+    }
+
     pub(crate) fn retire_top_layer(&mut self, node_id: NodeId) {
         if let Some(index) = self
             .top_layers
@@ -126,6 +151,7 @@ impl BaseDocument {
     fn update_top_layer_state(&mut self, node_id: NodeId, config: Option<TopLayerConfig>) {
         let state = ElementState::POPOVER_OPEN | ElementState::MODAL;
         self.snapshot_node_and(node_id, state, |node| {
+            node.flags.remove(NodeFlags::MANUAL_POPOVER);
             node.flags.set(NodeFlags::IS_TOP_LAYER, config.is_some());
             node.flags.set(
                 NodeFlags::CONTAIN_TOP_LAYER_SCROLL,

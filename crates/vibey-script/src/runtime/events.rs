@@ -217,8 +217,62 @@ impl ScriptRuntime {
         make_event: impl FnOnce(&DomCtx, &JsValue, &mut Context) -> JsObject,
         event_state: &mut EventState,
     ) -> bool {
-        let ctx = self.ctx.clone();
-        let context = &mut self.context;
+        Self::dispatch_with_context(
+            self.ctx.clone(),
+            &mut self.context,
+            chain,
+            name,
+            bubbles,
+            make_event,
+            event_state,
+        )
+    }
+
+    pub(crate) fn popover_event(
+        this: &JsValue,
+        args: &[JsValue],
+        context: &mut Context,
+    ) -> JsResult<JsValue> {
+        let ctx = dom_ctx(context)?;
+        let id = crate::dom::this_node_id(this)?;
+        let before = args.first().is_some_and(JsValue::to_boolean);
+        let old = args.get(1).is_some_and(JsValue::to_boolean);
+        let new = args.get(2).is_some_and(JsValue::to_boolean);
+        let name = if before { "beforetoggle" } else { "toggle" };
+        let cancelable = before && new;
+        let mut state = EventState::default();
+        Self::dispatch_with_context(
+            ctx,
+            context,
+            &[id],
+            name,
+            false,
+            |ctx, target, context| {
+                let event = create_event(ctx, name, false, cancelable, target, context);
+                for (key, open) in [("oldState", old), ("newState", new)] {
+                    crate::dom::define_value(
+                        &event,
+                        key,
+                        js_str(if open { "open" } else { "closed" }),
+                        context,
+                    );
+                }
+                event
+            },
+            &mut state,
+        );
+        Ok(JsValue::from(cancelable && state.is_cancelled()))
+    }
+
+    fn dispatch_with_context(
+        ctx: DomCtx,
+        context: &mut Context,
+        chain: &[NodeId],
+        name: &str,
+        bubbles: bool,
+        make_event: impl FnOnce(&DomCtx, &JsValue, &mut Context) -> JsObject,
+        event_state: &mut EventState,
+    ) -> bool {
         let on_name = JsString::from(format!("on{name}"));
 
         // Fast path: bail if no listener of this type could possibly be registered

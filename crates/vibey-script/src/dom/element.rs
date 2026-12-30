@@ -17,6 +17,14 @@ pub(crate) use attributes::{attr_name, read_attr, write_attr};
 pub(crate) use scrolling::parse_scroll_to_args;
 
 pub(crate) fn init_element_proto(proto: &JsObject, context: &mut Context) {
+    define_method(
+        proto,
+        "popoverEvent",
+        3,
+        crate::runtime::ScriptRuntime::popover_event,
+        context,
+    );
+    define_method(proto, "popoverState", 1, popover_state, context);
     define_accessor(proto, "tagName", Some(tag_name), None, context);
     define_accessor(proto, "localName", Some(local_name), None, context);
     define_accessor(proto, "namespaceURI", Some(namespace_uri), None, context);
@@ -526,4 +534,30 @@ fn previous_element_sibling(
     let node_id = this_node_id(this)?;
     let sibling_id = element_sibling(&ctx.doc.borrow(), node_id, -1);
     Ok(super::node_or_null(&ctx, sibling_id, context))
+}
+
+/// Internal binding consumed by the HTMLElement bootstrap. The document
+/// owns the state, including cleanup when a node leaves the tree.
+fn popover_state(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let id = this_node_id(this)?;
+    if let Some(open) = args.first() {
+        let result = ctx
+            .doc
+            .borrow_mut()
+            .set_manual_popover(id, open.to_boolean());
+        if result.is_err() {
+            return Err(super::dom_exception(
+                context,
+                "InvalidStateError",
+                "Cannot change the popover state",
+            ));
+        }
+    }
+    let open = ctx
+        .doc
+        .borrow()
+        .get_node(id)
+        .is_some_and(|n| n.flags.is_manual_popover());
+    Ok(JsValue::from(open))
 }

@@ -330,6 +330,13 @@ impl DocumentMutator<'_> {
     }
 
     pub fn set_attribute(&mut self, node_id: NodeId, name: QualName, value: &str) {
+        if name.ns == markup5ever::ns!()
+            && &*name.local == "popover"
+            && self.doc.nodes[node_id].flags.is_manual_popover()
+            && !crate::top_layer::is_manual_popover_value(value)
+        {
+            self.doc.retire_top_layer(node_id);
+        }
         // Inline declarations still invalidate selectors and inherited styles,
         // but their layout damage comes from the computed-style difference.
         // A top/height edit must not reconstruct all descendant text contexts.
@@ -515,6 +522,12 @@ impl DocumentMutator<'_> {
     }
 
     pub fn clear_attribute(&mut self, node_id: NodeId, name: QualName) {
+        if name.ns == markup5ever::ns!()
+            && &*name.local == "popover"
+            && self.doc.nodes[node_id].flags.is_manual_popover()
+        {
+            self.doc.retire_top_layer(node_id);
+        }
         // A class or inline style mutation only changes selector inputs.
         // Keep the existing boxes until Stylo classifies the actual change.
         let rounded = self.doc.nodes.rounded_root;
