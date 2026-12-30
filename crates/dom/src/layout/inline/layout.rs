@@ -743,6 +743,8 @@ impl LayoutPassState<'_> {
         // Out-of-flow candidates bubbled up from this container and its in-flow subtree.
         // These are laid out by the out-of-flow positioning pass (`compute_oof_layout`).
         let mut oof_candidates = OofCandidates::new();
+        #[cfg(feature = "floats")]
+        let mut float_candidates: Vec<(NodeId, OofCandidates)> = Vec::new();
 
         // Perform inline layout
         #[cfg(feature = "floats")]
@@ -817,7 +819,7 @@ impl LayoutPassState<'_> {
 
                         let margin_sum = margin.sum_axes();
 
-                        let mut output = self.compute_child_layout(
+                        let output = self.compute_child_layout(
                             crate::takia_node_id(node_id),
                             float_child_inputs,
                         );
@@ -851,11 +853,10 @@ impl LayoutPassState<'_> {
                         layout.location = location;
                         layout.margin = margin;
 
-                        // Translate anchors from item-relative to container-relative
-                        // coordinates and collect candidates bubbled from the float's subtree
+                        // The final relative inset can depend on the container height.
+                        // Defer translating anchors until that size is known.
                         if !output.oof_candidates.is_empty() {
-                            output.oof_candidates.translate(location);
-                            oof_candidates.append(&mut output.oof_candidates);
+                            float_candidates.push((node_id, output.oof_candidates));
                         }
 
                         // dbg!(&layout.size);
@@ -1133,6 +1134,20 @@ impl LayoutPassState<'_> {
                     let box_inputs = inline_box_inputs(style.size().width, margin, child_inputs);
                     drop(style);
 
+                    let is_relative = position == takia::Position::Relative;
+                    let inset_offset = if is_relative {
+                        takia::Point {
+                            x: if container_direction == Direction::Rtl {
+                                inset.right.map(|x| -x).or(inset.left).unwrap_or(0.0)
+                            } else {
+                                inset.left.or(inset.right.map(|x| -x)).unwrap_or(0.0)
+                            },
+                            y: inset.top.or(inset.bottom.map(|x| -x)).unwrap_or(0.0),
+                        }
+                    } else {
+                        takia::Point::ZERO
+                    };
+
                     if is_absolute {
                         // The static-position rectangle
                         // (https://www.w3.org/TR/css-position-3/#staticpos-rect):
@@ -1197,6 +1212,10 @@ impl LayoutPassState<'_> {
                             data.clamped_out = clamp.is_some_and(|n| index >= n);
                         }
                         let layout = &mut data.unrounded_layout;
+                        // Relative positioning moves the painted box without changing
+                        // the exclusion area used to break the surrounding lines.
+                        layout.location.x += inset_offset.x;
+                        layout.location.y += inset_offset.y;
                         layout.padding = padding; //.map(|p| p / scale);
                         layout.border = border; //.map(|p| p / scale);
                         layout.margin = margin;
@@ -1212,20 +1231,6 @@ impl LayoutPassState<'_> {
                         if inputs.run_mode == RunMode::PerformLayout {
                             node.layout_data_mut().clamped_out = clamp.is_some_and(|n| index >= n);
                         }
-                        let is_relative = position == takia::Position::Relative;
-                        let inset_offset = if is_relative {
-                            takia::Point {
-                                x: if container_direction == Direction::Rtl {
-                                    inset.right.map(|x| -x).or(inset.left).unwrap_or(0.0)
-                                } else {
-                                    inset.left.or(inset.right.map(|x| -x)).unwrap_or(0.0)
-                                },
-                                y: inset.top.or(inset.bottom.map(|x| -x)).unwrap_or(0.0),
-                            }
-                        } else {
-                            takia::Point::ZERO
-                        };
-
                         let layout = node.unrounded_layout_mut();
                         layout.size = size;
                         layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
@@ -1279,6 +1284,12 @@ impl LayoutPassState<'_> {
             .downcast_element_mut()
             .unwrap()
             .inline_layout_data = Some(inline_layout);
+
+        #[cfg(feature = "floats")]
+        for (id, mut candidates) in float_candidates {
+            candidates.translate(self.nodes[id].unrounded_layout().location);
+            oof_candidates.append(&mut candidates);
+        }
 
         let oof_position_inset = takia::Rect {
             left: border.left,
