@@ -515,8 +515,38 @@ impl Node {
         }
     }
 
+    // Ruby bases and annotations suppress line breaks. The Servo style
+    // backend does not perform ruby inlinification. Unparented internal
+    // table boxes participate here through their anonymous inline table.
+    fn in_ruby_segment(&self) -> bool {
+        let mut parent = self.parent;
+        while let Some(id) = parent {
+            let node = &self.tree()[id];
+            let Some(style) = node.primary_styles() else {
+                return false;
+            };
+            let display = style.clone_display();
+            if !display.is_inline_flow() && !display.is_contents() {
+                return false;
+            }
+            if node.data.is_element_with_tag_name(&local_name!("ruby")) {
+                return true;
+            }
+            parent = node.parent;
+        }
+        false
+    }
+
     pub(crate) fn display_style(&self) -> Option<StyloDisplay> {
-        let display = self.primary_styles().as_ref()?.clone_display();
+        let styles = self.primary_styles()?;
+        let display = styles.clone_display();
+        if (display == StyloDisplay::Table || display.outside() == DisplayOutside::InternalTable)
+            && !styles.clone_position().is_absolutely_positioned()
+            && !styles.clone_float().is_floating()
+            && self.in_ruby_segment()
+        {
+            return Some(StyloDisplay::InlineTable);
+        }
         Some(
             if self.element_data().is_some_and(|el| el.is_button_input()) {
                 apace_stylo_takia::convert::button_input_display(display)
