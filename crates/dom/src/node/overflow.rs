@@ -333,6 +333,10 @@ impl TextLayout {
                 .iter()
                 .position(|(key, _)| *key == options)
                 .unwrap_or_else(|| {
+                    // Keep dictionary-based breaks in sync with Parley.
+                    #[cfg(feature = "complex-scripts")]
+                    let segmenter = LineSegmenter::new_dictionary(options);
+                    #[cfg(not(feature = "complex-scripts"))]
                     let segmenter = LineSegmenter::new_for_non_complex_scripts(options);
                     policies.push((options, segmenter.segment_str(text).peekable()));
                     policies.len() - 1
