@@ -122,6 +122,7 @@ pub(in crate::layout) fn balance_lines(
     layout: &mut parley::Layout<crate::node::TextBrush>,
     width: f32,
     count: usize,
+    marker_width: f32,
 ) -> Option<f32> {
     if !(2..=6).contains(&count)
         || !width.is_finite()
@@ -158,9 +159,14 @@ pub(in crate::layout) fn balance_lines(
         if !layout
             .lines()
             .any(|l| l.break_reason() == parley::BreakReason::Emergency)
-            && layout
-                .get(count - 1)
-                .is_some_and(|l| l.text_range().end >= end)
+            && layout.get(count - 1).is_some_and(|l| {
+                // Balance only the retained text. The final line must
+                // leave room for its marker in the same candidate width.
+                let m = l.metrics();
+                l.text_range().end >= end
+                    && (marker_width == 0.
+                        || m.advance - m.hanging_advance + marker_width <= mid + 0.01)
+            })
         {
             high = mid;
         } else {
@@ -1498,6 +1504,7 @@ impl LayoutPassState<'_> {
             }
             trim.min((line.metrics().block_max_coord - other).max(0.))
         };
+        let mut balanced_marker = None;
         let mut paragraph_widths = None;
         let mut balanced_measure = None;
         if balance {
@@ -1506,9 +1513,10 @@ impl LayoutPassState<'_> {
                 .height
                 .or(node_max_size.height)
                 .map(|h| (h - content_box_inset.vertical_axis_sum()).max(0.) * scale);
-            let visible = self
+            let target = self
                 .clamp_target
-                .filter(|t| t.id == node_id)
+                .filter(|t| t.id == node_id && t.lines.is_some());
+            let visible = target
                 .and_then(|t| t.lines)
                 .or_else(|| {
                     self.doc
@@ -1523,7 +1531,21 @@ impl LayoutPassState<'_> {
                 paragraph_widths = balance_paragraphs(&mut inline_layout.layout, width);
             }
             if paragraph_widths.is_none() {
-                balanced_measure = balance_lines(&mut inline_layout.layout, width, visible);
+                // An ancestor may clamp at the end of this paragraph,
+                // even when none of this paragraph's own lines are hidden.
+                if (visible < count || target.is_some())
+                    && (2..=6).contains(&visible)
+                    && let Some(last) = inline_layout.layout.get(visible - 1)
+                {
+                    let rtl = inline_layout.paragraph_rtl(last.text_range().start);
+                    let owner = target.map_or(node_id, |t| t.owner);
+                    balanced_marker = self.doc.block_ellipsis(owner, node_id, rtl, width, false);
+                }
+                let marker_width = balanced_marker
+                    .as_ref()
+                    .map_or(0., |m| m.layout.full_width());
+                balanced_measure =
+                    balance_lines(&mut inline_layout.layout, width, visible, marker_width);
             }
             if let Some(measure) = balanced_measure
                 && first_end > 0
@@ -1740,7 +1762,9 @@ impl LayoutPassState<'_> {
                     hyphenated,
                 )
             };
-            let mut marker = shape(false)?;
+            let mut marker = balanced_marker
+                .filter(|marker| marker.layout.is_rtl() == rtl)
+                .or_else(|| shape(false))?;
             // A discretionary hyphen is visible only at the chosen break.
             // Keep it in the replacement so hit testing and selection use
             // the exact width painted at that boundary.

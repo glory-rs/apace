@@ -101,7 +101,7 @@ impl LayoutPassState<'_> {
                     .count();
                 // Balancing the retained lines may itself increase their
                 // height. Check the resulting lines against the limit below.
-                super::inline::balance_lines(&mut natural, width, visible);
+                super::inline::balance_lines(&mut natural, width, visible, 0.);
                 &natural
             } else {
                 &text.layout
