@@ -122,6 +122,8 @@ input[type="button"] {
 input[type="submit"],
 input[type="reset"],
 input[type="button"] {
+    /* Value labels are single-line by default. Authors can opt into wrapping. */
+    white-space: pre;
     overflow: clip !important;
 }
 

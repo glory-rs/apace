@@ -72,9 +72,11 @@ pub(super) fn has_line_clamp(
         && !clamp.webkit_legacy
         && !style.is_multicol()
         && !crate::layout::clamp::is_fieldset(node)
+        // Use the same inner display as box construction. An input button
+        // lays out a value label even when its specified display is flex.
         && matches!(
-            style.clone_display().inside(),
-            DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell
+            node.display_style().map(|d| d.inside()),
+            Some(DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell)
         )
 }
 
