@@ -953,13 +953,16 @@ impl LayoutPassState<'_> {
         inline_layout.block_offset = block_offset;
         if inputs.run_mode == RunMode::PerformLayout {
             inline_layout.clamped_lines = clamp;
-            inline_layout.block_ellipsis = clamp.and_then(|_| {
-                self.doc.block_ellipsis(
+            inline_layout.block_ellipsis = clamp.and_then(|n| {
+                let index = n.checked_sub(1)?;
+                let marker = self.doc.block_ellipsis(
                     target.map_or(node_id, |t| t.owner),
                     node_id,
                     &inline_layout.layout,
                     width,
-                )
+                )?;
+                let cut = inline_layout.fit_block_marker(&self.doc.nodes, index, &marker)?;
+                Some(Box::new((*marker, cut)))
             });
             inline_layout.overflow_marker =
                 self.doc
