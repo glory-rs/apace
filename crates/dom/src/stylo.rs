@@ -1145,6 +1145,43 @@ impl<'a> TElement for ApaceNode<'a> {
                 .find(|declaration| matches!(declaration, PropertyDeclaration::FontFamily(_)))
         }
 
+        // https://html.spec.whatwg.org/multipage/rendering.html#tables-2
+        // A table's cellpadding is a hint on its own HTML cells. Stop at
+        // the innermost table even when it has no cellpadding attribute.
+        if elem.name.ns == ns!(html) && matches!(*tag, local_name!("td") | local_name!("th")) {
+            use style::values::generics::NonNegative;
+            use style::values::specified::{LengthPercentage, NoCalcLength};
+            let mut parent = self.parent_node();
+            while let Some(node) = parent {
+                let Some(ancestor) = node.element_data() else {
+                    break;
+                };
+                if ancestor.name.local == local_name!("table") {
+                    if let Some(value) = ancestor.attr(local_name!("cellpadding"))
+                        && let Ok(px) = style::servo::attr::parse_unsigned_integer(value.chars())
+                    {
+                        let padding =
+                            NonNegative(LengthPercentage::Length(NoCalcLength::from_px(px as f32)));
+                        push_style(PropertyDeclaration::PaddingTop(padding.clone()));
+                        push_style(PropertyDeclaration::PaddingRight(padding.clone()));
+                        push_style(PropertyDeclaration::PaddingBottom(padding.clone()));
+                        push_style(PropertyDeclaration::PaddingLeft(padding));
+                    }
+                    break;
+                }
+                if !matches!(
+                    ancestor.name.local,
+                    local_name!("tr")
+                        | local_name!("tbody")
+                        | local_name!("thead")
+                        | local_name!("tfoot")
+                ) {
+                    break;
+                }
+                parent = node.parent_node();
+            }
+        }
+
         // `<input type=image>` is the only input type that is replaced
         // content, and it is the only one that takes the embedded-content
         // presentational attributes. The type attribute is matched ASCII
