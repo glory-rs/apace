@@ -1327,6 +1327,24 @@ impl Node {
                 }
             }
 
+            if *tag == local_name!("li")
+                && elem.name.ns == ns!(html)
+                && *name == local_name!("value")
+                && attr.name.ns == ns!()
+                && let Ok(n) = style::servo::attr::parse_integer(value.chars())
+            {
+                use style::values::generics::counters::CounterPair;
+                use style::values::specified::Integer;
+                use style::values::specified::counters::CounterSet;
+                push_style(PropertyDeclaration::CounterSet(CounterSet::new(vec![
+                    CounterPair {
+                        name: style::values::CustomIdent(Atom::from("list-item")),
+                        value: Integer::new(n),
+                        is_reversed: false,
+                    },
+                ])));
+            }
+
             // A `font` element's `face` sets `font-family` to the attribute's value, and
             // its `size` maps to a font size keyword.
             // https://html.spec.whatwg.org/multipage/rendering.html#phrasing-content-3
