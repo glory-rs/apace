@@ -271,46 +271,22 @@ fn break_with_measure(
     breaker.finish();
 }
 
-/// When the retained line fits with its marker, alignment must include
-/// that marker. Keep the original breaks and adjust just the retained
-/// line's alignment width, so glyphs, selection and hit testing agree.
+/// Keep all source clusters and original breaks. Adjust only the retained
+/// line's alignment width by the change in advance from inserting the marker
+/// and removing any elided text. This keeps selection and hit testing aligned.
 fn align_block_marker(
     layout: &mut parley::Layout<crate::node::TextBrush>,
     index: usize,
     width: f32,
     alignment: parley::layout::Alignment,
-    last: Option<parley::layout::Alignment>,
-    marker_width: f32,
+    delta: f32,
     first_chars: Option<u32>,
 ) -> Option<f32> {
     use parley::layout::Alignment;
-    if layout.is_rtl()
-        || layout.inline_boxes().len() != 0
-        || last.is_some()
-        || !matches!(
-            alignment,
-            Alignment::Right | Alignment::End | Alignment::Center | Alignment::Justify
-        )
-    {
-        return None;
-    }
     let line = layout.get(index)?;
     let m = line.metrics();
     let natural = m.advance - m.hanging_advance;
-    if !width.is_finite()
-        || natural + marker_width > width
-        || m.inline_min_coord != 0.
-        || (m.inline_max_coord - width).abs() > 0.01
-        // Forced and final lines still center or end-align their marker.
-        // Justification alone falls back to start on those lines.
-        || (alignment == Alignment::Justify && matches!(
-            line.break_reason(),
-            parley::BreakReason::Explicit | parley::BreakReason::None
-        ))
-    {
-        return None;
-    }
-    let measure = width - marker_width;
+    let measure = width - delta;
     let mut breaker = layout.break_lines();
     breaker.state_mut().set_layout_max_advance(width);
     breaker.state_mut().set_line_max_advance(width);
@@ -331,11 +307,11 @@ fn align_block_marker(
         alignment,
         AlignmentOptions {
             align_when_overflowing: false,
-            last_line_alignment: last,
+            last_line_alignment: None,
         },
     );
     Some(if alignment == Alignment::Center {
-        layout.get(index)?.metrics().offset + natural + marker_width
+        layout.get(index)?.metrics().offset + natural + delta
     } else {
         width
     })
@@ -1782,24 +1758,53 @@ impl LayoutPassState<'_> {
             } else {
                 None
             };
-            let aligned_end = if !plaintext
+            use parley::Alignment;
+            let line = inline_layout.layout.get(index)?;
+            let m = line.metrics();
+            let natural = m.advance - m.hanging_advance;
+            let marker_width = marker.layout.full_width();
+            let fits = natural + marker_width <= width;
+            let can_align = !plaintext
                 && !balance
+                && !rtl
+                && !inline_layout.layout.is_rtl()
                 && !inline_layout.has_float_exclusions
                 && resolved_text_indent == 0.
-            {
+                && inline_layout.layout.inline_boxes().len() == 0
+                && last_line_alignment.is_none()
+                && width.is_finite()
+                && m.inline_min_coord == 0.
+                && (m.inline_max_coord - width).abs() <= 0.01
+                && (matches!(
+                    alignment,
+                    Alignment::Center | Alignment::Right | Alignment::End
+                ) || (alignment == Alignment::Justify
+                    && fits
+                    && !matches!(
+                        line.break_reason(),
+                        parley::BreakReason::Explicit | parley::BreakReason::None
+                    )));
+            let realign = can_align && !fits;
+            let aligned_end = if realign {
+                // Choose the cut without the old alignment offset. The new
+                // offset depends on which word or cluster actually fits.
+                inline_layout
+                    .layout
+                    .align(Alignment::Left, AlignmentOptions::default());
+                None
+            } else if can_align {
                 align_block_marker(
                     &mut inline_layout.layout,
                     index,
                     width,
                     alignment,
-                    last_line_alignment,
-                    marker.layout.full_width(),
+                    marker_width,
                     first_chars,
                 )
             } else {
                 None
             };
-            let cut = inline_layout.fit_block_marker(
+            let mut cut = inline_layout.fit_block_marker(
                 &self.doc.nodes,
                 index,
                 &mut marker,
@@ -1807,6 +1812,20 @@ impl LayoutPassState<'_> {
                 aligned_end,
                 plaintext,
             )?;
+            if realign {
+                // Preserve every source cluster, but align using the net
+                // change in advance after replacing the hidden suffix.
+                let delta = (cut.edge + cut.marker_width).min(width) - natural;
+                align_block_marker(
+                    &mut inline_layout.layout,
+                    index,
+                    width,
+                    alignment,
+                    delta,
+                    first_chars,
+                )?;
+                cut.edge += inline_layout.layout.get(index)?.metrics().offset;
+            }
             if inputs.run_mode == RunMode::PerformLayout {
                 marker.inline_end = self.doc.block_marker_overflow(&marker, cut);
             }
