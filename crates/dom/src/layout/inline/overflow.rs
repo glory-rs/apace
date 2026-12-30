@@ -63,11 +63,15 @@ fn collapse_marker_breaks(text: &str, block: bool) -> String {
     result
 }
 
-pub(super) fn has_line_clamp(style: &style::properties::ComputedValues) -> bool {
+pub(super) fn has_line_clamp(
+    node: &crate::node::Node,
+    style: &style::properties::ComputedValues,
+) -> bool {
     let clamp = &style.get_box().line_clamp;
     !clamp.max_lines.is_none()
         && !clamp.webkit_legacy
         && !style.is_multicol()
+        && !crate::layout::clamp::is_fieldset(node)
         && matches!(
             style.clone_display().inside(),
             DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell
@@ -87,7 +91,7 @@ impl BaseDocument {
     ) -> Option<usize> {
         let style = self.nodes[id].primary_styles()?;
         let clamp = &style.get_box().line_clamp;
-        if !has_line_clamp(&style) {
+        if !has_line_clamp(&self.nodes[id], &style) {
             return None;
         }
         let mut limit = clamp
