@@ -440,6 +440,7 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
             // collapse. The Parley layout retains its collected wrap mode, so
             // relayout alone would keep using the previous value.
             || old.clone_text_wrap_mode() != new.clone_text_wrap_mode()
+            || old.get_inherited_text().text_wrap_style != new.get_inherited_text().text_wrap_style
         {
             return true;
         }

@@ -3,3 +3,4 @@ mod layout;
 mod overflow;
 
 pub(crate) use build::build_inline_layout_into;
+pub(super) use layout::balance_lines;

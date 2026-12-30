@@ -19,6 +19,72 @@ use takia::{BlockItemStyle as _, Clear, Float, prelude::TakiaMaxContent};
 use crate::layout::{LayoutPassState, resolve_calc_value};
 use crate::stylo_to_parley;
 
+/// Find the shortest measure that keeps the same text on the same
+/// number of lines. The final pass keeps the original width for alignment.
+/// Leave the normal breaker in charge of floats and forced breaks.
+pub(in crate::layout) fn balance_lines(
+    layout: &mut parley::Layout<crate::node::TextBrush>,
+    width: f32,
+    count: usize,
+) {
+    if !(2..=6).contains(&count)
+        || !width.is_finite()
+        || width <= 0.
+        || layout.inline_boxes().len() != 0
+        || layout.lines().take(count).any(|line| {
+            let m = line.metrics();
+            m.inline_min_coord != 0.
+                || (m.inline_max_coord - width).abs() > 0.01
+                || line.break_reason() == parley::BreakReason::Explicit
+        })
+    {
+        return;
+    }
+    let end = layout.get(count - 1).unwrap().text_range().end;
+    let mut high = width;
+    let mut low = 0.;
+    for _ in 0..12 {
+        if high - low < 0.1 {
+            break;
+        }
+        let mid = (low + high) * 0.5;
+        // Only probe the visible prefix. A clamped paragraph can have
+        // arbitrarily many more lines after it.
+        let mut probe = layout.break_lines();
+        probe.state_mut().set_layout_max_advance(mid);
+        for _ in 0..count {
+            probe.state_mut().set_line_max_advance(mid);
+            if probe.break_next().is_none() {
+                break;
+            }
+        }
+        probe.finish();
+        if !layout
+            .lines()
+            .any(|l| l.break_reason() == parley::BreakReason::Emergency)
+            && layout
+                .get(count - 1)
+                .is_some_and(|l| l.text_range().end >= end)
+        {
+            high = mid;
+        } else {
+            low = mid;
+        }
+    }
+    let mut breaker = layout.break_lines();
+    breaker.state_mut().set_layout_max_advance(width);
+    breaker.state_mut().set_line_max_advance(high);
+    let mut index = 0;
+    while breaker.break_next().is_some() {
+        breaker.set_prior_line_width(width);
+        index += 1;
+        breaker
+            .state_mut()
+            .set_line_max_advance(if index < count { high } else { width });
+    }
+    breaker.finish();
+}
+
 /// Subtract a child's margins from the definite axes of the available space it is laid out in.
 /// Takia's convention is that the parent subtracts a child's margins from the available space
 /// before passing it to the child, and that the child does not subtract them again.
@@ -685,6 +751,7 @@ impl LayoutPassState<'_> {
             let mut breaker = inline_layout.layout.break_lines();
             let initial_slot = block_ctx.find_content_slot(0.0, Clear::None, None);
             let mut has_active_floats = initial_slot.segment_id.is_some();
+            inline_layout.has_float_exclusions = has_active_floats;
             let state = breaker.state_mut();
             state.set_layout_max_advance(width);
             state.set_line_max_advance(initial_slot.width * scale);
@@ -823,6 +890,28 @@ impl LayoutPassState<'_> {
             container_pb.top + float_height_contribution,
         );
 
+        if self.nodes[node_id].primary_styles().is_some_and(|s| {
+            matches!(
+                s.get_inherited_text().text_wrap_style,
+                style::values::specified::text::TextWrapStyle::Balance
+            )
+        }) {
+            let count = inline_layout.content_lines();
+            let height = node_size
+                .height
+                .or(node_max_size.height)
+                .map(|h| (h - content_box_inset.vertical_axis_sum()).max(0.) * scale);
+            let visible = self
+                .clamp_target
+                .filter(|t| t.id == node_id)
+                .and_then(|t| t.lines)
+                .or_else(|| {
+                    self.doc
+                        .clamped_lines(node_id, &inline_layout.layout, count, height)
+                })
+                .unwrap_or(count);
+            balance_lines(&mut inline_layout.layout, width, visible);
+        }
         let (alignment, last_line_alignment) = self.nodes[node_id]
             .primary_styles()
             .map(|s| {
