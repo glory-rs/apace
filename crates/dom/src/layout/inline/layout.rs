@@ -177,6 +177,94 @@ pub(in crate::layout) fn balance_lines(
     Some(high)
 }
 
+// Balance the fraction of each line left available by floats. Reuse the
+// original exclusions only while their geometry and source order stay valid.
+#[cfg(feature = "floats")]
+fn balance_around_floats(
+    layout: &mut parley::Layout<crate::node::TextBrush>,
+    width: f32,
+    float_top: impl Fn(u64) -> f32,
+) {
+    use parley::{BreakReason, YieldData};
+    if !(2..=6).contains(&layout.len())
+        || !width.is_finite()
+        || layout
+            .inline_boxes()
+            .any(|b| b.kind != parley::InlineBoxKind::CustomOutOfFlow)
+        || layout.lines().any(|l| {
+            let m = l.metrics();
+            let available = m.inline_max_coord - m.inline_min_coord;
+            available <= 0. || available > width || l.break_reason() == BreakReason::Explicit
+        })
+    {
+        return;
+    }
+    // Keep the original lines intact in case every narrower break would
+    // change a line height or put a float above its anchor.
+    let mut trial = layout.clone();
+    let mut probe = trial.break_lines();
+    probe.state_mut().set_layout_max_advance(width);
+    let start = probe.state().clone();
+    let mut fits = |reduction: f32| {
+        probe.revert_to(start.clone());
+        for (i, line) in layout.lines().enumerate() {
+            let m = line.metrics();
+            let available = m.inline_max_coord - m.inline_min_coord;
+            let state = probe.state_mut();
+            state.set_line_x(m.inline_min_coord);
+            state.set_line_y(m.block_min_coord as f64);
+            // Blend equal unused space and equal fill ratios so that
+            // lines squeezed by multiple floats can still carry text.
+            let measure = available - reduction * (width + available) * 0.5;
+            if measure <= 0. {
+                return false;
+            }
+            state.set_line_max_advance(measure);
+            loop {
+                match probe.break_next() {
+                    Some(YieldData::InlineBoxBreak(b)) => {
+                        if float_top(b.inline_box_id) + 0.01 < m.block_min_coord {
+                            return false;
+                        }
+                        probe.state_mut().append_inline_box_to_line(
+                            b.advance,
+                            f32::NEG_INFINITY,
+                            f32::NEG_INFINITY,
+                        );
+                    }
+                    Some(YieldData::LineBreak(data)) => {
+                        if data.reason == BreakReason::Emergency
+                            || (data.reason == BreakReason::None) != (i + 1 == layout.len())
+                            || data.metrics.advance - data.metrics.hanging_advance
+                                > available + 0.01
+                            || (data.metrics.block_max_coord - m.block_max_coord).abs() > 0.01
+                        {
+                            return false;
+                        }
+                        probe.set_prior_line_width(available);
+                        break;
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        true
+    };
+    let (mut low, mut high) = (0., 1.);
+    for _ in 0..12 {
+        let mid = (low + high) * 0.5;
+        if fits(mid) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    if low > 0. && fits(low) {
+        probe.finish();
+        *layout = trial;
+    }
+}
+
 // A forced break ends a balancing group. Probe from a saved breaker
 // state so later paragraphs never need to reflow their predecessors.
 fn balance_paragraphs(
@@ -1529,6 +1617,19 @@ impl LayoutPassState<'_> {
                 .layout
                 .get(0)
                 .map(|line| line.text_range().end);
+            #[cfg(feature = "floats")]
+            if visible == count
+                && target.is_none()
+                && first_end == 0
+                && resolved_text_indent == 0.
+                && (inline_layout.has_float_exclusions
+                    || inline_layout.layout.inline_boxes().len() != 0)
+            {
+                balance_around_floats(&mut inline_layout.layout, width, |id| {
+                    let placed = self.nodes[NodeId::from_u64(id)].unrounded_layout();
+                    (placed.location.y - placed.margin.top - container_pb.top) * scale
+                });
+            }
             if visible == count && first_end == 0 && !inline_layout.has_float_exclusions {
                 paragraph_widths = balance_paragraphs(&mut inline_layout.layout, width);
             }
