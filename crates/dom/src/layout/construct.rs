@@ -650,6 +650,16 @@ fn collect_layout_children_with_wrap(
                     .insert(NodeFlags::IS_INLINE_ROOT);
 
                 find_inline_layout_embedded_boxes(doc, container_node_id, &mut out.children);
+                let node = &doc.nodes[container_node_id];
+                if let [child] = node.children.as_slice()
+                    && doc.nodes[*child].is_text_node()
+                    && node.before().is_none()
+                    && node.after().is_none()
+                {
+                    doc.nodes[container_node_id]
+                        .flags
+                        .insert(NodeFlags::PLAIN_TEXT_LEAF);
+                }
                 return;
             }
 
