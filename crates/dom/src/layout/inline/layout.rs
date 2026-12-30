@@ -19,6 +19,60 @@ use takia::{BlockItemStyle as _, Clear, Float, prelude::TakiaMaxContent};
 use crate::layout::{LayoutPassState, resolve_calc_value};
 use crate::stylo_to_parley;
 
+fn first_line_style(
+    nodes: &crate::NodeTree,
+    id: NodeId,
+) -> Option<style::servo_arc::Arc<style::properties::ComputedValues>> {
+    use crate::local_name;
+    let root_node = &nodes[id];
+    // A block's first line can be supplied by its first in-flow block
+    // descendant. Nested styled runs need a separate first-line cascade.
+
+    let mut origin = root_node;
+    loop {
+        if let Some(first) = origin
+            .try_stylo_element_data()
+            .and_then(|s| s.get())
+            .and_then(|data| {
+                data.styles
+                    .pseudos
+                    .get(&style::selector_parser::PseudoElement::FirstLine)
+                    .cloned()
+            })
+        {
+            if root_node.before().is_none()
+                && root_node.after().is_none()
+                && root_node.children.iter().all(|&id| {
+                    nodes[id].is_text_node()
+                        || nodes[id]
+                            .element_data()
+                            .is_some_and(|el| el.name.local == local_name!("br"))
+                })
+            {
+                return Some(first);
+            }
+            break;
+        }
+        let Some(id) = origin.layout_parent.get() else {
+            break;
+        };
+        let parent = &nodes[id];
+        if parent
+            .layout_children
+            .borrow()
+            .as_ref()
+            .and_then(|ids| ids.first())
+            .copied()
+            != Some(origin.id)
+        {
+            break;
+        }
+        origin = parent;
+    }
+
+    None
+}
+
 /// Find the shortest measure that keeps the same text on the same
 /// number of lines. The final pass keeps the original width for alignment.
 /// Leave the normal breaker in charge of floats and forced breaks.
@@ -779,6 +833,48 @@ impl LayoutPassState<'_> {
             return LayoutOutput::from_outer_size(clamped_size);
         }
 
+        // The input has already been whitespace-processed. Shape the
+        // first paragraph with the pseudo style to find the soft break,
+        // then restore the root style on the remainder.
+        inline_layout.first_line_style = first_line_style(&self.doc.nodes, node_id);
+        if let Some(first) = &inline_layout.first_line_style
+            && let Some(root) = self.doc.nodes[node_id].primary_styles()
+            && !inline_layout.text.is_empty()
+        {
+            let mut root = stylo_to_parley::style(node_id, &root);
+            let mut first = stylo_to_parley::style(node_id, first);
+            root.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
+            first.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
+            let text = &inline_layout.text;
+            let mut fonts = self.doc.font_ctx.lock().unwrap();
+            let mut shape = |end, layout: &mut parley::Layout<crate::node::TextBrush>| {
+                let mut builder = self
+                    .doc
+                    .layout_ctx
+                    .tree_builder(&mut fonts, scale, true, &root);
+                builder.set_base_direction(if layout.is_rtl() {
+                    parley::BaseDirection::Rtl
+                } else {
+                    parley::BaseDirection::Ltr
+                });
+                builder.push_style_span(first.clone());
+                builder.push_text(&text[..end]);
+                builder.pop_style_span();
+                builder.push_text(&text[end..]);
+                builder.build_into(layout);
+            };
+            let end = text.find('\n').unwrap_or(text.len());
+            shape(end, &mut inline_layout.layout);
+            inline_layout.layout.break_all_lines(Some(width));
+            if let Some(boundary) = inline_layout
+                .layout
+                .get(0)
+                .map(|line| line.text_range().end)
+                && boundary < end
+            {
+                shape(boundary, &mut inline_layout.layout);
+            }
+        }
         let resolved_text_indent = text_indent
             .length
             .resolve(CSSPixelLength::new((width / scale).max(0.0)))

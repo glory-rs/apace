@@ -617,7 +617,16 @@ pub(crate) fn stroke_text<'a>(
     // ancestor chain on every run, we cache each node's resolved values here and,
     // for each run, only resolve styles for the nodes newly descended into (popping
     // as we ascend). `path_scratch` is a reusable buffer for the run's node path.
+    let root_text = doc
+        .get_node(inline_root_id)
+        .and_then(|n| n.element_data())
+        .and_then(|el| el.inline_layout_data.as_deref());
     for (line, overflow) in lines {
+        let first_color = root_text
+            .filter(|_| line.text_range().start == 0)
+            .and_then(|text| text.first_line_style.as_ref())
+            .map(|style| style.get_inherited_text().color.as_color_color());
+        let block_marker = root_text.is_some_and(|text| text.block_ellipsis.is_some());
         // Decorations accumulated for this line, keyed by decorating box, so each box is
         // painted once (spanning all its runs) using its own font — matching Firefox, which
         // draws one decoration per box rather than one stepped segment per differently-sized
@@ -654,17 +663,30 @@ pub(crate) fn stroke_text<'a>(
         });
         let mut cursors = [0, 0];
         let shift = baseline - line.metrics().baseline;
-        let content = line
-            .items()
-            .map(|item| (item, 0., shift, overflow.map(|(cut, _)| (cut, 0))));
+        let content = line.items().map(|item| {
+            (
+                item,
+                0.,
+                shift,
+                overflow.map(|(cut, _)| (cut, 0)),
+                first_color,
+            )
+        });
         let tail = marker.into_iter().flat_map(|(line, x, y, inner)| {
-            line.items()
-                .map(move |item| (item, x, y, inner.map(|(cut, _)| (cut, 1))))
+            line.items().map(move |item| {
+                (
+                    item,
+                    x,
+                    y,
+                    inner.map(|(cut, _)| (cut, 1)),
+                    if block_marker { None } else { first_color },
+                )
+            })
         });
         let end = inline_end
             .into_iter()
-            .flat_map(|(line, x, y)| line.items().map(move |item| (item, x, y, None)));
-        for (item, dx, dy, cut) in content.chain(tail).chain(end) {
+            .flat_map(|(line, x, y)| line.items().map(move |item| (item, x, y, None, None)));
+        for (item, dx, dy, cut, first_color) in content.chain(tail).chain(end) {
             if let PositionedLayoutItem::GlyphRun(glyph_run) = item {
                 let visible = cut.map_or(0..usize::MAX, |(cut, index)| {
                     cut.visible_glyphs(&glyph_run, &mut cursors[index])
@@ -711,6 +733,7 @@ pub(crate) fn stroke_text<'a>(
                     continue;
                 }
                 let fill_color = brush_override
+                    .or(first_color)
                     .unwrap_or_else(|| stack.last().map(|e| e.fill_color).unwrap_or(Color::BLACK));
 
                 let run_transform = transform.pre_translate((f64::from(dx), f64::from(dy)).into());
