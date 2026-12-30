@@ -260,7 +260,15 @@ impl LayoutPassState<'_> {
 
     /// The out-of-flow positions for which an inline span between the inline box `box_id` and its
     /// inline root `root_id` is a containing block (as `SPAN_*_CB` flags)
-    fn inline_span_cb_flags(&self, root_id: NodeId, box_id: NodeId) -> StyleFlags {
+    /// Also return the nearest span claiming this specific box, so clamping
+    /// can distinguish a hidden containing block from a hidden static position.
+    fn inline_span_cb(
+        &self,
+        root_id: NodeId,
+        box_id: NodeId,
+        position: takia::Position,
+    ) -> (StyleFlags, Option<NodeId>) {
+        let mut nearest = None;
         let root = &self.nodes[root_id];
         // The spans of an anonymous inline root are descendants of its parent
         let root_parent = root.is_anonymous().then_some(root.parent).flatten();
@@ -269,7 +277,7 @@ impl LayoutPassState<'_> {
         let mut current = self.nodes[box_id].parent;
         while let Some(id) = current {
             if id == root_id || Some(id) == root_parent {
-                return flags;
+                return (flags, nearest);
             }
             let ancestor = &self.nodes[id];
             if let Some(style) = ancestor.primary_styles() {
@@ -278,6 +286,15 @@ impl LayoutPassState<'_> {
                     && display.inside() == DisplayInside::Flow
                 {
                     let claims = apace_stylo_takia::convert::inline_containing_block_claims(&style);
+                    if nearest.is_none()
+                        && match position {
+                            takia::Position::Absolute => claims.absolute,
+                            takia::Position::Fixed => claims.fixed,
+                            _ => false,
+                        }
+                    {
+                        nearest = Some(id);
+                    }
                     if claims.absolute {
                         flags |= StyleFlags::SPAN_ABSOLUTE_CB;
                     }
@@ -288,7 +305,43 @@ impl LayoutPassState<'_> {
             }
             current = ancestor.parent;
         }
-        StyleFlags::empty()
+        (StyleFlags::empty(), None)
+    }
+
+    // Collect once, and only when an out-of-flow box has a potential
+    // containing block beyond the clamp point. A span can start on the
+    // last line and still have all its glyphs replaced by the ellipsis.
+    fn retained_spans(
+        &self,
+        root: NodeId,
+        text: &crate::node::TextLayout,
+    ) -> std::collections::HashSet<NodeId> {
+        use parley::PositionedLayoutItem;
+        let mut spans = std::collections::HashSet::new();
+        let root_parent = self.nodes[root].parent;
+        for (index, line) in text.layout.lines().take(text.visible_lines()).enumerate() {
+            let mut cursor = 0;
+            let cut = text.block_cut(index);
+            for item in line.items() {
+                let id = match item {
+                    PositionedLayoutItem::GlyphRun(run) => {
+                        if cut.is_some_and(|cut| cut.visible_glyphs(&run, &mut cursor).is_empty()) {
+                            continue;
+                        }
+                        run.style().brush.id
+                    }
+                    PositionedLayoutItem::InlineBox(ibox) => NodeId::from_u64(ibox.id),
+                };
+                let mut current = Some(id);
+                while let Some(id) = current {
+                    if id == root || Some(id) == root_parent || !spans.insert(id) {
+                        break;
+                    }
+                    current = self.nodes[id].parent;
+                }
+            }
+        }
+        spans
     }
 
     fn compute_inline_layout_inner(
@@ -1086,6 +1139,7 @@ impl LayoutPassState<'_> {
         // glyph run on it, so lines are only walked when there are boxes to find.
         let mut ibox_order: u32 = 0;
         let mut span_cb_flags = StyleFlags::empty();
+        let mut retained_spans = None;
         let has_inline_boxes = inline_layout.layout.inline_boxes().len() > 0;
         let lines = has_inline_boxes.then(|| inline_layout.layout.lines());
         for (index, line) in lines.into_iter().flatten().enumerate() {
@@ -1093,10 +1147,6 @@ impl LayoutPassState<'_> {
                 if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
                     let order = ibox_order;
                     ibox_order += 1;
-                    if inputs.run_mode == RunMode::PerformLayout {
-                        span_cb_flags |=
-                            self.inline_span_cb_flags(node_id, NodeId::from_u64(ibox.id));
-                    }
                     let node = &self.nodes[NodeId::from_u64(ibox.id)];
                     let style = self.child_layout_style(node);
                     let padding = style
@@ -1166,6 +1216,21 @@ impl LayoutPassState<'_> {
                     } else {
                         takia::Point::ZERO
                     };
+
+                    if inputs.run_mode == RunMode::PerformLayout {
+                        let id = NodeId::from_u64(ibox.id);
+                        let (flags, span) = self.inline_span_cb(node_id, id, position);
+                        if index >= visible
+                            && let Some(span) = span
+                            && !retained_spans
+                                .get_or_insert_with(|| self.retained_spans(node_id, &inline_layout))
+                                .contains(&span)
+                        {
+                            self.nodes[id].layout_data_mut().clamped_out = true;
+                            continue;
+                        }
+                        span_cb_flags |= flags;
+                    }
 
                     if is_absolute {
                         // The static-position rectangle
