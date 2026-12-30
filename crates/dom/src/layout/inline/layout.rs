@@ -941,6 +941,14 @@ impl LayoutPassState<'_> {
                 leading_inline_padding(nodes, node_id, container_direction, width)
             }
         };
+        let tabs = inline_layout.first_line_style.is_none()
+            && inline_layout.layout.inline_boxes().len() == 0
+            && !inline_layout.layout.is_rtl()
+            && inline_layout.bidi_controls.is_empty()
+            && inline_layout.text.contains('\t');
+        if tabs && known_dimensions.width.is_none() {
+            self.shape_tabs(node_id, &mut inline_layout, None);
+        }
         // Percentage indents do not contribute to intrinsic widths.
         inline_layout.layout.set_text_indent(
             (text_indent.length.resolve(CSSPixelLength::new(0.0)).px()
@@ -1124,6 +1132,9 @@ impl LayoutPassState<'_> {
             return LayoutOutput::from_outer_size(clamped_size);
         }
 
+        if tabs {
+            self.shape_tabs(node_id, &mut inline_layout, Some(width));
+        }
         let resolved_text_indent = text_indent
             .length
             .resolve(CSSPixelLength::new((width / scale).max(0.0)))
