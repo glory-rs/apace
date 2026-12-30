@@ -39,6 +39,8 @@ pub(super) const BOOTSTRAP_JS: &str = concat!(
     "\n",
     include_str!("bootstrap/attributes.js"),
     "\n",
+    include_str!("bootstrap/popover.js"),
+    "\n",
     include_str!("bootstrap/range.js"),
     "})();\n",
 );

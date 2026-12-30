@@ -64,10 +64,16 @@ bitflags! {
         const CONTAIN_TOP_LAYER_SCROLL = 0b00010000;
         /// Whether the node is an inline box whose in-flow content is block-level only
         const IS_INLINE_WITH_ONLY_BLOCK_CHILDREN = 0b00100000;
+        /// The top-layer lease belongs to the manual HTML popover API.
+        const MANUAL_POPOVER = 0b01000000;
     }
 }
 
 impl NodeFlags {
+    pub fn is_manual_popover(&self) -> bool {
+        self.contains(Self::MANUAL_POPOVER)
+    }
+
     pub fn is_top_layer(&self) -> bool {
         self.contains(Self::IS_TOP_LAYER)
     }

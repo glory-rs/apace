@@ -120,6 +120,17 @@ pub(super) fn write_attribute_ns(
     if !prefix.is_null() {
         name.prefix = Some(markup5ever::Prefix::from(to_rust_string(prefix, context)?));
     }
+    if name.ns == markup5ever::ns!() && &*name.local == "popover" {
+        let value = (!value.is_null())
+            .then(|| to_rust_string(value, context))
+            .transpose()?;
+        let close = ctx
+            .doc
+            .borrow_mut()
+            .mutate()
+            .write_script_popover_attribute(id, value.as_deref());
+        return Ok(JsValue::from(close));
+    }
     if value.is_null() {
         ctx.doc.borrow_mut().mutate().clear_attribute(id, name);
     } else {
