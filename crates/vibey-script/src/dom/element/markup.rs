@@ -76,6 +76,7 @@ pub(super) fn set_inner_html(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let html = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
+    crate::dom::node::preserve_children_document(&ctx, node_id);
 
     let mut doc = ctx.doc.borrow_mut();
     let mut mutr = doc.mutate();

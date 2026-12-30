@@ -991,7 +991,8 @@ impl PrintTree for TakiaDebugTree<'_> {
 
         match node.data {
             NodeData::Document(_) => "DOCUMENT",
-            // NodeData::Doctype { .. } => return "DOCTYPE",
+            NodeData::Doctype { .. } => "DOCTYPE",
+            NodeData::ProcessingInstruction { .. } => "PROCESSING INSTRUCTION",
             NodeData::Text { .. } => node.node_debug_str().leak(),
             NodeData::Comment { .. } => "COMMENT",
             NodeData::AnonymousBlock(_) => "ANONYMOUS BLOCK",
@@ -1008,7 +1009,7 @@ impl PrintTree for TakiaDebugTree<'_> {
                     Display::None => "NONE",
                 };
                 format!("{} ({})", node.node_debug_str(), display).leak()
-            } // NodeData::ProcessingInstruction { .. } => return "PROCESSING INSTRUCTION",
+            }
         }
     }
 

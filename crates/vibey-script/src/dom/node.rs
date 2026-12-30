@@ -91,6 +91,8 @@ fn node_type(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<J
         Some(NodeData::Element(_)) | Some(NodeData::AnonymousBlock(_)) => 1,
         Some(NodeData::Text(_)) => 3,
         Some(NodeData::Comment { .. }) => 8,
+        Some(NodeData::Doctype { .. }) => 10,
+        Some(NodeData::ProcessingInstruction { .. }) => 7,
         None => 0,
     };
     Ok(JsValue::from(node_type))
@@ -109,6 +111,8 @@ fn node_name(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<J
         }
         Some(NodeData::Text(_)) => "#text".to_string(),
         Some(NodeData::Comment { .. }) => "#comment".to_string(),
+        Some(NodeData::Doctype { name, .. }) => name.to_string(),
+        Some(NodeData::ProcessingInstruction { target, .. }) => target.to_string(),
         None => String::new(),
     };
     Ok(js_str(&name))
@@ -202,9 +206,62 @@ fn is_connected(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResul
 
 fn owner_document(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
-    let root_id = ctx.doc.borrow().root_node().id;
-    Ok(node_or_null(&ctx, Some(root_id), context))
+    let id = this_node_id(this)?;
+    if matches!(
+        ctx.doc.borrow().get_node(id).map(|n| &n.data),
+        Some(NodeData::Document(_))
+    ) {
+        return Ok(JsValue::null());
+    }
+    Ok(node_wrapper(&ctx, document_of(&ctx, id), context).into())
+}
+
+// Attached nodes inherit the document of their tree root, including
+// after an implicit adoption. Only detached roots need an explicit owner.
+fn document_of(ctx: &crate::state::DomCtx, id: NodeId) -> NodeId {
+    let doc = ctx.doc.borrow();
+    let mut root = id;
+    while let Some(parent) = doc.get_node(root).and_then(|node| node.parent) {
+        root = parent;
+    }
+    if matches!(
+        doc.get_node(root).map(|n| &n.data),
+        Some(NodeData::Document(_))
+    ) {
+        root
+    } else {
+        ctx.state
+            .borrow()
+            .detached_owners
+            .get(&root)
+            .copied()
+            .unwrap_or(doc.root_node().id)
+    }
+}
+
+// Snapshot ownership before severing the parent link. This also covers
+// nodes produced by the parser, which bypass the JS creation methods.
+pub(crate) fn inherit_document(ctx: &crate::state::DomCtx, source: NodeId, roots: &[NodeId]) {
+    if roots.is_empty() {
+        return;
+    }
+    let owner = document_of(ctx, source);
+    let live = ctx.doc.borrow().root_node().id;
+    let mut state = ctx.state.borrow_mut();
+    for &id in roots {
+        if owner == live {
+            state.detached_owners.remove(&id);
+        } else {
+            state.detached_owners.insert(id, owner);
+        }
+    }
+}
+
+pub(crate) fn preserve_children_document(ctx: &crate::state::DomCtx, parent: NodeId) {
+    let doc = ctx.doc.borrow();
+    if let Some(node) = doc.get_node(parent) {
+        inherit_document(ctx, parent, &node.children);
+    }
 }
 
 // === Text content ===
@@ -217,11 +274,17 @@ pub(crate) fn text_content(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let doc = ctx.doc.borrow();
-    let text = doc
-        .get_node(node_id)
-        .map(|node| node.text_content())
-        .unwrap_or_default();
-    Ok(js_str(&text))
+    match doc.get_node(node_id).map(|node| &node.data) {
+        Some(NodeData::Comment { contents } | NodeData::ProcessingInstruction { contents, .. }) => {
+            Ok(js_str(contents))
+        }
+        Some(NodeData::Doctype { .. }) => Ok(JsValue::null()),
+        _ => Ok(js_str(
+            &doc.get_node(node_id)
+                .map(|node| node.text_content())
+                .unwrap_or_default(),
+        )),
+    }
 }
 
 pub(crate) fn set_text_content(
@@ -237,10 +300,17 @@ pub(crate) fn set_text_content(
         let doc = ctx.doc.borrow();
         matches!(
             doc.get_node(node_id).map(|node| &node.data),
-            Some(NodeData::Text(_)) | Some(NodeData::Comment { .. })
+            Some(
+                NodeData::Text(_)
+                    | NodeData::Comment { .. }
+                    | NodeData::ProcessingInstruction { .. }
+            )
         )
     };
 
+    if !is_text_like {
+        preserve_children_document(&ctx, node_id);
+    }
     let mut doc = ctx.doc.borrow_mut();
     let mut mutr = doc.mutate();
     if is_text_like {
@@ -265,7 +335,9 @@ fn node_value(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<
     let doc = ctx.doc.borrow();
     match doc.get_node(node_id).map(|node| &node.data) {
         Some(NodeData::Text(data)) => Ok(js_str(&data.content)),
-        Some(NodeData::Comment { .. }) => Ok(js_str("")),
+        Some(NodeData::Comment { contents } | NodeData::ProcessingInstruction { contents, .. }) => {
+            Ok(js_str(contents))
+        }
         _ => Ok(JsValue::null()),
     }
 }
@@ -343,8 +415,9 @@ fn insert_before(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsR
 
 fn remove_child(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _parent_id = this_node_id(this)?;
+    let parent_id = this_node_id(this)?;
     let child_id = arg_node_id(args, 0)?;
+    inherit_document(&ctx, parent_id, &[child_id]);
 
     let mut doc = ctx.doc.borrow_mut();
     // Note: the node is detached rather than dropped so that JS wrappers
@@ -382,6 +455,7 @@ fn replace_child(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsR
     }
 
     if new_id != old_id {
+        inherit_document(&ctx, parent_id, &[old_id]);
         // Inserting a DocumentFragment moves its children
         let node_ids = insertable_node_ids(&ctx, new_id);
 
@@ -397,6 +471,7 @@ fn replace_child(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsR
 fn remove(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
+    inherit_document(&ctx, node_id, &[node_id]);
     let mut doc = ctx.doc.borrow_mut();
     let mut mutr = doc.mutate();
     if mutr.node_has_parent(node_id) {
@@ -501,6 +576,7 @@ pub(crate) fn replace_children(
     let ctx = dom_ctx(context)?;
     let parent_id = this_node_id(this)?;
     let node_ids = arg_node_ids(&ctx, args, context)?;
+    preserve_children_document(&ctx, parent_id);
     let mut doc = ctx.doc.borrow_mut();
     doc.mutate().replace_children(parent_id, &node_ids);
     Ok(JsValue::undefined())
@@ -528,6 +604,7 @@ fn replace_with(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsRe
     let ctx = dom_ctx(context)?;
     let anchor_id = this_node_id(this)?;
     let node_ids = arg_node_ids(&ctx, args, context)?;
+    inherit_document(&ctx, anchor_id, &[anchor_id]);
     let mut doc = ctx.doc.borrow_mut();
     doc.mutate().replace_with_nodes(anchor_id, &node_ids);
     Ok(JsValue::undefined())
@@ -576,7 +653,16 @@ fn clone_node(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResu
 
     let new_node_id = {
         let mut doc = ctx.doc.borrow_mut();
-        if deep {
+        if deep
+            || doc.get_node(node_id).is_some_and(|n| {
+                matches!(
+                    n.data,
+                    NodeData::Comment { .. }
+                        | NodeData::ProcessingInstruction { .. }
+                        | NodeData::Doctype { .. }
+                )
+            })
+        {
             doc.mutate().deep_clone_node(node_id)
         } else {
             let src = match doc.get_node(node_id).map(|node| &node.data) {
@@ -595,6 +681,7 @@ fn clone_node(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResu
         }
     };
 
+    inherit_document(&ctx, node_id, &[new_node_id]);
     Ok(node_wrapper(&ctx, new_node_id, context).into())
 }
 

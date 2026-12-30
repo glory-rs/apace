@@ -979,12 +979,16 @@ pub enum NodeData {
         /// The textual content of the comment
         contents: String,
     },
-    // /// A `DOCTYPE` with name, public id, and system id. See
-    // /// [document type declaration on wikipedia][https://en.wikipedia.org/wiki/Document_type_declaration]
-    // Doctype { name: String, public_id: String, system_id: String },
-
-    // /// A Processing instruction.
-    // ProcessingInstruction { target: String, contents: String },
+    /// Non-rendered children still count towards DOM Range offsets.
+    Doctype {
+        name: Box<str>,
+        public_id: Box<str>,
+        system_id: Box<str>,
+    },
+    ProcessingInstruction {
+        target: Box<str>,
+        contents: String,
+    },
 }
 
 impl NodeData {
@@ -1030,7 +1034,10 @@ impl NodeData {
             NodeData::Element(_) => NodeKind::Element,
             NodeData::AnonymousBlock(_) => NodeKind::AnonymousBlock,
             NodeData::Text(_) => NodeKind::Text,
-            NodeData::Comment { .. } => NodeKind::Comment,
+            // These nodes all have the same non-rendering layout behavior.
+            NodeData::Comment { .. }
+            | NodeData::Doctype { .. }
+            | NodeData::ProcessingInstruction { .. } => NodeKind::Comment,
         }
     }
 }
@@ -1181,7 +1188,8 @@ impl Node {
 
         match &self.data {
             NodeData::Document(_) => write!(s, "DOCUMENT"),
-            // NodeData::Doctype { name, .. } => write!(s, "DOCTYPE {name}"),
+            NodeData::Doctype { name, .. } => write!(s, "DOCTYPE {name}"),
+            NodeData::ProcessingInstruction { target, .. } => write!(s, "PI {target}"),
             NodeData::Text(data) => {
                 let bytes = data.content.as_bytes();
                 write!(
@@ -1210,7 +1218,7 @@ impl Node {
                     }
                 }
                 write!(s, "> ({display})")
-            } // NodeData::ProcessingInstruction { .. } => write!(s, "ProcessingInstruction"),
+            }
         }
         .unwrap();
         s

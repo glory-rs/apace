@@ -305,26 +305,19 @@ pub(crate) fn init_element_proto(proto: &JsObject, context: &mut Context) {
 
     define_method(proto, "getAttribute", 1, attributes::get_attribute, context);
     define_method(proto, "setAttribute", 2, attributes::set_attribute, context);
-    define_method(
-        proto,
-        "removeAttribute",
-        1,
-        attributes::remove_attribute,
-        context,
-    );
     define_method(proto, "hasAttribute", 1, attributes::has_attribute, context);
     define_method(
         proto,
-        "getAttributeNames",
+        "attributeEntries",
         0,
-        attributes::get_attribute_names,
+        attributes::attribute_entries,
         context,
     );
-    define_accessor(
+    define_method(
         proto,
-        "attributes",
-        Some(attributes::attributes),
-        None,
+        "writeAttributeNS",
+        4,
+        attributes::write_attribute_ns,
         context,
     );
     define_method(proto, "focus", 0, form_controls::focus, context);

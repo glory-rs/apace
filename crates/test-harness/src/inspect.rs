@@ -159,6 +159,8 @@ fn write_node(out: &mut String, doc: &apace_dom::BaseDocument, node: &Node, dept
             }
             writeln!(out, "{:?}", truncate(content, 60)).unwrap();
         }
+        NodeData::Doctype { name, .. } => writeln!(out, "<!DOCTYPE {name}>").unwrap(),
+        NodeData::ProcessingInstruction { target, .. } => writeln!(out, "PI {target}").unwrap(),
         NodeData::Comment { contents } => {
             writeln!(out, "<!-- {:?} -->", truncate(contents.trim(), 60)).unwrap();
         }

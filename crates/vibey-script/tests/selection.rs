@@ -223,14 +223,14 @@ fn preserves_pre_line_segment_breaks() {
 fn native_selection_changes_replace_script_selection() {
     let mut doc = ScriptDocument::from_html("<div id='test'>abc</div>", DocumentConfig::default());
     doc.eval(
-        "const s = getSelection(); s.setBaseAndExtent(test.firstChild, 1, test.firstChild, 3);",
+        "const s = getSelection(); s.setBaseAndExtent(test.firstChild, 1, test.firstChild, 3); const old = s.getRangeAt(0);",
     );
     {
         let mut inner = doc.inner_mut();
         let root = inner.query_selector("#test").unwrap().unwrap();
         inner.set_text_selection(root, 0, root, 1);
     }
-    doc.eval("__apace_send_message(String(s));");
+    doc.eval("old.selectNodeContents(test); __apace_send_message(String(s));");
     doc.inner_mut().clear_text_selection();
     doc.eval("__apace_send_message(String(s));");
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
@@ -263,4 +263,184 @@ fn retains_dom_endpoints_when_anonymous_inline_roots_are_rebuilt() {
     doc.eval("__apace_send_message(String(s));");
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
     assert_eq!(doc.take_messages(), ["ℎ"]);
+}
+
+#[test]
+fn live_range_uses_dom_offsets_and_selection_uses_rendered_offsets() {
+    assert_eq!(
+        select(
+            "<div id='test' style='text-transform:uppercase'>ab  <b>cd</b>ef</div>",
+            r#"
+        const s = getSelection(), r = new Range();
+        r.selectNodeContents(test);
+        s.addRange(r);
+        __apace_send_message(String(r));
+        __apace_send_message(String(s));
+        r.setStart(test.firstChild, 1);
+        r.setEnd(test.lastChild, 1);
+        __apace_send_message(String(s));
+        __apace_send_message(r.cloneContents().textContent);
+        const contents = r.extractContents();
+        __apace_send_message(contents.textContent);
+        __apace_send_message(test.textContent);
+        __apace_send_message(String(s));
+        r.insertNode(contents);
+        __apace_send_message(String(s));
+        __apace_send_message(String(s.getRangeAt(0) === r));
+    "#
+        ),
+        [
+            "ab  cdef", "AB CDEF", "B CDE", "b  cde", "b  cde", "af", "", "B CDE", "true"
+        ]
+    );
+}
+
+#[test]
+fn parsed_documents_and_attribute_roots_do_not_replace_the_native_selection() {
+    assert_eq!(
+        select(
+            "<div id='item'>live</div>",
+            r#"
+        const s = getSelection();
+        s.selectAllChildren(item);
+        const xml = new DOMParser().parseFromString('<root><part>other</part></root>', 'application/xml');
+        const range = xml.createRange();
+        range.selectNodeContents(xml.documentElement);
+        __apace_send_message(String(range));
+        __apace_send_message(String(range.startContainer.ownerDocument === xml));
+        s.setBaseAndExtent(xml.documentElement, 0, xml.documentElement, 1);
+        const attr = item.getAttributeNode("id");
+        __apace_send_message(String(item.attributes[0] === attr));
+        range.selectNodeContents(attr);
+        s.setBaseAndExtent(attr, 0, attr, 0);
+        __apace_send_message(String(s));
+        __apace_send_message(document.body.textContent);
+    "#
+        ),
+        ["other", "true", "true", "live", "live"]
+    );
+}
+
+#[test]
+fn sibling_replacement_keeps_live_boundaries_in_order() {
+    assert_eq!(
+        select(
+            "<div id='p'><b>a</b><b>b</b><b>c</b></div>",
+            r#"
+            function move(from, to) {
+                const children = p.childNodes;
+                const points = [0, 1, 2, 3].map(i => {
+                    const r = new Range();
+                    r.setStart(p, i);
+                    return r;
+                });
+                const inside = document.createRange();
+                inside.selectNodeContents(children[from].firstChild);
+                getSelection().addRange(points[3]);
+                p.replaceChild(children[from], children[to]);
+                __apace_send_message(points.map(r => r.startOffset).join(","));
+                __apace_send_message([inside.startContainer === p, inside.startOffset,
+                    inside.collapsed, getSelection().anchorOffset].join(","));
+                getSelection().removeAllRanges();
+            }
+            move(2, 0);
+            p.appendChild(document.createElement("b"));
+            move(0, 2);
+        "#
+        ),
+        ["0,0,2,2", "true,2,true,2", "0,0,1,1", "true,0,true,1"]
+    );
+}
+
+#[test]
+fn parsed_subtrees_keep_their_last_owner_after_detachment() {
+    assert_eq!(
+        select(
+            "<div id='target'></div>",
+            r#"
+            const d = new DOMParser().parseFromString("<root><child><leaf/></child></root>", "application/xml");
+            const child = d.documentElement.firstChild, leaf = child.firstChild;
+            child.remove();
+            __apace_send_message(String(child.ownerDocument === d && leaf.ownerDocument === d));
+            d.documentElement.appendChild(child);
+            const r = d.createRange();
+            r.selectNodeContents(d.documentElement);
+            const fragment = r.extractContents();
+            child.remove();
+            __apace_send_message(String(child.ownerDocument === d && fragment.ownerDocument === d));
+            target.appendChild(child);
+            child.remove();
+            leaf.remove();
+            __apace_send_message(String(child.ownerDocument === document && leaf.ownerDocument === document));
+            d.documentElement.appendChild(leaf);
+            d.documentElement.removeChild(leaf);
+            __apace_send_message(String(leaf.ownerDocument === d && leaf.cloneNode().ownerDocument === d));
+            d.documentElement.appendChild(leaf);
+            r.selectNode(leaf);
+            leaf.setAttributeNS("urn:test", "p:key", "original");
+            leaf.setAttribute("key", "plain");
+            const attr = leaf.getAttributeNodeNS("urn:test", "key");
+            document.adoptNode(leaf);
+            __apace_send_message(String(r.collapsed && r.startOffset === 0 && leaf.ownerDocument === document));
+            leaf.removeAttributeNS("urn:test", "key");
+            __apace_send_message([attr.ownerDocument === document, attr.ownerElement === null,
+                attr.name, attr.value, leaf.getAttribute("key")].join(","));
+        "#
+        ),
+        [
+            "true",
+            "true",
+            "true",
+            "true",
+            "true",
+            "true,true,p:key,original,plain"
+        ]
+    );
+}
+
+#[test]
+fn adopting_an_attached_attr_unlinks_the_original_element() {
+    assert_eq!(
+        select(
+            "<div id='original'></div>",
+            r#"
+        const el = document.getElementById("original");
+        const d = new Document();
+        const attr = el.getAttributeNode("id");
+        const r = document.createRange();
+        r.selectNodeContents(attr);
+        __apace_send_message(String(d.adoptNode(attr) === attr && attr.ownerDocument === d));
+        __apace_send_message(String(!el.hasAttribute("id") && attr.ownerElement === null));
+        __apace_send_message(String(r.startContainer === attr && attr.value === "original"));
+        el.id = "new";
+        attr.value = "elsewhere";
+        __apace_send_message(String(el.id === "new" && el.getAttributeNode("id") !== attr));
+    "#
+        ),
+        ["true", "true", "true", "true"]
+    );
+}
+
+#[test]
+fn reflected_removal_detaches_the_existing_attr_and_preserves_its_value() {
+    assert_eq!(
+        select(
+            "<input id='input'>",
+            r#"
+        const el = document.getElementById("input");
+        for (const name of ["disabled", "hidden", "autofocus"]) {
+            el.setAttribute(name, "initial");
+            const attr = el.getAttributeNode(name);
+            el.setAttribute(name, "latest");
+            el[name] = false;
+            const detached = attr.ownerElement === null && attr.value === "latest";
+            attr.value = "detached";
+            const absent = !el.hasAttribute(name) && !el[name];
+            el[name] = true;
+            __apace_send_message(String(detached && absent && el.getAttributeNode(name) !== attr));
+        }
+    "#
+        ),
+        ["true", "true", "true"]
+    );
 }

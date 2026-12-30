@@ -123,6 +123,8 @@ pub fn walk_tree(indent: usize, node: &Node) {
             }
         }
 
+        NodeData::Doctype { name, .. } => println!("<!DOCTYPE {name}>"),
+        NodeData::ProcessingInstruction { target, .. } => println!("PI {target}"),
         NodeData::Comment { .. } => println!("<!-- COMMENT {id} -->"),
 
         NodeData::AnonymousBlock(_) => println!("{id} AnonymousBlock"),
@@ -137,12 +139,7 @@ pub fn walk_tree(indent: usize, node: &Node) {
             } else {
                 println!("/>");
             }
-        } /* NodeData::Doctype {
-           *     ref name,
-           *     ref public_id,
-           *     ref system_id,
-           * } => println!("<!DOCTYPE {} \"{}\" \"{}\">", name, public_id, system_id),
-           * NodeData::ProcessingInstruction { .. } => unreachable!(), */
+        }
     }
 
     if !node.children.is_empty() {
