@@ -633,20 +633,36 @@ pub(crate) fn stroke_text<'a>(
                 baseline = line.metrics().block_min_coord + first.metrics().baseline;
             }
             let y = baseline - first.metrics().baseline;
-            Some((first, x, y))
+            Some((first, x, y, marker.inline_end.as_deref()))
         });
-        let mut cursor = 0;
+        let inline_end = marker.as_ref().and_then(|(_, x, _, inner)| {
+            let (cut, inline) = (*inner)?;
+            let line = inline.layout.get(0)?;
+            let x = x + cut.edge
+                - if cut.rtl {
+                    inline.layout.full_width()
+                } else {
+                    0.
+                };
+            let y = baseline - line.metrics().baseline;
+            Some((line, x, y))
+        });
+        let mut cursors = [0, 0];
         let shift = baseline - line.metrics().baseline;
         let content = line
             .items()
-            .map(|item| (item, 0., shift, overflow.map(|(cut, _)| cut)));
-        let tail = marker
+            .map(|item| (item, 0., shift, overflow.map(|(cut, _)| (cut, 0))));
+        let tail = marker.into_iter().flat_map(|(line, x, y, inner)| {
+            line.items()
+                .map(move |item| (item, x, y, inner.map(|(cut, _)| (cut, 1))))
+        });
+        let end = inline_end
             .into_iter()
             .flat_map(|(line, x, y)| line.items().map(move |item| (item, x, y, None)));
-        for (item, dx, dy, cut) in content.chain(tail) {
+        for (item, dx, dy, cut) in content.chain(tail).chain(end) {
             if let PositionedLayoutItem::GlyphRun(glyph_run) = item {
-                let visible = cut.map_or(0..usize::MAX, |cut| {
-                    cut.visible_glyphs(&glyph_run, &mut cursor)
+                let visible = cut.map_or(0..usize::MAX, |(cut, index)| {
+                    cut.visible_glyphs(&glyph_run, &mut cursors[index])
                 });
                 if visible.is_empty() {
                     continue;
@@ -708,11 +724,11 @@ pub(crate) fn stroke_text<'a>(
                 let run_node_id = style.brush.id;
                 let mut run_x0 = f64::from(glyph_run.offset()) + f64::from(dx);
                 let mut run_x1 = run_x0 + f64::from(glyph_run.advance());
-                if let Some(cut) = cut {
+                if let Some((cut, _)) = cut {
                     if cut.rtl {
-                        run_x0 = run_x0.max(f64::from(cut.edge));
+                        run_x0 = run_x0.max(f64::from(cut.edge + dx));
                     } else {
-                        run_x1 = run_x1.min(f64::from(cut.edge));
+                        run_x1 = run_x1.min(f64::from(cut.edge + dx));
                     }
                 }
 
