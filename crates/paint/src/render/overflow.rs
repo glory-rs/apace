@@ -148,6 +148,16 @@ impl ElementCx<'_, '_> {
                 scene.fill(Fill::NonZero, transform, SELECTION_COLOR, None, &rect);
             }
         };
+        let visible = |id| {
+            self.context
+                .dom
+                .get_node(id)
+                .and_then(|node| node.primary_styles())
+                .is_none_or(|styles| {
+                    styles.get_inherited_box().visibility == super::StyloVisibility::Visible
+                })
+        };
+        let mixed_visibility = layout.styles().iter().any(|style| !visible(style.brush.id));
         Selection::new(anchor, focus).geometry_with(layout, |rect, index| {
             if index >= text.visible_lines() {
                 return;
@@ -165,7 +175,26 @@ impl ElementCx<'_, '_> {
                     rect.x1 = rect.x1.min(edge);
                 }
             }
-            highlight(rect);
+            // Parley can return one rectangle spanning multiple styled
+            // runs. A visible descendant may interrupt a hidden ancestor.
+            if !mixed_visibility {
+                highlight(rect);
+            } else if let Some(line) = layout.get(index) {
+                for item in line.items() {
+                    if let PositionedLayoutItem::GlyphRun(run) = item
+                        && visible(run.style().brush.id)
+                    {
+                        let x0 = f64::from(run.offset());
+                        let x1 = x0 + f64::from(run.advance());
+                        highlight(Rect::new(
+                            rect.x0.max(x0),
+                            rect.y0,
+                            rect.x1.min(x1),
+                            rect.y1,
+                        ));
+                    }
+                }
+            }
         });
 
         // Bidi selections may produce several rectangles on one line. Paint
@@ -176,6 +205,15 @@ impl ElementCx<'_, '_> {
                     continue;
                 };
                 if end <= line.text_range().start || start >= line.text_range().end {
+                    continue;
+                }
+                let marker = text
+                    .block_ellipsis
+                    .as_deref()
+                    .filter(|_| text.clamped_lines == Some(index + 1))
+                    .map(|(marker, _)| marker)
+                    .or(text.overflow_marker.as_deref());
+                if marker.is_some_and(|marker| !visible(marker.owner)) {
                     continue;
                 }
                 if let Some(hidden) = cut.elided_range(&line, text)
