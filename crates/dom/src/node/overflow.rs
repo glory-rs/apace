@@ -19,6 +19,8 @@ pub struct TextCut {
     /// Width of the painted marker after clipping to this line's viewport.
     pub marker_width: f32,
     pub rtl: bool,
+    /// Only the root inline contributes to the retained line height.
+    pub uses_root_metrics: bool,
 }
 
 impl TextCut {
@@ -114,6 +116,7 @@ fn cut_edge(
                 cluster_index: before.1,
                 marker_width: marker.min((left - start).max(0.0)),
                 rtl,
+                uses_root_metrics: false,
             };
             first = Some(cut);
             if left >= start + marker - EPSILON {
@@ -126,6 +129,7 @@ fn cut_edge(
                 cluster_index: after.1,
                 marker_width: marker.min((end - right).max(0.0)),
                 rtl,
+                uses_root_metrics: false,
             };
             first.get_or_insert(cut);
             if right <= end - marker + EPSILON {
@@ -201,6 +205,17 @@ impl TextLayout {
         self.block_ellipsis.as_ref().map(|ellipsis| ellipsis.1)
     }
 
+    /// Replacement line bounds in the original layout's coordinate system.
+    /// Parley still has the height of the discarded spans.
+    pub fn replacement_line_bounds(&self, index: usize) -> Option<Range<f32>> {
+        let cut = self.block_cut(index)?;
+        if !cut.uses_root_metrics {
+            return None;
+        }
+        let top = self.layout.get(index)?.metrics().block_min_coord;
+        Some(top..top + self.block_ellipsis.as_ref()?.0.layout.height())
+    }
+
     /// Compute once at layout time. Painting, selection and hit testing all
     /// consume the same cluster boundary, including after a style change.
     pub(crate) fn fit_block_marker(
@@ -216,8 +231,32 @@ impl TextLayout {
         let width = marker.layout.full_width();
         let rtl = self.layout.is_rtl();
         if m.advance - m.hanging_advance + width > end - start + EPSILON
-            && let Some(cut) = self.wrap_cut(tree, &line, start, end, width)
+            && let Some(mut cut) = self.wrap_cut(tree, &line, start, end, width)
         {
+            // A tall discarded span may have set the baseline even when some
+            // root text remains. Only reuse the marker's strut if the surviving
+            // runs are direct root text with the same face and size.
+            if !cut.uses_root_metrics
+                && let Some(root) = marker.layout.get(0)?.runs().next()
+            {
+                let mut cursor = 0;
+                cut.uses_root_metrics = line.items().all(|item| {
+                    let PositionedLayoutItem::GlyphRun(run) = item else {
+                        return false;
+                    };
+                    if cut.visible_glyphs(&run, &mut cursor).is_empty() {
+                        return true;
+                    }
+                    let id = run.style().brush.id;
+                    let direct = id == marker.owner
+                        || tree.get(id).is_some_and(|node| {
+                            node.is_text_node() && node.parent == Some(marker.owner)
+                        });
+                    direct
+                        && run.run().font() == root.font()
+                        && run.run().font_size() == root.font_size()
+                });
+            }
             return Some(cut);
         }
         // The line breaker leaves hanging space in the shaping runs.
@@ -235,6 +274,7 @@ impl TextLayout {
             cluster_index: 0,
             marker_width: width,
             rtl,
+            uses_root_metrics: false,
         }))
     }
 
@@ -277,6 +317,7 @@ impl TextLayout {
             glyph_index: 0,
             cluster_index: 0,
             marker_width: width.min((end - start).max(0.)),
+            uses_root_metrics: false,
             rtl,
         };
         if rtl {
@@ -286,7 +327,10 @@ impl TextLayout {
                 cut.cluster_index += 1;
             }
         }
-        let mut best = cut;
+        let mut best = TextCut {
+            uses_root_metrics: true,
+            ..cut
+        };
         let mut trimmed = cut;
         for cluster in runs.iter().flat_map(|r| r.clusters()) {
             let range = cluster.text_range();
@@ -376,9 +420,12 @@ impl TextLayout {
             .lines()
             .take(self.visible_lines())
             .enumerate()
-            .find(|(_, line)| {
+            .find(|(index, line)| {
                 let m = line.metrics();
-                y >= m.block_min_coord && y < m.block_max_coord
+                let bottom = self
+                    .replacement_line_bounds(*index)
+                    .map_or(m.block_max_coord, |b| b.end);
+                y >= m.block_min_coord && y < bottom
             })?;
         let cut = self.block_cut(index).or_else(|| overflow?.cut(&line))?;
         if cut.marker_width <= 0.0 || (cut.rtl && x > cut.edge) || (!cut.rtl && x < cut.edge) {

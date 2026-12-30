@@ -982,6 +982,36 @@ impl LayoutPassState<'_> {
                 .map_or(0., |line| line.metrics().block_max_coord);
         }
 
+        let block_ellipsis = clamp.and_then(|n| {
+            let index = n.checked_sub(1)?;
+            let marker = self.doc.block_ellipsis(
+                target.map_or(node_id, |t| t.owner),
+                node_id,
+                &inline_layout.layout,
+                width,
+            )?;
+            let cut = inline_layout.fit_block_marker(&self.doc.nodes, index, &marker)?;
+            Some(Box::new((*marker, cut)))
+        });
+
+        // A block ellipsis is a child of the root inline. When only root
+        // text remains, discarded spans no longer contribute to the line.
+        // Preserve the original layout for source offsets and intrinsic widths.
+        let marker_baseline = block_ellipsis.as_deref().and_then(|(marker, cut)| {
+            if !cut.uses_root_metrics {
+                return None;
+            }
+            let top = inline_layout
+                .layout
+                .get(visible.checked_sub(1)?)?
+                .metrics()
+                .block_min_coord;
+            let line = marker.layout.get(0)?;
+            let metrics = line.metrics();
+            height = top + metrics.line_height;
+            Some(top + metrics.baseline)
+        });
+
         #[cfg(feature = "floats")]
         {
             // A float may extend past the clamp point, but cannot push
@@ -1046,17 +1076,7 @@ impl LayoutPassState<'_> {
         inline_layout.block_offset = block_offset;
         if inputs.run_mode == RunMode::PerformLayout {
             inline_layout.clamped_lines = clamp;
-            inline_layout.block_ellipsis = clamp.and_then(|n| {
-                let index = n.checked_sub(1)?;
-                let marker = self.doc.block_ellipsis(
-                    target.map_or(node_id, |t| t.owner),
-                    node_id,
-                    &inline_layout.layout,
-                    width,
-                )?;
-                let cut = inline_layout.fit_block_marker(&self.doc.nodes, index, &marker)?;
-                Some(Box::new((*marker, cut)))
-            });
+            inline_layout.block_ellipsis = block_ellipsis;
             inline_layout.overflow_marker =
                 self.doc
                     .overflow_marker(node_id, &inline_layout.layout, width);
@@ -1262,17 +1282,18 @@ impl LayoutPassState<'_> {
         // inline_layout.layout.height()); println!("known_dimensions: w: {:?} h: {:?}",
         // inputs.known_dimensions.width, inputs.known_dimensions.height); println!("\n");
 
-        let line_baseline =
-            |line: parley::Line<'_, _>| (line.metrics().baseline / scale) + line_box_top;
-        let exports_baseline = has_inline_content && !suppresses_baseline;
-        let first_baseline = (exports_baseline && visible > 0)
-            .then(|| inline_layout.layout.lines().next().map(line_baseline))
-            .flatten();
-        let last_line_index = visible.checked_sub(1);
+        let line_baseline = |index: usize| {
+            let line = inline_layout.layout.get(index)?;
+            let baseline = marker_baseline
+                .filter(|_| index + 1 == visible)
+                .unwrap_or(line.metrics().baseline);
+            Some(baseline / scale + line_box_top)
+        };
+        let exports_baseline = has_inline_content && !suppresses_baseline && visible > 0;
+        let first_baseline = exports_baseline.then(|| line_baseline(0)).flatten();
         let last_baseline = exports_baseline
-            .then(|| last_line_index.and_then(|i| inline_layout.layout.get(i)))
-            .flatten()
-            .map(line_baseline);
+            .then(|| line_baseline(visible - 1))
+            .flatten();
 
         if inputs.run_mode == RunMode::PerformLayout {
             inline_layout.span_cb_flags = span_cb_flags;

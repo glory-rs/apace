@@ -1734,6 +1734,9 @@ impl Node {
                 if let Some((cluster, _side)) =
                     Cluster::from_point_exact(layout, x * scale, line_y * scale)
                     && cluster.path().line_index() < ild.visible_lines()
+                    && ild
+                        .replacement_line_bounds(cluster.path().line_index())
+                        .is_none_or(|bounds| bounds.contains(&(line_y * scale)))
                 {
                     let node_id = cluster.style().brush.id;
                     if let Some(text_node) = self.tree().get(node_id)
