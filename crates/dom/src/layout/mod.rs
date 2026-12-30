@@ -954,7 +954,23 @@ impl RoundTree for LayoutPassState<'_> {
     }
 
     fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        let layout = &scale_layout(*layout, self.viewport.scale().recip());
+        let mut layout = scale_layout(*layout, self.viewport.scale().recip());
+        let node = self.node_from_id(node_id);
+        // Parley positions glyphs and atomic inlines at fractional advances.
+        // Keep text in an inline-block on the same horizontal grid as the
+        // preceding glyphs, including when the last line ends in a marker.
+        if node.flags.is_inline_root()
+            && node.display_style() == Some(style::values::computed::Display::InlineBlock)
+            && let Some(parent) = node.layout_parent.get()
+            && self.nodes[parent].flags.is_inline_root()
+            && self.nodes[parent]
+                .primary_styles()
+                .is_some_and(|s| !s.writing_mode.is_vertical())
+            && !self.is_out_of_flow(node_id)
+        {
+            layout.location.x = node.unrounded_layout().location.x;
+        }
+        let layout = &layout;
         // Rounding visits clean descendants too. Preserve their paint versions.
         if self.node_from_id(node_id).final_layout() != layout {
             *self.node_from_id_mut(node_id).final_layout_mut() = *layout;
