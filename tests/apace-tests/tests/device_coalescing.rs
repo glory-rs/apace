@@ -178,3 +178,75 @@ fn empty_boxes_fit_their_borders_at_fractional_scale() {
     assert!((layout.size.width * 1.75 - 2.0).abs() < 0.001);
     assert!((layout.size.height * 1.75 - 2.0).abs() < 0.001);
 }
+
+#[test]
+fn animated_borders_stay_visible_at_fractional_scale() {
+    use anyrender::render_to_buffer;
+    use anyrender_vello_cpu::VelloCpuImageRenderer;
+
+    // Position the empty boxes where the 175% app-unit residue costs a
+    // pixel. Drive both CSS animation paths with the document clock.
+    let html = r#"<!doctype html><style>
+        body { margin:0; background:white }
+        div { position:absolute; top:1.43333px; left:0; width:32px; height:0;
+              border:0 solid red }
+        @keyframes grow { from { border-width:0 } to { border-width:4px } }
+        #keyframes { animation:grow 1s linear 2 alternate both }
+        #transition { left:60px; transition:border-width 1s linear }
+        #transition.active { border-width:4px }
+    </style><div id="keyframes"></div><div id="transition"></div>"#;
+    for (scale, widths) in [
+        (1.0, [0, 1, 1, 2, 3, 4]),
+        (1.5, [0, 1, 1, 3, 4, 6]),
+        (1.75, [0, 1, 1, 3, 5, 7]),
+    ] {
+        let mut doc = HtmlDocument::from_html(
+            html,
+            DocumentConfig {
+                viewport: Some(Viewport::new(200, 32, scale, ColorScheme::Light)),
+                ..Default::default()
+            },
+        );
+        doc.resolve(0.0);
+        let keyframes = doc.get_element_by_id("keyframes").unwrap();
+        let transition = doc.get_element_by_id("transition").unwrap();
+        doc.mutate()
+            .set_attribute(transition, apace_dom::qual_name!("class"), "active");
+
+        // At 5% the nominal CSS width is only 0.2px. The cascade snaps
+        // it before layout. Both paths must also reach zero on reversal.
+        let samples = [0.0, 0.05, 0.25, 0.5, 0.75, 1.0].into_iter().zip(widths);
+        for (time, width) in samples.chain([(1.95, 1), (2.0, 0)]) {
+            doc.resolve(time);
+            let pixels = render_to_buffer::<VelloCpuImageRenderer, _>(
+                |scene| apace_paint::paint_scene(scene, &mut doc, scale.into(), 200, 32, 0, 0),
+                200,
+                32,
+            );
+            for id in [keyframes, transition] {
+                let node = doc.get_node(id).unwrap();
+                let layout = node.final_layout();
+                let x = ((layout.location.x + 16.) * scale) as usize;
+                let red_rows = (0..32)
+                    .filter(|y| {
+                        let i = (y * 200 + x) * 4;
+                        pixels[i..i + 3] == [255, 0, 0]
+                    })
+                    .count();
+                for side in [layout.border.top, layout.border.bottom] {
+                    assert!(
+                        (side * scale - width as f32).abs() < 0.001,
+                        "{id:?} at {scale}x, t={time}"
+                    );
+                }
+                assert_eq!(layout.content_box_height(), 0.0);
+                assert_eq!(red_rows, 2 * width, "{id:?} at {scale}x, t={time}");
+            }
+            if time == 1.0 {
+                doc.mutate()
+                    .set_attribute(transition, apace_dom::qual_name!("class"), "");
+                doc.resolve(time);
+            }
+        }
+    }
+}
