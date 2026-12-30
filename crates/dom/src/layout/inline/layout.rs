@@ -789,6 +789,7 @@ impl LayoutPassState<'_> {
             ..child_inputs
         };
 
+        let mut under_ruby = std::collections::HashMap::new();
         // Update inline boxes
         for ibox in inline_layout.layout.inline_boxes_mut() {
             let style = self.child_layout_style(&self.nodes[NodeId::from_u64(ibox.id)]);
@@ -815,11 +816,14 @@ impl LayoutPassState<'_> {
                 DisplayInside::Flow | DisplayInside::FlowRoot
             );
             let baseline_source = box_style.slow_clone_baseline_source();
-            let uses_last_baseline = match baseline_source {
-                BaselineSource::Auto => is_flow,
-                BaselineSource::First => false,
-                BaselineSource::Last => true,
-            };
+            let uses_last_baseline = !self.nodes[NodeId::from_u64(ibox.id)]
+                .flags
+                .contains(crate::node::NodeFlags::SIMPLE_RUBY)
+                && match baseline_source {
+                    BaselineSource::Auto => is_flow,
+                    BaselineSource::First => false,
+                    BaselineSource::Last => true,
+                };
             let is_scroll_container = !matches!(overflow.y, Overflow::Visible | Overflow::Clip);
             let is_block_axis_scroll_container = is_flow
                 && is_scroll_container
@@ -838,6 +842,29 @@ impl LayoutPassState<'_> {
                 ibox.baseline = None;
             } else {
                 let output = self.compute_child_layout(takia::NodeId::from(ibox.id), box_inputs);
+                if padding.bottom > 0. {
+                    use style::values::computed::font::LineHeight;
+                    use style::values::specified::text::RubyPosition;
+                    let node = &self.nodes[NodeId::from_u64(ibox.id)];
+                    if node.flags.contains(crate::node::NodeFlags::SIMPLE_RUBY)
+                        && let Some(style) = node.primary_styles()
+                        && matches!(
+                            style.get_inherited_text().ruby_position,
+                            RubyPosition::Under | RubyPosition::AlternateUnder
+                        )
+                    {
+                        let font = style.slow_clone_font_size().used_size().px();
+                        let base = match style.clone_line_height() {
+                            LineHeight::Normal => font * 1.2,
+                            LineHeight::Number(n) => font * n.0,
+                            LineHeight::Length(l) => l.0.px(),
+                        };
+                        under_ruby.insert(
+                            ibox.id,
+                            (output.size.height - base).max(0.).min(padding.bottom) * scale,
+                        );
+                    }
+                }
                 ibox.width = (margin.left + margin.right + output.size.width) * scale;
                 ibox.baseline = if exports_baseline {
                     let baseline = if uses_last_baseline {
@@ -1316,6 +1343,28 @@ impl LayoutPassState<'_> {
                 style::values::specified::text::TextWrapStyle::Balance
             )
         });
+        // Only the final retained line may share its annotation space
+        // with the block-end padding. Keep earlier line positions unchanged.
+        let end_trim = |line: &parley::Line<'_, crate::node::TextBrush>| {
+            if under_ruby.is_empty() {
+                return 0.;
+            }
+            let mut trim = 0f32;
+            let mut other = line.metrics().block_min_coord;
+            for item in line.items() {
+                match item {
+                    parley::PositionedLayoutItem::InlineBox(b) => {
+                        let extra = under_ruby.get(&b.id).copied().unwrap_or_default();
+                        trim = trim.max(extra);
+                        other = other.max(b.y + b.height - extra);
+                    }
+                    parley::PositionedLayoutItem::GlyphRun(g) => {
+                        other = other.max(g.baseline() + g.run().font_metrics().descent);
+                    }
+                }
+            }
+            trim.min((line.metrics().block_max_coord - other).max(0.))
+        };
         if balance {
             let count = inline_layout.content_lines();
             let height = node_size
@@ -1328,7 +1377,7 @@ impl LayoutPassState<'_> {
                 .and_then(|t| t.lines)
                 .or_else(|| {
                     self.doc
-                        .clamped_lines(node_id, &inline_layout.layout, count, height)
+                        .clamped_lines(node_id, &inline_layout.layout, count, height, &end_trim)
                 })
                 .unwrap_or(count);
             let previous = inline_layout
@@ -1427,8 +1476,13 @@ impl LayoutPassState<'_> {
             .and_then(|t| t.lines)
             .map(|lines| lines.min(count))
             .or_else(|| {
-                self.doc
-                    .clamped_lines(node_id, &inline_layout.layout, count, height_limit)
+                self.doc.clamped_lines(
+                    node_id,
+                    &inline_layout.layout,
+                    count,
+                    height_limit,
+                    &end_trim,
+                )
             });
         let visible = clamp.unwrap_or(count);
         if let Some(n) = clamp {
@@ -1438,6 +1492,18 @@ impl LayoutPassState<'_> {
                 .map_or(0., |line| line.metrics().block_max_coord);
         }
 
+        if let Some(last) = visible
+            .checked_sub(1)
+            .and_then(|n| inline_layout.layout.get(n))
+        {
+            let trim = end_trim(&last);
+            if trim > 0. {
+                // Parley snaps the line edges but sums fractional line
+                // heights. Use the same edge for a clamped and a natural
+                // final line before removing the shared padding.
+                height = last.metrics().block_max_coord - trim;
+            }
+        }
         let block_ellipsis = clamp.and_then(|n| {
             let index = n.checked_sub(1)?;
             let mut shape = |hyphenated| {

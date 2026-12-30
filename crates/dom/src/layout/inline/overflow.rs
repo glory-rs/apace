@@ -64,6 +64,7 @@ impl BaseDocument {
         layout: &parley::Layout<TextBrush>,
         count: usize,
         height: Option<f32>,
+        end_trim: &impl Fn(&parley::Line<'_, TextBrush>) -> f32,
     ) -> Option<usize> {
         let style = self.nodes[id].primary_styles()?;
         let clamp = &style.get_box().line_clamp;
@@ -87,7 +88,7 @@ impl BaseDocument {
             let fit = layout
                 .lines()
                 .take(limit)
-                .take_while(|line| line.metrics().block_max_coord <= height + 0.01)
+                .take_while(|line| line.metrics().block_max_coord - end_trim(line) <= height + 0.01)
                 .count();
             limit = limit.min(fit);
         }
