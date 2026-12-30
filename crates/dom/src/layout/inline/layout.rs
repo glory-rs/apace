@@ -40,7 +40,10 @@ fn first_line_style(
                     .cloned()
             })
         {
-            if root_node.before().is_none()
+            if root_node
+                .element_data()
+                .is_some_and(|el| el.list_item_data.is_none())
+                && root_node.before().is_none()
                 && root_node.after().is_none()
                 && root_node.children.iter().all(|&id| {
                     nodes[id].is_text_node()
@@ -259,6 +262,39 @@ fn inline_box_inputs(
 }
 
 impl LayoutPassState<'_> {
+    // Reuse the collapsed input: this path only handles plain paragraphs.
+    fn shape_first_line(
+        &mut self,
+        node_id: NodeId,
+        inline: &mut crate::node::TextLayout,
+        end: usize,
+    ) {
+        let Some(root) = self.doc.nodes[node_id].primary_styles() else {
+            return;
+        };
+        let mut root = stylo_to_parley::style(node_id, &root);
+        root.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
+        let mut fonts = self.doc.font_ctx.lock().unwrap();
+        let mut builder =
+            self.doc
+                .layout_ctx
+                .tree_builder(&mut fonts, self.viewport.scale(), true, &root);
+        builder.set_base_direction(if inline.layout.is_rtl() {
+            parley::BaseDirection::Rtl
+        } else {
+            parley::BaseDirection::Ltr
+        });
+        if let Some(first) = &inline.first_line_style {
+            let mut first = stylo_to_parley::style(node_id, first);
+            first.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
+            builder.push_style_span(first);
+            builder.push_text(&inline.text[..end]);
+            builder.pop_style_span();
+        }
+        builder.push_text(&inline.text[end..]);
+        builder.build_into(&mut inline.layout);
+    }
+
     pub(crate) fn compute_inline_layout(
         &mut self,
         node_id: NodeId,
@@ -718,6 +754,23 @@ impl LayoutPassState<'_> {
             }
         }
 
+        // Max-content measurement has no soft wraps. Shape up to the
+        // first forced break before the horizontal-only fast path, even
+        // if a previous layout pass ended the styled range earlier.
+        let had_first = inline_layout.first_line_style.is_some();
+        inline_layout.first_line_style = first_line_style(&self.doc.nodes, node_id);
+        let first_end = if inline_layout.first_line_style.is_some() {
+            inline_layout
+                .text
+                .find('\n')
+                .unwrap_or(inline_layout.text.len())
+        } else {
+            0
+        };
+        if first_end > 0 || had_first {
+            self.shape_first_line(node_id, &mut inline_layout, first_end);
+        }
+
         let text_indent = self.nodes[node_id]
             .primary_styles()
             .map(|s| s.slow_clone_text_indent())
@@ -895,48 +948,6 @@ impl LayoutPassState<'_> {
             return LayoutOutput::from_outer_size(clamped_size);
         }
 
-        // The input has already been whitespace-processed. Shape the
-        // first paragraph with the pseudo style to find the soft break,
-        // then restore the root style on the remainder.
-        inline_layout.first_line_style = first_line_style(&self.doc.nodes, node_id);
-        if let Some(first) = &inline_layout.first_line_style
-            && let Some(root) = self.doc.nodes[node_id].primary_styles()
-            && !inline_layout.text.is_empty()
-        {
-            let mut root = stylo_to_parley::style(node_id, &root);
-            let mut first = stylo_to_parley::style(node_id, first);
-            root.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
-            first.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
-            let text = &inline_layout.text;
-            let mut fonts = self.doc.font_ctx.lock().unwrap();
-            let mut shape = |end, layout: &mut parley::Layout<crate::node::TextBrush>| {
-                let mut builder = self
-                    .doc
-                    .layout_ctx
-                    .tree_builder(&mut fonts, scale, true, &root);
-                builder.set_base_direction(if layout.is_rtl() {
-                    parley::BaseDirection::Rtl
-                } else {
-                    parley::BaseDirection::Ltr
-                });
-                builder.push_style_span(first.clone());
-                builder.push_text(&text[..end]);
-                builder.pop_style_span();
-                builder.push_text(&text[end..]);
-                builder.build_into(layout);
-            };
-            let end = text.find('\n').unwrap_or(text.len());
-            shape(end, &mut inline_layout.layout);
-            inline_layout.layout.break_all_lines(Some(width));
-            if let Some(boundary) = inline_layout
-                .layout
-                .get(0)
-                .map(|line| line.text_range().end)
-                && boundary < end
-            {
-                shape(boundary, &mut inline_layout.layout);
-            }
-        }
         let resolved_text_indent = text_indent
             .length
             .resolve(CSSPixelLength::new((width / scale).max(0.0)))
@@ -944,6 +955,54 @@ impl LayoutPassState<'_> {
         inline_layout
             .layout
             .set_text_indent(resolved_text_indent * scale, indent_options);
+
+        #[cfg(feature = "floats")]
+        // An over-wide float leaves no room even for the first
+        // character. Move to the next available band before asking
+        // Parley to break the line, so its block offset includes the
+        // clearance when a height-based clamp counts visible lines.
+        let line_slot = |ctx: &BlockContext<'_>, y| {
+            let mut slot = ctx.find_content_slot(y, Clear::None, None);
+            while slot.width <= 0.
+                && let Some(segment) = slot.segment_id
+            {
+                slot = ctx.find_content_slot(y, Clear::None, Some(segment));
+                if slot.segment_id.is_none() {
+                    slot = ctx.find_content_slot(y, Clear::Both, None);
+                    break;
+                }
+            }
+            slot
+        };
+        #[cfg(feature = "floats")]
+        let initial_slot = line_slot(&block_ctx, 0.0);
+
+        if first_end > 0 {
+            // Find the soft break with the same indent and float exclusion
+            // as the final breaker. Only the first line is needed here.
+            #[cfg(feature = "floats")]
+            let available = initial_slot.width * scale;
+            #[cfg(not(feature = "floats"))]
+            let available = width;
+            {
+                let mut probe = inline_layout.layout.break_lines();
+                probe.state_mut().set_layout_max_advance(width);
+                probe.state_mut().set_line_max_advance(available);
+                probe.break_next();
+                probe.finish();
+            }
+            if let Some(boundary) = inline_layout
+                .layout
+                .get(0)
+                .map(|line| line.text_range().end)
+                && boundary < first_end
+            {
+                self.shape_first_line(node_id, &mut inline_layout, boundary);
+                inline_layout
+                    .layout
+                    .set_text_indent(resolved_text_indent * scale, indent_options);
+            }
+        }
 
         #[cfg(not(feature = "floats"))]
         {
@@ -962,24 +1021,6 @@ impl LayoutPassState<'_> {
         {
             let _span = self.profile_span(crate::profile::Phase::TextBreak);
             let mut breaker = inline_layout.layout.break_lines();
-            // An over-wide float leaves no room even for the first
-            // character. Move to the next available band before asking
-            // Parley to break the line, so its block offset includes the
-            // clearance when a height-based clamp counts visible lines.
-            let line_slot = |ctx: &BlockContext<'_>, y| {
-                let mut slot = ctx.find_content_slot(y, Clear::None, None);
-                while slot.width <= 0.
-                    && let Some(segment) = slot.segment_id
-                {
-                    slot = ctx.find_content_slot(y, Clear::None, Some(segment));
-                    if slot.segment_id.is_none() {
-                        slot = ctx.find_content_slot(y, Clear::Both, None);
-                        break;
-                    }
-                }
-                slot
-            };
-            let initial_slot = line_slot(&block_ctx, 0.0);
             let mut has_active_floats = initial_slot.segment_id.is_some();
             inline_layout.has_float_exclusions = has_active_floats;
             let state = breaker.state_mut();

@@ -625,7 +625,12 @@ pub(crate) fn stroke_text<'a>(
         let first_color = root_text
             .filter(|_| line.text_range().start == 0)
             .and_then(|text| text.first_line_style.as_ref())
-            .map(|style| style.get_inherited_text().color.as_color_color());
+            .map(|style| {
+                let text = style.get_inherited_text();
+                text._webkit_text_fill_color
+                    .resolve_to_absolute(&text.color)
+                    .as_srgb_color()
+            });
         let block_marker = root_text.is_some_and(|text| text.block_ellipsis.is_some());
         // Decorations accumulated for this line, keyed by decorating box, so each box is
         // painted once (spanning all its runs) using its own font — matching Firefox, which
