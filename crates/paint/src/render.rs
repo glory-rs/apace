@@ -790,7 +790,9 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                         // Clip layer if box requires clipping. Opacity set to 1.0
                         self.layer_manager.maybe_with_layer(
                             scene,
-                            should_clip,
+                            // A redundant offscreen clip rounds antialiased
+                            // glyph edges a second time during compositing.
+                            should_clip && !cx.contains_text_ink(),
                             BlendMode::default(),
                             1.0, // opacity
                             cx.transform,
@@ -1194,7 +1196,6 @@ struct ElementCx<'dom, 'a> {
     text_input: Option<&'dom TextInputData>,
     list_item: Option<&'dom ListItemLayout>,
     devtools: &'dom DevtoolSettings,
-    #[cfg_attr(not(feature = "custom-widget"), expect(unused))]
     custom_widget_scene: Option<&'a Scene>,
 }
 
@@ -1331,6 +1332,96 @@ impl ElementCx<'_, '_> {
 
     fn hidden_boxes(&self) -> &[NodeId] {
         self.cuts.as_ref().map_or(&[], overflow::Cuts::hidden)
+    }
+
+    /// A rectangular scrollport containing only a short, undecorated line
+    /// needs no content clip if every glyph fits, including ink overhangs.
+    /// Fall back to clipping whenever we cannot prove containment.
+    fn contains_text_ink(&self) -> bool {
+        use skrifa::instance::Size;
+        use skrifa::raw::TableProvider;
+        use skrifa::{FontRef, GlyphId, MetadataProvider};
+        let Some(text) = self.element.inline_layout_data.as_deref() else {
+            return false;
+        };
+        if !self.element.is_static_container_tag()
+            || !self.node.flags.is_inline_root()
+            || self.cuts.is_some()
+            || self.list_item.is_some()
+            || self.custom_widget_scene.is_some()
+            || self.frame.border_radii != Default::default()
+            || self.context.selection_ranges.contains_key(&self.node.id)
+            || self.node.scroll_offset().x != 0.
+            || self.node.scroll_offset().y != 0.
+            || !self.style.get_text().text_decoration_line.is_empty()
+            || text.layout.len() != 1
+            || text.layout.inline_boxes().next().is_some()
+            || text.text.len() > 256
+            || crate::FONT_EMBOLDEN_ENABLED
+        {
+            return false;
+        }
+
+        // Children and generated boxes can paint independently of the
+        // line. Only elide a clip for a leaf with plain text content.
+        let [child] = self.node.children.as_slice() else {
+            return false;
+        };
+        if !self.node.tree()[*child].is_text_node()
+            || self.node.before().is_some()
+            || self.node.after().is_some()
+        {
+            return false;
+        }
+        let [a, b, c, d, tx, ty] = self.transform.as_coeffs();
+        if [a, b, c, d] != [1., 0., 0., 1.] || tx.fract() != 0. || ty.fract() != 0. {
+            return false;
+        }
+        let origin = self.frame.content_box.origin();
+        let clip = self.frame.padding_box;
+        let line = text.layout.get(0).unwrap();
+        line.items().all(|item| {
+            let parley::PositionedLayoutItem::GlyphRun(glyphs) = item else {
+                return false;
+            };
+            let run = glyphs.run();
+            if glyphs.style().brush.id != self.node.id || run.synthesis().skew().is_some() {
+                return false;
+            }
+            let font = run.font();
+            let Ok(face) = FontRef::from_index(font.data.as_ref(), font.index) else {
+                return false;
+            };
+            // Fast bounds from static TrueType outlines only. Color strikes,
+            // variations and synthesized fonts can have different extents.
+            if face.glyf().is_err()
+                || face.fvar().is_ok()
+                || face.gvar().is_ok()
+                || face.colr().is_ok()
+                || face.cbdt().is_ok()
+                || face.sbix().is_ok()
+            {
+                return false;
+            }
+            let metrics = face.glyph_metrics(Size::new(run.font_size()), &[][..]);
+            glyphs.positioned_glyphs().all(|glyph| {
+                let Some(b) = metrics.bounds(GlyphId::new(glyph.id)) else {
+                    return false;
+                };
+                let x = origin.x + f64::from(glyph.x);
+                let y = origin.y + f64::from(glyph.y) + self.scale * f64::from(text.block_offset);
+                // Test the whole pixels touched by the outline, including
+                // partial coverage at the edges of the scrollport.
+                let ink = Rect::new(
+                    x + f64::from(b.x_min),
+                    y - f64::from(b.y_max),
+                    x + f64::from(b.x_max),
+                    y - f64::from(b.y_min),
+                )
+                .expand();
+                clip.contains_rect(ink)
+            })
+        })
     }
 
     fn draw_inline_layout(&self, scene: &mut impl PaintScene, pos: Point) {
