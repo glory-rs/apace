@@ -1647,6 +1647,9 @@ impl Node {
         if matches_hoisted_content {
             if let Some(hoisted) = &self.stacking_context {
                 for hoisted_child in hoisted.pos_z_hoisted_children().rev() {
+                    if hoisted_child.is_clamped(self.tree(), self.id) {
+                        continue;
+                    }
                     let Some(child) = self.tree().get(hoisted_child.node_id) else {
                         continue;
                     };
@@ -1700,6 +1703,9 @@ impl Node {
         if matches_hoisted_content {
             if let Some(hoisted) = &self.stacking_context {
                 for hoisted_child in hoisted.neg_z_hoisted_children().rev() {
+                    if hoisted_child.is_clamped(self.tree(), self.id) {
+                        continue;
+                    }
                     let Some(child) = self.tree().get(hoisted_child.node_id) else {
                         continue;
                     };
@@ -2106,18 +2112,38 @@ impl Node {
         self.cssom_scroll_size().height
     }
 
+    // Editing updates the editor layout without necessarily sizing the
+    // element again. Query the same live extent for scrollWidth and
+    // scrollLeft, including the negative scroll range of RTL text.
+    fn horizontal_scroll_extent(&self) -> (f32, bool) {
+        let layout = self.final_layout();
+        if let Some(input) = self.element_data().and_then(|e| e.text_input_data())
+            && input.is_multiline
+            && let Some(text) = input.display_editor().try_layout()
+        {
+            return (
+                (text.full_width() / text.scale() - layout.content_box_width()).max(0.),
+                text.is_rtl(),
+            );
+        }
+        (
+            layout.scroll_width(),
+            layout.scrollable_overflow_rect.is_reversed().x,
+        )
+    }
+
     fn cssom_scroll_size(&self) -> takia::Size<f32> {
         let layout = self.final_layout();
         if self.primary_styles().is_none() {
             return takia::Size {
-                width: self.client_width() + layout.scroll_width(),
+                width: self.client_width() + self.horizontal_scroll_extent().0,
                 height: self.client_height() + layout.scroll_height(),
             };
         }
         let overflow = takia::CoreStyle::overflow(&self.layout_style());
         if overflow.x.is_scroll_container() || overflow.y.is_scroll_container() {
             return takia::Size {
-                width: self.client_width() + layout.scroll_width(),
+                width: self.client_width() + self.horizontal_scroll_extent().0,
                 height: self.client_height() + layout.scroll_height(),
             };
         }
@@ -2173,15 +2199,16 @@ impl Node {
     pub(crate) fn scroll_range(&self) -> (crate::Point<f64>, crate::Point<f64>) {
         let layout = self.final_layout();
         let reversed = layout.scrollable_overflow_rect.is_reversed();
-        let width = layout.scroll_width() as f64;
+        let (width, reverse_x) = self.horizontal_scroll_extent();
+        let width = f64::from(width);
         let height = layout.scroll_height() as f64;
         (
             crate::Point {
-                x: if reversed.x { -width } else { 0.0 },
+                x: if reverse_x { -width } else { 0.0 },
                 y: if reversed.y { -height } else { 0.0 },
             },
             crate::Point {
-                x: if reversed.x { 0.0 } else { width },
+                x: if reverse_x { 0.0 } else { width },
                 y: if reversed.y { 0.0 } else { height },
             },
         )

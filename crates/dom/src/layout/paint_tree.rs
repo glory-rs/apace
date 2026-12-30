@@ -87,6 +87,26 @@ impl HoistedPaintChild {
         }
     }
 
+    /// Hoisting bypasses normal ancestor paint and hit-test visits. Check
+    /// the containing-block chain, so positioned boxes whose containing
+    /// block is outside a discarded subtree can still be reached.
+    pub fn is_clamped(&self, tree: &NodeTree, root: NodeId) -> bool {
+        let mut current = Some(self.node_id);
+        while let Some(id) = current {
+            if id == root {
+                break;
+            }
+            let Some(node) = tree.get(id) else {
+                return true;
+            };
+            if node.layout_data().clamped_out {
+                return true;
+            }
+            current = node.containing_block();
+        }
+        false
+    }
+
     /// The child's offset from the border box of its stacking-context root
     /// (`sc_root_id`), excluding the child's own `final_layout().location`.
     /// Computed at most once per geometry generation.
