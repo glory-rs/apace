@@ -103,6 +103,17 @@ fn cut_edge(
     end: f32,
     marker: f32,
 ) -> Option<TextCut> {
+    cut_edge_where(line, rtl, start, end, marker, |_| true)
+}
+
+fn cut_edge_where(
+    line: &Line<'_, TextBrush>,
+    rtl: bool,
+    start: f32,
+    end: f32,
+    marker: f32,
+    can_end: impl Fn(&parley::Cluster<'_, TextBrush>) -> bool,
+) -> Option<TextCut> {
     let mut first = None;
     let mut last_fit = None;
     let mut visit = |left: f32, right: f32, before: (usize, usize), after: (usize, usize)| {
@@ -172,7 +183,9 @@ fn cut_edge(
                             .is_some_and(|next| next.is_ligature_continuation())
                     };
                     if !continues {
-                        visit(left, x, before, boundary);
+                        if can_end(&cluster) {
+                            visit(left, x, before, boundary);
+                        }
                         before = boundary;
                         left = x;
                         if x >= end {
@@ -483,7 +496,31 @@ impl TextLayout {
         // Unlike text-overflow the block marker takes precedence over the
         // first character when they cannot both fit.
         if best.uses_root_metrics
-            && let Some(fit) = cut_edge(line, rtl, start, end, width)
+            && let Some(fit) = cut_edge_where(line, rtl, start, end, width, |cluster| {
+                // A newly exposed space under nowrap still collapses at
+                // line end. Preserve preformatted spaces and NBSP.
+                if !cluster.is_space_or_nbsp()
+                    || self
+                        .text
+                        .as_bytes()
+                        .get(self.text_offset(cluster.text_range().start))
+                        != Some(&b' ')
+                {
+                    return true;
+                }
+                use style::computed_values::white_space_collapse::T as WhiteSpace;
+                tree.get(cluster.style().brush.id)
+                    .and_then(|node| {
+                        node.primary_styles()
+                            .or_else(|| tree.get(node.parent?)?.primary_styles())
+                    })
+                    .is_none_or(|style| {
+                        !matches!(
+                            style.clone_white_space_collapse(),
+                            WhiteSpace::Collapse | WhiteSpace::PreserveBreaks
+                        )
+                    })
+            })
             && fit.marker_width + EPSILON >= width
         {
             best = fit;
