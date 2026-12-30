@@ -549,6 +549,10 @@ impl ElementCx<'_, '_> {
             return;
         };
 
+        // The uniform grid uses the first cell's top edge as its stroke.
+        if table.collapsed_edges.is_empty() && border_style.border_top_style.none_or_hidden() {
+            return;
+        }
         let outer_border_style = self.style.get_border();
 
         let cols = PhysicalTracks::from_tracks(&grid_info.columns);
@@ -556,19 +560,102 @@ impl ElementCx<'_, '_> {
 
         // TODO: support different colors for different borders
         let current_color = self.style.clone_color();
-        let border_color = border_style
-            .border_top_color
-            .resolve_to_absolute(&current_color)
-            .as_srgb_color();
+        // At a row-group seam the preceding group's trailing edge
+        // wins a tie with the next group's leading edge.
+        let color = if !border_style.border_bottom_style.none_or_hidden()
+            && !table.collapsed_edges.is_empty()
+        {
+            &border_style.border_bottom_color
+        } else if !border_style.border_top_style.none_or_hidden() {
+            &border_style.border_top_color
+        } else if !border_style.border_left_style.none_or_hidden() {
+            &border_style.border_left_color
+        } else if !border_style.border_right_style.none_or_hidden() {
+            &border_style.border_right_color
+        } else {
+            &border_style.border_bottom_color
+        };
+        let border_color = color.resolve_to_absolute(&current_color).as_srgb_color();
 
         // No need to draw transparent borders (as they won't be visible anyway)
         if border_color == Color::TRANSPARENT {
             return;
         }
 
-        // Border widths are not adjusted for border-style in computed styles,
-        // so a border with `none`/`hidden` style must be treated as zero-width.
-        if border_style.border_top_style.none_or_hidden() {
+        if !table.collapsed_edges.is_empty() {
+            // Paint the union once, including shared edges and intersections.
+            // Using placed cell rectangles excludes the interior of spans and
+            // accounts for writing-mode transforms and top captions.
+            let rect = |id| {
+                let l = self.context.dom.get_node(id)?.final_layout();
+                Some(Rect::new(
+                    l.location.x as f64,
+                    l.location.y as f64,
+                    (l.location.x + l.size.width) as f64,
+                    (l.location.y + l.size.height) as f64,
+                ))
+            };
+            let Some(bounds) = table
+                .cells
+                .iter()
+                .filter_map(|cell| rect(cell.node_id))
+                .reduce(|a, b| a.union(b))
+            else {
+                return;
+            };
+            let dx = f64::from(table.physical_gap.width);
+            let dy = f64::from(table.physical_gap.height);
+            let mut path = BezPath::new();
+            let mut add = |x0, y0, x1, y1| {
+                let r = Rect::new(x0, y0, x1, y1).scale_from_origin(self.scale);
+                path.extend(r.path_elements(0.1));
+            };
+            for (cell, edges) in table.cells.iter().zip(&table.collapsed_edges) {
+                let edge = edges.visible;
+                let group = edges.group;
+                let Some(r) = rect(cell.node_id) else {
+                    continue;
+                };
+                if edge.top
+                    && (r.y0 > bounds.y0
+                        || outer_border_style.border_top_style != BorderStyle::Hidden)
+                {
+                    let span = if group.top { bounds } else { r };
+                    add(span.x0 - dx, r.y0 - dy, span.x1 + dx, r.y0);
+                }
+                if edge.bottom
+                    && (r.y1 < bounds.y1
+                        || outer_border_style.border_bottom_style != BorderStyle::Hidden)
+                {
+                    let span = if group.bottom { bounds } else { r };
+                    add(span.x0 - dx, r.y1, span.x1 + dx, r.y1 + dy);
+                }
+                if edge.left
+                    && (r.x0 > bounds.x0
+                        || outer_border_style.border_left_style != BorderStyle::Hidden)
+                {
+                    let span = if group.left { bounds } else { r };
+                    add(
+                        r.x0 - dx,
+                        (span.y0 - dy).max(bounds.y0),
+                        r.x0,
+                        (span.y1 + dy).min(bounds.y1),
+                    );
+                }
+                if edge.right
+                    && (r.x1 < bounds.x1
+                        || outer_border_style.border_right_style != BorderStyle::Hidden)
+                {
+                    let span = if group.right { bounds } else { r };
+                    add(
+                        r.x1,
+                        (span.y0 - dy).max(bounds.y0),
+                        r.x1 + dx,
+                        (span.y1 + dy).min(bounds.y1),
+                    );
+                }
+            }
+            scene.fill(Fill::NonZero, self.transform, border_color, None, &path);
             return;
         }
 

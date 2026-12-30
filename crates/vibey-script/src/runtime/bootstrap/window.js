@@ -1,3 +1,4 @@
+    globalThis.onscrollend = null;
     // `window.history`: an in-memory History implementation, sufficient for
     // SPA routers (e.g. React Router): `state`, `pushState`/`replaceState`
     // (which update `location`) and no-op `go`/`back`/`forward`. There is no

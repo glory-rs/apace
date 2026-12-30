@@ -284,6 +284,8 @@ pub enum DocumentEvent {
 }
 
 pub struct BaseDocument {
+    /// HTML parser mode for CSSOM View. Does not change the stylist's mode.
+    pub quirks_mode: bool,
     /// ID of the document
     id: usize,
     // CSS random() must remain stable across viewport/device updates.
@@ -620,6 +622,7 @@ impl BaseDocument {
             hovered_scrollbar: None,
             scrollbar_activity: HashMap::new(),
             scroll_animation: ScrollAnimationState::None,
+            quirks_mode: false,
             wheel_gesture: WheelGesture::default(),
             text_selection: TextSelection::default(),
         };
@@ -2804,8 +2807,11 @@ impl BaseDocument {
         let mut current = Some(node_id);
         while let Some(id) = current {
             let node = &self.nodes[id];
-            pos.x += node.unrounded_layout().location.x - node.scroll_offset().x as f32;
-            pos.y += node.unrounded_layout().location.y - node.scroll_offset().y as f32;
+            let adjust = node.legend_scroll_adjustment();
+            pos.x +=
+                node.unrounded_layout().location.x + (adjust.x - node.scroll_offset().x) as f32;
+            pos.y +=
+                node.unrounded_layout().location.y + (adjust.y - node.scroll_offset().y) as f32;
             if node.flags.is_top_layer() {
                 pos.x += self.viewport_scroll().x as f32;
                 pos.y += self.viewport_scroll().y as f32;
@@ -2913,10 +2919,12 @@ impl BaseDocument {
     fn client_layout_rect(&self, node_id: NodeId) -> BoundingRect {
         let (pos, layout) = self.physical_unrounded_geometry(node_id);
         let size = layout.size;
-
+        // physical_unrounded_geometry follows the content origin. Scrolling
+        // moves descendants, but leaves the scrollport's own border box fixed.
+        let own = self.nodes[node_id].scroll_offset();
         BoundingRect {
-            x: snap_to_layout_unit(pos.x as f64 - self.viewport_scroll().x),
-            y: snap_to_layout_unit(pos.y as f64 - self.viewport_scroll().y),
+            x: snap_to_layout_unit(pos.x as f64 + own.x - self.viewport_scroll().x),
+            y: snap_to_layout_unit(pos.y as f64 + own.y - self.viewport_scroll().y),
             width: snap_to_layout_unit(size.width as f64),
             height: snap_to_layout_unit(size.height as f64),
         }

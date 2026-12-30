@@ -20,6 +20,7 @@ mod fuzzy;
 mod harness_test;
 mod js_wrapper;
 mod ref_test;
+mod scroll_input;
 
 pub use attr_test::process_attr_test;
 pub use crash_test::process_crash_test;

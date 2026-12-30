@@ -347,8 +347,11 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
 
     fn node_transform(&self, node: &Node, parent: Affine) -> Affine {
         let location = node.final_layout().location;
+        let adjust = node.legend_scroll_adjustment();
         parent
-            * Affine::translate(Vec2::new(location.x as f64, location.y as f64) * self.scale)
+            * Affine::translate(
+                Vec2::new(location.x as f64 + adjust.x, location.y as f64 + adjust.y) * self.scale,
+            )
             * node.transform().as_deref().copied().unwrap_or_default()
     }
 

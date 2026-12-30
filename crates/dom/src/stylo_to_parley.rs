@@ -302,6 +302,15 @@ pub(crate) fn font_features(font_styles: &stylo::Font) -> Vec<parley::FontFeatur
     features
 }
 
+/// Use the resolved bidi direction: upright vertical text overrides CSS direction.
+pub(crate) fn used_direction(style: &stylo::ComputedValues) -> stylo::Direction {
+    if style.writing_mode.is_bidi_ltr() {
+        stylo::Direction::Ltr
+    } else {
+        stylo::Direction::Rtl
+    }
+}
+
 pub(crate) fn base_direction(
     direction: stylo::Direction,
     unicode_bidi: stylo::UnicodeBidi,

@@ -13,11 +13,16 @@ use crate::util::ACTION_MOD;
 pub struct TextBrush {
     /// The node id for the span
     pub id: NodeId,
+    /// Apply the root first-letter paint style to this run.
+    pub first_letter: bool,
 }
 
 impl TextBrush {
     pub(crate) fn from_id(id: NodeId) -> Self {
-        Self { id }
+        Self {
+            id,
+            first_letter: false,
+        }
     }
 }
 
@@ -35,6 +40,8 @@ pub struct OverflowMarker {
 
 #[derive(Clone, Default)]
 pub struct TextLayout {
+    /// First formatted letter style, excluding the list marker.
+    pub first_letter_style: Option<style::servo_arc::Arc<style::properties::ComputedValues>>,
     /// First formatted line style for a plain paragraph.
     pub first_line_style: Option<style::servo_arc::Arc<style::properties::ComputedValues>>,
     pub overflow_marker: Option<Box<OverflowMarker>>,

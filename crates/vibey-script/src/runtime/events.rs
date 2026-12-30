@@ -97,6 +97,36 @@ fn dispatch_error_event(ctx: &DomCtx, context: &mut Context, error: &JsError) {
 }
 
 impl ScriptRuntime {
+    pub fn dispatch_scroll_ends(&mut self) -> bool {
+        let targets = std::mem::take(&mut self.ctx.state.borrow_mut().scroll_ends);
+        let mut ran = false;
+        for id in targets {
+            let viewport = self
+                .ctx
+                .doc
+                .borrow()
+                .try_root_element()
+                .is_some_and(|root| root.id == id);
+            if viewport {
+                ran |= self.dispatch_document_event("scrollend");
+            } else if self.ctx.doc.borrow().get_node(id).is_some() {
+                ran |= self.dispatch_event_inner(
+                    &[id],
+                    "scrollend",
+                    false,
+                    |ctx, target, context| {
+                        create_event(ctx, "scrollend", false, false, target, context)
+                    },
+                    &mut EventState::default(),
+                );
+            }
+        }
+        if ran {
+            self.run_jobs("scrollend microtasks");
+        }
+        ran
+    }
+
     /// Install the `<body onload="...">` attribute (if any) as the window's
     /// `load` event handler, per the HTML spec (event handler attributes on
     /// `<body>` apply to the window). Handlers assigned to `window.onload` by
@@ -150,7 +180,26 @@ impl ScriptRuntime {
         event: &DomEvent,
         event_state: &mut EventState,
     ) -> bool {
+        if matches!(event.data, DomEventData::Scroll(_)) {
+            self.ctx.state.borrow_mut().queue_scroll_end(event.target);
+        }
         let name = event.name().to_string();
+        // The native node chain consists of elements only. Connected
+        // bubbling events reach the Document before the Window.
+        let with_document;
+        let chain = if event.bubbles
+            && self
+                .ctx
+                .doc
+                .borrow()
+                .try_root_element()
+                .is_some_and(|root| chain.last() == Some(&root.id))
+        {
+            with_document = [chain, &[self.ctx.doc.borrow().root_node().id]].concat();
+            &with_document[..]
+        } else {
+            chain
+        };
         let mut any_called = self.dispatch_event_inner(
             chain,
             &name,

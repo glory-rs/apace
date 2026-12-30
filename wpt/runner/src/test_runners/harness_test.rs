@@ -51,7 +51,7 @@ add_completion_callback(function (tests, harness_status) {
 /// Custom `testdriver-vendor.js` served in place of WPT's stock one (an empty
 /// file which automation environments are expected to replace).
 ///
-/// Apace has no testdriver automation backend. Without a vendor file,
+/// Only single-source scrolling gestures are automated. Without a vendor file,
 /// testdriver.js commands like `test_driver.click()` fall back to waiting for
 /// a *real user* to perform the action, so such tests hang until the harness
 /// timeout. Setting `in_automation` makes every command reject immediately
@@ -100,7 +100,7 @@ impl ScriptFetcher for WptScriptFetcher {
             return Ok(TESTHARNESSREPORT_JS.to_string());
         }
         if path.ends_with("/resources/testdriver-vendor.js") {
-            return Ok(TESTDRIVER_VENDOR_JS.to_string());
+            return Ok([TESTDRIVER_VENDOR_JS, include_str!("scroll_actions.js")].concat());
         }
         // wptserve rewrites this URL (see `rewrites` in tools/serve/serve.py)
         if path == "/resources/WebIDLParser.js" {
@@ -135,6 +135,13 @@ pub fn process_harness_test(
     let mut js_errors = Vec::new();
     let outcome = pump_timers(&mut document, HARNESS_TIMEOUT, |document| {
         let messages = document.take_messages();
+        for message in &messages {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(message)
+                && value["type"] == "scroll_input"
+            {
+                super::scroll_input::dispatch(document, &value);
+            }
+        }
         if let Some((feature, command)) = messages
             .iter()
             .find_map(|msg| parse_unsupported_feature(msg))

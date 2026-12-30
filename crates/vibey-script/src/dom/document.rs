@@ -148,10 +148,21 @@ fn document_element(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsR
     Ok(node_or_null(&ctx, root_id, context))
 }
 
-/// `document.scrollingElement`: apace documents are always in no-quirks mode,
-/// where the scrolling element is the document element.
+/// In quirks mode the body proxies viewport scrolling unless it is
+/// potentially scrollable itself (CSSOM View).
 fn scrolling_element(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    document_element(this, args, context)
+    let ctx = dom_ctx(context)?;
+    if !ctx.doc.borrow().quirks_mode {
+        return document_element(this, args, context);
+    }
+    let mut doc = ctx.doc.borrow_mut();
+    doc.resolve(0.);
+    let body_id = doc
+        .find_body_node()
+        .filter(|body| !(body.is_scroll_container() && doc.root_element().is_scroll_container()))
+        .map(|body| body.id);
+    drop(doc);
+    Ok(node_or_null(&ctx, body_id, context))
 }
 
 fn body(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {

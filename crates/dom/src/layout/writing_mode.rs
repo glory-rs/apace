@@ -474,8 +474,11 @@ impl BaseDocument {
         let mut current = Some(node_id);
         while let Some(id) = current {
             let node = &self.nodes[id];
-            pos.x += node.unrounded_layout().location.x - node.scroll_offset().x as f32;
-            pos.y += node.unrounded_layout().location.y - node.scroll_offset().y as f32;
+            let adjust = node.legend_scroll_adjustment();
+            pos.x +=
+                node.unrounded_layout().location.x + (adjust.x - node.scroll_offset().x) as f32;
+            pos.y +=
+                node.unrounded_layout().location.y + (adjust.y - node.scroll_offset().y) as f32;
             if node.flags.is_top_layer() {
                 pos.x += self.viewport_scroll().x as f32;
                 pos.y += self.viewport_scroll().y as f32;
@@ -497,8 +500,9 @@ impl BaseDocument {
             placer_size,
             overflow.x.is_scroll_container() || overflow.y.is_scroll_container(),
         );
-        pos.x += layout.location.x - node.scroll_offset().x as f32;
-        pos.y += layout.location.y - node.scroll_offset().y as f32;
+        let adjust = node.legend_scroll_adjustment();
+        pos.x += layout.location.x + (adjust.x - node.scroll_offset().x) as f32;
+        pos.y += layout.location.y + (adjust.y - node.scroll_offset().y) as f32;
         (pos, layout)
     }
 
@@ -548,8 +552,9 @@ impl BaseDocument {
         } else {
             (logical.location, logical.size)
         };
-        pos.x += location.x - placer.scroll_offset().x as f32;
-        pos.y += location.y - placer.scroll_offset().y as f32;
+        let adjust = placer.legend_scroll_adjustment();
+        pos.x += location.x + (adjust.x - placer.scroll_offset().x) as f32;
+        pos.y += location.y + (adjust.y - placer.scroll_offset().y) as f32;
         (pos, placer.layout_data().writing_mode, size)
     }
 }

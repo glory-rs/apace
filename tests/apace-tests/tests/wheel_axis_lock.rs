@@ -129,3 +129,36 @@ fn events_after_a_gesture_scroll_both_axes() {
         (10.0, 40.0)
     );
 }
+
+#[test]
+fn trackpad_respects_dynamic_axis_lock_on_the_scroller() {
+    let mut harness = Harness::from_html(
+        r#"<style>body { margin: 0 } #row { width: 200px; height: 200px; overflow: scroll }</style>
+          <div id="row" style="scroll-axis-lock:none"><div style="width:1000px;height:1000px"></div></div>"#,
+    );
+    let row = harness.node("#row");
+    harness.wheel_gesture_at(50., 50., -2., -150., Started, Finger);
+    let offset = *harness.base().get_node(row).unwrap().scroll_offset();
+    assert_eq!((offset.x, offset.y), (2., 150.));
+    harness.base_mut().mutate().set_attribute(
+        row,
+        apace_dom::QualName::new(None, apace_dom::ns!(), apace_dom::local_name!("style")),
+        "scroll-axis-lock:auto",
+    );
+    harness.pump();
+    harness.wheel_gesture_at(50., 50., -2., -150., Moved, Finger);
+    let offset = *harness.base().get_node(row).unwrap().scroll_offset();
+    assert_eq!((offset.x, offset.y), (2., 300.));
+}
+
+#[test]
+fn viewport_axis_lock_uses_the_root_even_in_quirks_mode() {
+    for (lock, expected_x) in [("auto", 0.), ("none", 2.)] {
+        let mut harness = Harness::from_html(&format!(
+            r#"<html style="scroll-axis-lock:{lock}"><body style="scroll-axis-lock:none;margin:0;width:500vw;height:500vh"></body></html>"#,
+        ));
+        harness.wheel_gesture_at(50., 50., -2., -150., Started, Finger);
+        let offset = harness.base().viewport_scroll();
+        assert_eq!((offset.x, offset.y), (expected_x, 150.));
+    }
+}

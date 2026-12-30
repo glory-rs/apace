@@ -322,6 +322,52 @@ impl Node {
         &self.layout_data().scroll_offset
     }
 
+    /// The rendered legend lives outside the fieldset's scrolling content.
+    /// A positioned descendant can bypass the legend on the containing-block
+    /// chain, so identify the direct child on the DOM chain instead.
+    pub fn legend_scroll_adjustment(&self) -> crate::Point<f64> {
+        let zero = crate::Point { x: 0., y: 0. };
+        let Some(parent) = self.containing_block().and_then(|id| self.tree().get(id)) else {
+            return zero;
+        };
+        let offset = *parent.scroll_offset();
+        if (offset.x == 0. && offset.y == 0.)
+            || !parent
+                .data
+                .is_element_with_tag_name(&local_name!("fieldset"))
+        {
+            return zero;
+        }
+        let Some(legend) = parent
+            .layout_children
+            .borrow()
+            .iter()
+            .flatten()
+            .copied()
+            .find(|&id| {
+                let child = &self.tree()[id];
+                child.data.is_element_with_tag_name(&local_name!("legend"))
+                    && !child.is_out_of_flow()
+                    && !child
+                        .primary_styles()
+                        .is_some_and(|s| s.clone_float().is_floating())
+            })
+        else {
+            return zero;
+        };
+        let mut current = Some(self.id);
+        while let Some(id) = current {
+            if id == legend {
+                return offset;
+            }
+            if id == parent.id {
+                break;
+            }
+            current = self.tree()[id].parent;
+        }
+        zero
+    }
+
     #[inline]
     pub fn scroll_offset_mut(&mut self) -> &mut crate::Point<f64> {
         &mut self.layout_data_mut().scroll_offset

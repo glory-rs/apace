@@ -401,7 +401,7 @@ th[nowrap] {
      in what authors should expect */
 
 /* Put this first so 'border' and 'frame' rules can override it. */
-table[rules] {
+table:where([rules="none" i], [rules="all" i], [rules="groups" i], [rules="rows" i], [rules="cols" i]) {
     border-width: thin;
     border-style: hidden;
 }

@@ -287,6 +287,9 @@ impl ScriptDocument {
     /// event loop `Waker`) can sleep until this deadline and then call
     /// [`poll`](Document::poll) to run due timers.
     pub fn next_timer_deadline(&self) -> Option<Instant> {
+        if self.runtime.ctx.state.borrow().scroll_ends_ready() {
+            return Some(self.clock_now());
+        }
         self.runtime.next_timer_deadline()
     }
 
@@ -423,6 +426,28 @@ impl Document for ScriptDocument {
     }
 
     fn handle_ui_event(&mut self, event: UiEvent) {
+        use apace_traits::events::{ApacePointerId, ApaceWheelPhase};
+        {
+            let mut state = self.runtime.ctx.state.borrow_mut();
+            match &event {
+                UiEvent::PointerDown(p) if matches!(p.id, ApacePointerId::Finger(_)) => {
+                    state.active_touches += 1
+                }
+                UiEvent::PointerUp(p) | UiEvent::PointerCancel(p)
+                    if matches!(p.id, ApacePointerId::Finger(_)) =>
+                {
+                    state.active_touches = state.active_touches.saturating_sub(1);
+                }
+                UiEvent::Wheel(w) => match w.phase {
+                    ApaceWheelPhase::Started => state.wheel_gesture = true,
+                    ApaceWheelPhase::Ended | ApaceWheelPhase::Cancelled => {
+                        state.wheel_gesture = false
+                    }
+                    ApaceWheelPhase::Moved => {}
+                },
+                _ => {}
+            }
+        }
         let handler = ScriptEventHandler {
             runtime: &mut self.runtime,
         };
@@ -454,6 +479,9 @@ impl Document for ScriptDocument {
             ran = true;
         }
 
+        if self.runtime.ctx.state.borrow().scroll_ends_ready() {
+            ran |= self.runtime.dispatch_scroll_ends();
+        }
         ran |= self.runtime.run_due_timers();
         self.arm_timer_thread();
         ran

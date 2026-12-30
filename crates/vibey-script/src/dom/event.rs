@@ -275,8 +275,10 @@ pub(crate) fn create_event_for_dom_event(
                 ApaceWheelDelta::Lines(x, y) => (x, y, 1),
                 ApaceWheelDelta::Pixels(x, y) => (x, y, 0),
             };
-            define_value(&event, "deltaX", JsValue::from(delta_x), context);
-            define_value(&event, "deltaY", JsValue::from(delta_y), context);
+            // Native deltas move the content. WheelEvent deltas describe
+            // movement of the scroll offset, in the opposite direction.
+            define_value(&event, "deltaX", JsValue::from(-delta_x), context);
+            define_value(&event, "deltaY", JsValue::from(-delta_y), context);
             define_value(&event, "deltaZ", JsValue::from(0.0), context);
             define_value(&event, "deltaMode", JsValue::from(delta_mode), context);
             add_modifiers(&event, wheel.mods, context);

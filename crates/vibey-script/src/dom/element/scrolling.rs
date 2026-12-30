@@ -7,6 +7,21 @@ use crate::dom::{dom_ctx, this_node_id, to_rust_string};
 
 // === Scrolling ===
 
+pub(super) fn scroll_target(doc: &apace_dom::BaseDocument, id: NodeId) -> NodeId {
+    if doc.quirks_mode
+        && doc.get_node(id).is_some_and(|n| {
+            n.data
+                .is_element_with_tag_name(&apace_dom::local_name!("body"))
+        })
+        && let Some(body) = doc.find_body_node()
+        && id == body.id
+        && !(body.is_scroll_container() && doc.root_element().is_scroll_container())
+    {
+        return doc.root_element().id;
+    }
+    id
+}
+
 /// The current scroll offset of an element. The root element scrolls the
 /// viewport (per the CSS overflow propagation rules), so its offset is the
 /// viewport scroll offset.
@@ -119,6 +134,7 @@ pub(super) fn get_scroll_top(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let doc = ctx.doc.borrow();
+    let node_id = scroll_target(&doc, node_id);
     Ok(JsValue::from(current_scroll_offset(&doc, node_id).y))
 }
 
@@ -130,6 +146,7 @@ pub(super) fn get_scroll_left(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let doc = ctx.doc.borrow();
+    let node_id = scroll_target(&doc, node_id);
     Ok(JsValue::from(current_scroll_offset(&doc, node_id).x))
 }
 
@@ -143,8 +160,12 @@ pub(super) fn set_scroll_top(
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve(0.0);
+    let node_id = scroll_target(&doc, node_id);
     let current = current_scroll_offset(&doc, node_id);
     doc.scroll_to(node_id, current.x, value, ScrollBehavior::Auto);
+    ctx.state
+        .borrow_mut()
+        .finish_scroll(node_id, current, current_scroll_offset(&doc, node_id));
     Ok(JsValue::undefined())
 }
 
@@ -158,8 +179,12 @@ pub(super) fn set_scroll_left(
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve(0.0);
+    let node_id = scroll_target(&doc, node_id);
     let current = current_scroll_offset(&doc, node_id);
     doc.scroll_to(node_id, value, current.y, ScrollBehavior::Auto);
+    ctx.state
+        .borrow_mut()
+        .finish_scroll(node_id, current, current_scroll_offset(&doc, node_id));
     Ok(JsValue::undefined())
 }
 
@@ -173,6 +198,7 @@ pub(super) fn scroll_to_method(
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve(0.0);
+    let node_id = scroll_target(&doc, node_id);
     let current = current_scroll_offset(&doc, node_id);
     doc.scroll_to(
         node_id,
@@ -180,6 +206,9 @@ pub(super) fn scroll_to_method(
         parsed.top.unwrap_or(current.y),
         parsed.behavior,
     );
+    ctx.state
+        .borrow_mut()
+        .finish_scroll(node_id, current, current_scroll_offset(&doc, node_id));
     Ok(JsValue::undefined())
 }
 
@@ -193,12 +222,17 @@ pub(super) fn scroll_by_method(
     let node_id = this_node_id(this)?;
     let mut doc = ctx.doc.borrow_mut();
     doc.resolve(0.0);
+    let node_id = scroll_target(&doc, node_id);
+    let current = current_scroll_offset(&doc, node_id);
     doc.scroll_by(
         node_id,
         parsed.left.unwrap_or(0.0),
         parsed.top.unwrap_or(0.0),
         parsed.behavior,
     );
+    ctx.state
+        .borrow_mut()
+        .finish_scroll(node_id, current, current_scroll_offset(&doc, node_id));
     Ok(JsValue::undefined())
 }
 

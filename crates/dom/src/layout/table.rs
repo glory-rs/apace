@@ -35,6 +35,13 @@ pub struct TableTreeWrapper<'a, 'doc> {
     pub(crate) ctx: Arc<TableContext>,
 }
 
+#[derive(Debug)]
+pub struct CollapsedEdges {
+    pub visible: takia::Rect<bool>,
+    /// Group boundaries continue through unoccupied cells of a short row.
+    pub group: takia::Rect<bool>,
+}
+
 // Deliberately not `Clone`: `style` may hold raw pointers into `calc_values`.
 #[derive(Debug)]
 pub struct TableContext {
@@ -49,6 +56,9 @@ pub struct TableContext {
     pub columns: Vec<TableColumn>,
     pub computed_grid_info: AtomicRefCell<Option<DetailedGridInfo<Atom>>>,
     pub border_style: Option<ServoArc<Border>>,
+    /// Physical border segments for non-uniform collapsed grids, in cell order.
+    pub collapsed_edges: Vec<CollapsedEdges>,
+    pub physical_gap: takia::Size<f32>,
     pub border_collapse: BorderCollapse,
     /// Backing storage for `calc()` track sizes synthesised by the table layout code.
     /// Takia stores calc values as raw pointers, so these must outlive the `style`.
@@ -238,6 +248,16 @@ pub(crate) fn build_table_context(
 
     let border_collapse = stylo_styles.clone_border_collapse();
     let border_spacing = stylo_styles.clone_border_spacing().0;
+    let frame = stylo_styles.get_border();
+    let framed = [
+        frame.border_left_style,
+        frame.border_right_style,
+        frame.border_top_style,
+        frame.border_bottom_style,
+    ]
+    .into_iter()
+    .all(|side| side != style::values::computed::BorderStyle::None);
+    let frame_widths = apace_stylo_takia::convert::border_widths(frame, Some(doc.viewport.scale()));
 
     drop(stylo_styles);
 
@@ -297,7 +317,6 @@ pub(crate) fn build_table_context(
                 &mut oof_children,
                 &mut rows,
                 &mut column_sizes,
-                &mut first_cell_border,
                 &mut percent_columns,
             );
         }
@@ -378,6 +397,8 @@ pub(crate) fn build_table_context(
         })
         .collect();
 
+    let mut collapsed_edges = Vec::new();
+    let mut physical_gap = takia::Size::ZERO;
     style.gap = match border_collapse {
         BorderCollapse::Separate => {
             // In the separated borders model, `border-spacing` also applies between
@@ -396,19 +417,124 @@ pub(crate) fn build_table_context(
                 height: style_helpers::length(spacing_y),
             }
         }
-        BorderCollapse::Collapse => first_cell_border
-            .as_ref()
-            .map(|border| {
-                let widths =
+        BorderCollapse::Collapse => {
+            use apace_stylo_takia::WritingModeExt;
+            let mut edges = Vec::with_capacity(cells.len());
+            let mut uniform = cells.len() == num_columns.saturating_mul(rows.len());
+            let mut paint = None;
+            let mut widths = |id: NodeId| {
+                let Some(s) = doc.nodes[id].primary_styles() else {
+                    return takia::Rect::ZERO;
+                };
+                let border = s.get_border();
+                let w =
                     apace_stylo_takia::convert::border_widths(border, Some(doc.viewport.scale()));
-                let x = widths.left.max(widths.right);
-                let y = widths.top.max(widths.bottom);
-                takia::Size {
-                    width: style_helpers::length(x),
-                    height: style_helpers::length(y),
+                if paint.is_none() && w != takia::Rect::ZERO {
+                    paint = Some(s.clone_border());
                 }
-            })
-            .unwrap_or(takia::Size::ZERO.map(style_helpers::length)),
+                wm.logical_rect(w)
+            };
+            // Rows, columns and their groups own independent borders. Restrict
+            // a group's edges to its perimeter; spanning cells have no seams.
+            for cell in &cells {
+                let n = &doc.nodes[cell.node_id];
+                let r = usize::from(cell.row);
+                let c = usize::from(cell.column);
+                let end_r = (r + table_span(n.attr(local_name!("rowspan")), MAX_TRACKS - r))
+                    .min(rows.len());
+                let end_c =
+                    (c + table_span(n.attr(local_name!("colspan")), MAX_COLSPAN)).min(num_columns);
+                let mut edge = widths(cell.node_id);
+                let mut group_edge = takia::Rect::ZERO;
+                if let Some(row) = rows.get(r) {
+                    edge.top = edge.top.max(widths(row.node_id).top);
+                    if let Some(group) = row.group
+                        && (r == 0 || rows[r - 1].group != Some(group))
+                    {
+                        group_edge.top = widths(group).top;
+                        edge.top = edge.top.max(group_edge.top);
+                    }
+                }
+                if let Some(row) = rows.get(end_r.saturating_sub(1)) {
+                    edge.bottom = edge.bottom.max(widths(row.node_id).bottom);
+                    if let Some(group) = row.group
+                        && rows.get(end_r).and_then(|r| r.group) != Some(group)
+                    {
+                        group_edge.bottom = widths(group).bottom;
+                        edge.bottom = edge.bottom.max(group_edge.bottom);
+                    }
+                }
+                if let Some(col) = columns.get(c) {
+                    if col.group != Some(col.node_id) {
+                        edge.left = edge.left.max(widths(col.node_id).left);
+                    }
+                    if let Some(group) = col.group
+                        && (c == 0 || columns[c - 1].group != Some(group))
+                    {
+                        edge.left = edge.left.max(widths(group).left);
+                    }
+                }
+                if let Some(col) = columns.get(end_c.saturating_sub(1)) {
+                    if col.group != Some(col.node_id) {
+                        edge.right = edge.right.max(widths(col.node_id).right);
+                    }
+                    if let Some(group) = col.group
+                        && columns.get(end_c).and_then(|c| c.group) != Some(group)
+                    {
+                        edge.right = edge.right.max(widths(group).right);
+                    }
+                }
+                let edge = wm.physical_rect(edge);
+                physical_gap.width = physical_gap.width.max(edge.left.max(edge.right));
+                physical_gap.height = physical_gap.height.max(edge.top.max(edge.bottom));
+                uniform &= edge.left > 0.
+                    && edge.top > 0.
+                    && edge.bottom > 0.
+                    && edge.right > 0.
+                    && end_c == c + 1
+                    && end_r == r + 1
+                    && !wm.swaps_axes();
+                edges.push(CollapsedEdges {
+                    visible: edge.map(|w| w > 0.),
+                    group: wm.physical_rect(group_edge).map(|w| w > 0.),
+                });
+            }
+            // A single gutter per axis represents repeated rules inside a
+            // frame (including a hidden frame), or between row groups.
+            // Applying a lone interior edge to every track and the perimeter
+            // would multiply its width. Keep the existing cell-based sizing
+            // for unframed grids and borders wider than their frame until
+            // the grid can carry independent widths for each track edge.
+            let grouped = edges
+                .iter()
+                .any(|e| e.group.top || e.group.bottom || e.group.left || e.group.right);
+            let fits_frame =
+                |width: f32, a: f32, b: f32| (a == 0. || width <= a) && (b == 0. || width <= b);
+            if grouped
+                || (framed
+                    && fits_frame(physical_gap.width, frame_widths.left, frame_widths.right)
+                    && fits_frame(physical_gap.height, frame_widths.top, frame_widths.bottom))
+            {
+                if paint.is_some() && !uniform {
+                    collapsed_edges = edges;
+                }
+                first_cell_border = paint;
+                wm.logical_size(physical_gap).map(style_helpers::length)
+            } else {
+                let border = cells
+                    .first()
+                    .and_then(|cell| doc.nodes[cell.node_id].primary_styles())
+                    .map(|s| s.clone_border());
+                let widths = border.as_ref().map_or(takia::Rect::ZERO, |b| {
+                    apace_stylo_takia::convert::border_widths(b, Some(doc.viewport.scale()))
+                });
+                first_cell_border = border;
+                takia::Size {
+                    width: style_helpers::length(widths.left.max(widths.right)),
+                    height: style_helpers::length(widths.top.max(widths.bottom)),
+                }
+            }
+        }
     };
 
     if border_collapse == BorderCollapse::Collapse {
@@ -450,6 +576,8 @@ pub(crate) fn build_table_context(
             computed_grid_info: AtomicRefCell::new(None),
             border_collapse,
             border_style: first_cell_border,
+            collapsed_edges,
+            physical_gap,
             calc_values,
         },
         layout_children,
@@ -482,6 +610,18 @@ fn collect_columns(
                 collect_columns(doc, child_id, wm, columns, column_sizes);
             }
             doc.nodes[node_id].children = children;
+            // Without child columns, a colgroup itself creates span columns.
+            if columns.len() == first_column {
+                let span = table_span(doc.nodes[node_id].attr(local_name!("span")), MAX_COLSPAN)
+                    .min(MAX_TRACKS - columns.len());
+                for _ in 0..span {
+                    columns.push(TableColumn {
+                        node_id,
+                        group: Some(node_id),
+                    });
+                    column_sizes.push(style_helpers::auto());
+                }
+            }
             for column in &mut columns[first_column..] {
                 column.group.get_or_insert(node_id);
             }
@@ -547,7 +687,6 @@ fn collect_table_cells(
     oof_children: &mut Vec<(NodeId, takia::Position)>,
     rows: &mut Vec<TableRow>,
     columns: &mut Vec<TrackSizingFunction>,
-    first_cell_border: &mut Option<ServoArc<Border>>,
     percent_columns: &mut Vec<(u16, f32, f32)>,
 ) {
     let node = &mut doc.nodes[node_id];
@@ -597,7 +736,6 @@ fn collect_table_cells(
                     oof_children,
                     rows,
                     columns,
-                    first_cell_border,
                     percent_columns,
                 );
             }
@@ -688,7 +826,6 @@ fn collect_table_cells(
                     oof_children,
                     rows,
                     columns,
-                    first_cell_border,
                     percent_columns,
                 );
             }
@@ -708,10 +845,6 @@ fn collect_table_cells(
             // the cells (see the table's `gap`) rather than as part of the cells
             if border_collapse == BorderCollapse::Collapse {
                 style.border = takia::Rect::ZERO.map(style_helpers::length);
-            }
-
-            if first_cell_border.is_none() {
-                *first_cell_border = Some(stylo_style.clone_border());
             }
 
             // In the fixed table layout algorithm the widths of columns are not
@@ -791,8 +924,10 @@ fn collect_table_cells(
             // A definite cell height contributes a minimum to its row.
             // Measure its contents without clipping them to that minimum.
             // Scroll containers have no automatic content minimum in grid.
-            let measure_contents = style.overflow.y.is_scroll_container()
-                && !node.children.is_empty()
+            // A spanning cell also has to stretch to the combined row
+            // heights. Otherwise its trailing rule cuts through the span.
+            let measure_contents = (rowspan > 1
+                || style.overflow.y.is_scroll_container() && !node.children.is_empty())
                 && style.size.height.tag() == takia::CompactLength::LENGTH_TAG;
             if measure_contents {
                 let height = style.size.height.value();

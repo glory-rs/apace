@@ -40,6 +40,7 @@ fn bidi_pair(mode: UnicodeBidi, dir: Direction) -> (&'static str, &'static str) 
 struct Controls<'a> {
     positions: &'a mut Vec<(usize, usize)>,
     plaintext: bool,
+    first_letter: bool,
     baselines: std::collections::HashMap<NodeId, parley::VerticalAlign>,
 }
 
@@ -99,7 +100,7 @@ pub(crate) fn build_inline_layout_into(
     let mut builder = layout_ctx.tree_builder(font_ctx, scale, true, &parley_style);
     if let Some(style) = root_node_style.as_deref() {
         builder.set_base_direction(stylo_to_parley::base_direction(
-            style.clone_direction(),
+            stylo_to_parley::used_direction(style),
             style.clone_unicode_bidi(),
         ));
     }
@@ -134,7 +135,29 @@ pub(crate) fn build_inline_layout_into(
     };
     // The marker is a separate box, so words in the content don't continue from it.
     text_layout.bidi_controls.clear();
+    // ::marker has its own box. Start searching for ::first-letter only
+    // once the generated marker has been appended to the paragraph.
+    text_layout.first_letter_style = root_node
+        .try_stylo_element_data()
+        .and_then(|s| s.get())
+        .and_then(|data| {
+            data.styles
+                .pseudos
+                .get(&style::selector_parser::PseudoElement::FirstLetter)
+                // A pseudo without its own foreground must preserve the
+                // originating inline's color (including display:contents).
+                .filter(|letter| {
+                    root_node_style.as_ref().is_some_and(|root| {
+                        let text = letter.get_inherited_text();
+                        let parent = root.get_inherited_text();
+                        text.color != parent.color
+                            || text._webkit_text_fill_color != parent._webkit_text_fill_color
+                    })
+                })
+                .cloned()
+        });
     let controls = &mut Controls {
+        first_letter: text_layout.first_letter_style.is_some(),
         positions: &mut text_layout.bidi_controls,
         baselines,
         plaintext: root_node_style
@@ -252,6 +275,7 @@ pub(crate) fn build_inline_layout_into(
                         if box_kind != InlineBoxKind::InFlow {
                             return;
                         }
+                        controls.first_letter = false;
                         transformer.word_break(builder);
                         if (builder.text().is_empty() || builder.text().ends_with('\n'))
                             && node
@@ -349,13 +373,35 @@ pub(crate) fn build_inline_layout_into(
                                     }),
                             });
                         } else if *tag_name == local_name!("br") {
+                            controls.first_letter = false;
                             // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC |
                             // CONSTRUCT_BOX); TODO: update span id for br spans
-                            builder.push_style_modification_span(&[
-                                parley::StyleProperty::WhiteSpaceCollapse(
-                                    WhiteSpaceCollapse::Preserve,
-                                ),
-                            ]);
+                            // A forced break has no ink. Its fallback font must not
+                            // enlarge a line that already has a text strut.
+                            let collapse = parley::StyleProperty::WhiteSpaceCollapse(
+                                WhiteSpaceCollapse::Preserve,
+                            );
+                            if builder.text().is_empty()
+                                || builder.text().ends_with('\n')
+                                || node
+                                    .parent
+                                    .filter(|&id| nodes[id].is_non_atomic_inline())
+                                    .and_then(|id| nodes[id].primary_styles())
+                                    .is_some_and(|s| {
+                                        stylo_to_parley::vertical_align(&s)
+                                            != parley::VerticalAlign::default()
+                                    })
+                            {
+                                builder.push_style_modification_span(&[collapse]);
+                            } else {
+                                builder.push_style_modification_span(&[
+                                    collapse,
+                                    parley::StyleProperty::FontSize(0.),
+                                    parley::StyleProperty::LineHeight(
+                                        parley::LineHeight::Absolute(0.),
+                                    ),
+                                ]);
+                            }
                             builder.push_text("\n");
                             builder.pop_style_span();
                             text_transformer.word_break(builder);
@@ -363,7 +409,12 @@ pub(crate) fn build_inline_layout_into(
                             // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC |
                             // CONSTRUCT_BOX);
                             let (open, close) = style
-                                .map(|s| bidi_pair(s.clone_unicode_bidi(), s.clone_direction()))
+                                .map(|s| {
+                                    bidi_pair(
+                                        s.clone_unicode_bidi(),
+                                        stylo_to_parley::used_direction(s),
+                                    )
+                                })
                                 .unwrap_or_default();
                             let mut style = style
                                 .map(|s| stylo_to_parley::style(node.id, s))
@@ -446,6 +497,39 @@ pub(crate) fn build_inline_layout_into(
                 let text =
                     text_transformer.transform(&data.content, parent_text_transform, builder);
                 if !controls.plaintext {
+                    if controls.first_letter {
+                        let collapse = node
+                            .parent
+                            .and_then(|id| nodes[id].primary_styles())
+                            .map(|s| {
+                                stylo_to_parley::white_space_collapse(
+                                    s.clone_white_space_collapse(),
+                                )
+                            })
+                            .unwrap_or(WhiteSpaceCollapse::Collapse);
+                        let first = text.trim_start_matches([' ', '\t', '\n', '\r']);
+                        let prefix = &text[..text.len() - first.len()];
+                        if collapse != WhiteSpaceCollapse::Collapse && prefix.contains(['\n', '\r'])
+                        {
+                            controls.first_letter = false;
+                        } else if !first.is_empty() {
+                            controls.first_letter = false;
+                            if let Some(range) = first_letter_range(first) {
+                                // Mark only the paint run. Keep the enclosing inline's
+                                // font, bidi controls and baseline during shaping.
+                                let mut brush = TextBrush::from_id(node.parent.unwrap_or(node.id));
+                                brush.first_letter = true;
+                                builder.push_text(prefix);
+                                builder.push_style_modification_span(&[
+                                    parley::StyleProperty::Brush(brush),
+                                ]);
+                                builder.push_text(&first[range.clone()]);
+                                builder.pop_style_span();
+                                builder.push_text(&first[range.end..]);
+                                return;
+                            }
+                        }
+                    }
                     builder.push_text(text);
                     return;
                 }
@@ -488,4 +572,33 @@ pub(crate) fn build_inline_layout_into(
             NodeData::Document(_) => unreachable!(),
         }
     }
+}
+
+// CSS Pseudo 4 includes adjacent punctuation and the entire first grapheme.
+fn first_letter_range(text: &str) -> Option<std::ops::Range<usize>> {
+    use icu_properties::CodePointMapData;
+    use icu_properties::props::GeneralCategory as G;
+    let start = 0;
+    let cats = CodePointMapData::<G>::new();
+    let mut found = false;
+    let mut end = start;
+    let mut indices = icu_segmenter::GraphemeClusterSegmenter::new().segment_str(&text[start..]);
+    indices.next();
+    for offset in indices {
+        let c = text[end..].chars().next()?;
+        let punctuation = matches!(
+            cats.get(c),
+            G::OpenPunctuation
+                | G::ClosePunctuation
+                | G::InitialPunctuation
+                | G::FinalPunctuation
+                | G::OtherPunctuation
+        );
+        if c.is_whitespace() || found && !punctuation {
+            break;
+        }
+        found |= !punctuation;
+        end = start + offset;
+    }
+    (end > start).then_some(start..end)
 }

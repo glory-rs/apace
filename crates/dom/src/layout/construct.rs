@@ -943,7 +943,12 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
         .unwrap_or(parley::layout::Alignment::Start);
     let base_direction = node
         .primary_styles()
-        .map(|s| stylo_to_parley::base_direction(s.clone_direction(), s.clone_unicode_bidi()))
+        .map(|s| {
+            stylo_to_parley::base_direction(
+                stylo_to_parley::used_direction(&s),
+                s.clone_unicode_bidi(),
+            )
+        })
         .unwrap_or(parley::BaseDirection::Auto);
 
     let initial_text = if is_multiline {

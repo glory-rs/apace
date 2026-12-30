@@ -74,8 +74,7 @@ pub(super) fn offset_top(
     offset_value(this, context, |rect| rect.y)
 }
 
-/// `clientWidth`/`clientHeight`. For the root element (in no-quirks mode, which
-/// is all Apace supports) these are the viewport dimensions minus scrollbars.
+/// The viewport scrolling element reports viewport dimensions minus scrollbars.
 fn client_size(
     this: &JsValue,
     context: &mut Context,
@@ -89,7 +88,7 @@ fn client_size(
     let Some(node) = doc.get_node(node_id) else {
         return Ok(JsValue::from(0.0));
     };
-    let value = if node_id == doc.root_element().id {
+    let value = if super::scrolling::scroll_target(&doc, node_id) == doc.root_element().id {
         let viewport = doc.viewport();
         let scale = viewport.scale();
         let size = (

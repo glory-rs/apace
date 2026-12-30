@@ -183,6 +183,9 @@ pub(super) fn window_scroll_to(
         parsed.top.unwrap_or(current.y),
         parsed.behavior,
     );
+    ctx.state
+        .borrow_mut()
+        .finish_scroll(root_id, current, doc.viewport_scroll());
     Ok(JsValue::undefined())
 }
 
@@ -198,12 +201,16 @@ pub(super) fn window_scroll_by(
     let Some(root_id) = doc.try_root_element().map(|root| root.id) else {
         return Ok(JsValue::undefined());
     };
+    let current = doc.viewport_scroll();
     doc.scroll_by(
         root_id,
         parsed.left.unwrap_or(0.0),
         parsed.top.unwrap_or(0.0),
         parsed.behavior,
     );
+    ctx.state
+        .borrow_mut()
+        .finish_scroll(root_id, current, doc.viewport_scroll());
     Ok(JsValue::undefined())
 }
 

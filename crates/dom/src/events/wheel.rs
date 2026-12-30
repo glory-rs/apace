@@ -89,23 +89,36 @@ const WHEEL_LINE_PX: f64 = 20.0;
 
 pub(crate) fn handle_wheel<F: FnMut(DomEvent)>(
     doc: &mut BaseDocument,
-    _: NodeId,
+    target: NodeId,
     event: ApaceWheelEvent,
     mut dispatch_event: F,
 ) {
     let (scroll_x, scroll_y) = event.delta.to_pixels(WHEEL_LINE_PX);
-    let (scroll_x, scroll_y) = match doc.wheel_gesture.track(&event) {
+    // Keep tracking the gesture while unlocked. A style change during a
+    // gesture must take effect without losing the device's phase history.
+    let mut axes = doc.wheel_gesture.track(&event);
+    if axes != WheelAxes::Both {
+        let mut anchor = Some(target);
+        while let Some(node) = anchor.and_then(|id| doc.get_node(id)) {
+            if node.is_scroll_container() || doc.try_root_element().is_some_and(|r| r.id == node.id)
+            {
+                if node.primary_styles().is_some_and(|s| {
+                    s.get_box().scroll_axis_lock == style::values::computed::ScrollAxisLock::None
+                }) {
+                    axes = WheelAxes::Both;
+                }
+                break;
+            }
+            anchor = node.parent;
+        }
+    }
+    let (scroll_x, scroll_y) = match axes {
         WheelAxes::Both => (scroll_x, scroll_y),
         WheelAxes::Horizontal => (scroll_x, 0.0),
         WheelAxes::Vertical => (0.0, scroll_y),
     };
 
-    let has_changed = doc.scroll_chain_by(
-        doc.get_hover_node_id(),
-        scroll_x,
-        scroll_y,
-        &mut dispatch_event,
-    );
+    let has_changed = doc.scroll_chain_by(Some(target), scroll_x, scroll_y, &mut dispatch_event);
     if has_changed {
         doc.shell_provider.request_redraw();
     }

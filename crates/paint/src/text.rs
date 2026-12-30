@@ -737,7 +737,17 @@ pub(crate) fn stroke_text<'a>(
                 if stack.last().is_some_and(|entry| !entry.visible) {
                     continue;
                 }
+                let letter_color = root_text
+                    .filter(|_| style.brush.first_letter)
+                    .and_then(|text| text.first_letter_style.as_ref())
+                    .map(|style| {
+                        let text = style.get_inherited_text();
+                        text._webkit_text_fill_color
+                            .resolve_to_absolute(&text.color)
+                            .as_srgb_color()
+                    });
                 let fill_color = brush_override
+                    .or(letter_color)
                     .or(first_color.filter(|_| style.brush.id == inline_root_id))
                     .unwrap_or_else(|| stack.last().map(|e| e.fill_color).unwrap_or(Color::BLACK));
 

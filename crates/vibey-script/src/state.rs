@@ -80,6 +80,10 @@ pub(crate) struct RuntimeState {
     pub window_listeners: ListenerMap,
     /// Pending timers (`setTimeout`/`setInterval`/`requestAnimationFrame`)
     pub timers: TimerQueue,
+    /// Instant scrolls awaiting end-of-turn delivery, in first-scroll order.
+    pub scroll_ends: Vec<NodeId>,
+    pub active_touches: usize,
+    pub wheel_gesture: bool,
     /// The clock driving timer deadlines and `Date`
     pub clock: ScriptClock,
     /// Messages sent from JavaScript to the embedder via the
@@ -145,6 +149,29 @@ impl DomCtx {
         Self {
             doc,
             state: Rc::new(RefCell::new(RuntimeState::default())),
+        }
+    }
+}
+
+impl RuntimeState {
+    pub(crate) fn scroll_ends_ready(&self) -> bool {
+        self.active_touches == 0 && !self.wheel_gesture && !self.scroll_ends.is_empty()
+    }
+
+    pub(crate) fn finish_scroll(
+        &mut self,
+        id: NodeId,
+        before: apace_dom::Point<f64>,
+        after: apace_dom::Point<f64>,
+    ) {
+        if before.x != after.x || before.y != after.y {
+            self.queue_scroll_end(id);
+        }
+    }
+
+    pub(crate) fn queue_scroll_end(&mut self, id: NodeId) {
+        if !self.scroll_ends.contains(&id) {
+            self.scroll_ends.push(id);
         }
     }
 }
