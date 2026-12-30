@@ -617,6 +617,10 @@ impl LayoutPassState<'_> {
                     else {
                         panic!("Node marked as table root but doesn't have TableContext");
                     };
+                    if context.captions_only {
+                        // No cell tracks or border spacing separate the captions.
+                        return compute_block_layout(self, node_id, inputs, None);
+                    }
                     let context = Arc::clone(context);
 
                     let mut table_wrapper = TableTreeWrapper {
