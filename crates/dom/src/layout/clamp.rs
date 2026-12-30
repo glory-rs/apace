@@ -58,6 +58,10 @@ impl LayoutPassState<'_> {
     ) -> bool {
         let node = &self.nodes[id];
         if node.flags.is_inline_root() {
+            // Child border-box positions already include their parent's
+            // insets. Only Parley lines are relative to the content box.
+            let layout = node.unrounded_layout();
+            let top = top + layout.border.top + layout.padding.top;
             let Some(text) = node
                 .element_data()
                 .and_then(|el| el.inline_layout_data.as_deref())
@@ -168,14 +172,7 @@ impl LayoutPassState<'_> {
             if fits {
                 budget.height = f32::INFINITY;
             }
-            let exceeded = self.scan_lines(
-                owner,
-                child,
-                offset + layout.padding.top + layout.border.top,
-                bottom,
-                margin,
-                budget,
-            );
+            let exceeded = self.scan_lines(owner, child, offset, bottom, margin, budget);
             budget.height = height;
             if exceeded {
                 return true;

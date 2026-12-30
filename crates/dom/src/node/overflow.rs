@@ -250,6 +250,8 @@ impl TextLayout {
     ) -> Option<TextCut> {
         use apace_stylo_takia::CopyStyleGetters;
         use icu_segmenter::LineSegmenter;
+        use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
+        use style::values::computed::{LineBreak, WordBreak};
 
         let rtl = self.layout.is_rtl();
         // Keep the visual cut for interleaved bidi runs and atomic boxes.
@@ -264,15 +266,14 @@ impl TextLayout {
         let bytes = line.text_range();
         let from = self.text_offset(bytes.start);
         let text = self.text.get(from..self.text_offset(bytes.end))?;
-        let segmenter = LineSegmenter::new_for_non_complex_scripts(Default::default());
-        let mut breaks = segmenter.segment_str(text).skip(1).peekable();
+        // Each distinct policy needs the full line as context. Reuse its
+        // iterator across spans instead of treating style boundaries as breaks.
+        let mut policies = Vec::new();
         let mut runs = line.runs().collect::<Vec<_>>();
         let mut cut = TextCut {
-            edge: if rtl {
-                end
-            } else {
-                start + line.metrics().offset
-            },
+            edge: line.metrics().inline_min_coord
+                + line.metrics().offset
+                + if rtl { line.metrics().advance } else { 0. },
             glyph_index: 0,
             cluster_index: 0,
             marker_width: width.min((end - start).max(0.)),
@@ -311,20 +312,45 @@ impl TextLayout {
             {
                 break;
             }
-            while breaks.peek().is_some_and(|offset| *offset < b) {
-                breaks.next();
-            }
-            if breaks.peek() != Some(&b) || b == text.len() {
+            if b == text.len() || b == a {
                 continue;
             }
             let node = tree.get(cluster.style().brush.id)?;
             let style = node
                 .primary_styles()
                 .or_else(|| tree.get(node.parent?)?.primary_styles())?;
-            if matches!(
+            if !matches!(
                 crate::stylo_to_parley::text_wrap_mode(style.clone_text_wrap_mode()),
                 parley::style::TextWrapMode::Wrap
             ) {
+                continue;
+            }
+            let inherited = style.get_inherited_text();
+            let mut options = LineBreakOptions::default();
+            options.strictness = Some(match inherited.line_break {
+                LineBreak::Anywhere => LineBreakStrictness::Anywhere,
+                LineBreak::Loose => LineBreakStrictness::Loose,
+                LineBreak::Normal => LineBreakStrictness::Normal,
+                _ => LineBreakStrictness::Strict,
+            });
+            options.word_option = Some(match inherited.word_break {
+                WordBreak::BreakAll => LineBreakWordOption::BreakAll,
+                WordBreak::KeepAll => LineBreakWordOption::KeepAll,
+                _ => LineBreakWordOption::Normal,
+            });
+            let index = policies
+                .iter()
+                .position(|(key, _)| *key == options)
+                .unwrap_or_else(|| {
+                    let segmenter = LineSegmenter::new_for_non_complex_scripts(options);
+                    policies.push((options, segmenter.segment_str(text).peekable()));
+                    policies.len() - 1
+                });
+            let breaks = &mut policies[index].1;
+            while breaks.peek().is_some_and(|offset| *offset < b) {
+                breaks.next();
+            }
+            if breaks.peek() == Some(&b) {
                 best = trimmed;
             }
         }
