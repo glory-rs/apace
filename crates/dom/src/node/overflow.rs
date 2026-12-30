@@ -18,9 +18,53 @@ pub struct TextCut {
     cluster_index: usize,
     /// Width of the painted marker after clipping to this line's viewport.
     pub marker_width: f32,
+    /// Inline and its cloned end padding between the text and block marker.
+    pub cloned_end: Option<(crate::NodeId, f32)>,
     pub rtl: bool,
     /// Only the root inline contributes to the retained line height.
     pub uses_root_metrics: bool,
+}
+
+fn cloned_end_padding(
+    tree: &NodeTree,
+    line: &Line<'_, TextBrush>,
+    marker: &OverflowMarker,
+    rtl: bool,
+) -> Option<(crate::NodeId, f32)> {
+    use apace_stylo_takia::CopyStyleGetters;
+    use takia::{CoreStyle as _, ResolveOrZero as _};
+    let mut ids = line.items().filter_map(|item| match item {
+        PositionedLayoutItem::GlyphRun(run) if run.advance() > 0. => Some(run.style().brush.id),
+        _ => None,
+    });
+    let mut id = ids.next()?;
+    while id != marker.owner {
+        let node = tree.get(id)?;
+        let style = node.primary_styles()?;
+        if !style.clone_display().is_inline_flow() {
+            return None;
+        }
+        if *style.get_box_decoration_break()
+            == style::computed_values::box_decoration_break::T::Clone
+        {
+            let scale = marker.layout.scale();
+            let padding = node.layout_style().padding().resolve_or_zero(
+                Some(marker.width / scale),
+                crate::layout::resolve_calc_value,
+            );
+            let pad = if rtl { padding.left } else { padding.right } * scale;
+            if pad > 0. && pad + marker.layout.full_width() <= marker.width {
+                return ids
+                    .all(|child| {
+                        std::iter::successors(Some(child), |i| tree.get(*i)?.parent)
+                            .any(|i| i == id)
+                    })
+                    .then_some((id, pad));
+            }
+        }
+        id = node.parent?;
+    }
+    None
 }
 
 impl TextCut {
@@ -125,6 +169,7 @@ fn cut_edge_where(
                 edge: left,
                 glyph_index: before.0,
                 cluster_index: before.1,
+                cloned_end: None,
                 marker_width: marker.min((left - start).max(0.0)),
                 rtl,
                 uses_root_metrics: false,
@@ -138,6 +183,7 @@ fn cut_edge_where(
                 edge: right,
                 glyph_index: after.0,
                 cluster_index: after.1,
+                cloned_end: None,
                 marker_width: marker.min((end - right).max(0.0)),
                 rtl,
                 uses_root_metrics: false,
@@ -242,17 +288,49 @@ impl TextLayout {
     ) -> Option<TextCut> {
         let line = self.layout.get(index)?;
         let m = line.metrics();
+        // Reserve the end padding of an inline enclosing this entire line.
+        // Only a clone repeats at the break. A slice ends on the later line.
+        let rtl = self.paragraph_rtl(line.text_range().start);
         let start = m.inline_min_coord.max(0.);
+        if let Some(end) = aligned_end {
+            return cut_edge(&line, false, start, end, marker.layout.full_width());
+        }
         let end = if plaintext {
             marker.width
         } else {
             m.inline_max_coord.min(marker.width)
         };
-        let width = marker.layout.full_width();
-        if let Some(end) = aligned_end {
-            return cut_edge(&line, false, start, end, width);
+        let cloned = if !plaintext && m.offset == 0. && self.layout.inline_boxes().len() == 0 {
+            cloned_end_padding(tree, &line, marker, rtl)
+        } else {
+            None
+        };
+        let padding = cloned.map_or(0., |(_, pad)| pad);
+        let content = if rtl {
+            start + padding..end
+        } else {
+            start..end - padding
+        };
+        let mut cut = self.fit_marker_in_content(tree, line, marker, hyphenated, rtl, content)?;
+        if cloned.is_some() && !cut.uses_root_metrics {
+            cut.cloned_end = cloned;
+            cut.edge += if rtl { -padding } else { padding };
         }
-        let rtl = self.paragraph_rtl(line.text_range().start);
+        Some(cut)
+    }
+
+    fn fit_marker_in_content(
+        &self,
+        tree: &NodeTree,
+        line: Line<'_, TextBrush>,
+        marker: &mut OverflowMarker,
+        hyphenated: Option<Box<OverflowMarker>>,
+        rtl: bool,
+        content: Range<f32>,
+    ) -> Option<TextCut> {
+        let m = line.metrics();
+        let (start, end) = (content.start, content.end);
+        let width = marker.layout.full_width();
         // Parley only hangs spaces at the layout base level. In an
         // opposite-direction plaintext paragraph the trailing collapsible
         // space belongs to the inner level, on the other visual edge.
@@ -333,6 +411,7 @@ impl TextLayout {
             edge: m.inline_min_coord + m.offset,
             glyph_index: 0,
             cluster_index: 0,
+            cloned_end: None,
             marker_width: width,
             rtl,
             uses_root_metrics: line.break_reason() == parley::BreakReason::Explicit
@@ -377,6 +456,7 @@ impl TextLayout {
                 + if rtl { line.metrics().advance } else { 0. },
             glyph_index: 0,
             cluster_index: 0,
+            cloned_end: None,
             marker_width: width.min((end - start).max(0.)),
             uses_root_metrics: false,
             rtl,
