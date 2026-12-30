@@ -14,7 +14,8 @@ enum OutputStyle {
 }
 
 #[derive(Clone, Copy)]
-struct SerializeOpts {
+struct SerializeOpts<'a> {
+    svg_styles: Option<&'a std::collections::HashMap<crate::NodeId, String>>,
     style: OutputStyle,
     /// Replace `currentColor` in attribute values with the element's computed `color`
     resolve_current_color: bool,
@@ -22,10 +23,11 @@ struct SerializeOpts {
     declare_xlink_ns: bool,
 }
 
-impl SerializeOpts {
+impl SerializeOpts<'_> {
     const fn html(style: OutputStyle) -> Self {
         Self {
             style,
+            svg_styles: None,
             resolve_current_color: false,
             declare_xlink_ns: false,
         }
@@ -104,9 +106,18 @@ impl Node {
     /// `currentColor` resolved against each element's computed `color`.
     #[cfg(feature = "svg")]
     pub fn svg_source(&self) -> String {
+        self.svg_source_with_styles(&Default::default())
+    }
+
+    #[cfg(feature = "svg")]
+    pub(crate) fn svg_source_with_styles(
+        &self,
+        styles: &std::collections::HashMap<crate::NodeId, String>,
+    ) -> String {
         let mut output = String::new();
         let opts = SerializeOpts {
             style: OutputStyle::Normal,
+            svg_styles: Some(styles),
             resolve_current_color: true,
             declare_xlink_ns: true,
         };
@@ -114,7 +125,12 @@ impl Node {
         output
     }
 
-    fn write_outer_html_in_style(&self, writer: &mut String, opts: SerializeOpts, nesting: usize) {
+    fn write_outer_html_in_style(
+        &self,
+        writer: &mut String,
+        opts: SerializeOpts<'_>,
+        nesting: usize,
+    ) {
         const INDENT: &str = "  ";
         let style = opts.style;
         let has_children = !self.children.is_empty();
@@ -183,7 +199,20 @@ impl Node {
                     writer.push('"');
                 }
 
+                let extra = opts.svg_styles.and_then(|styles| styles.get(&self.id));
+                if let Some(css) = extra {
+                    writer.push_str(" style=\"");
+                    encode_quoted_attribute_to_string(css, writer);
+                    if let Some(existing) = data.attr(markup5ever::local_name!("style")) {
+                        writer.push(';');
+                        encode_quoted_attribute_to_string(existing, writer);
+                    }
+                    writer.push('"');
+                }
                 for attr in data.attrs() {
+                    if extra.is_some() && attr.name.local.as_str() == "style" {
+                        continue;
+                    }
                     writer.push(' ');
                     write_attr_name(&attr.name, writer);
                     writer.push_str("=\"");

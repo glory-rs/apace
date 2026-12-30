@@ -277,7 +277,9 @@ pub fn display(input: stylo::Display) -> takia::Display {
         #[cfg(feature = "block")]
         stylo::DisplayInside::Flow => takia::Display::Block,
         #[cfg(feature = "block")]
-        stylo::DisplayInside::FlowRoot => takia::Display::FlowRoot,
+        stylo::DisplayInside::FlowRoot | stylo::DisplayInside::WebkitBox => {
+            takia::Display::FlowRoot
+        }
         #[cfg(feature = "block")]
         stylo::DisplayInside::TableCell => takia::Display::Block,
         // TODO: Support display:contents in Takia

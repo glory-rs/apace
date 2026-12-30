@@ -279,10 +279,16 @@ impl<T: Deref<Target = ComputedValues>> takia::CoreStyle for TakiaStyloStyle<T> 
     #[inline]
     fn max_size(&self) -> takia::Size<takia::LengthPercentageAuto> {
         let position_styles = self.style.get_position();
-        self.size(takia::Size {
+        let mut max = self.size(takia::Size {
             width: convert::max_size(&position_styles.max_width),
             height: convert::max_size(&position_styles.max_height),
-        })
+        });
+        // Table rows must grow to the minimum height of their contents.
+        // A cell's max-block-size cannot constrain that measurement.
+        if self.effective_display().inside() == stylo::DisplayInside::TableCell {
+            max.height = takia::style_helpers::auto();
+        }
+        max
     }
 
     #[inline]

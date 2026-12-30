@@ -26,6 +26,7 @@ use crate::document::BaseDocument;
 use crate::node::{ComputedStyleRef, ImageData, Node, NodeData, SpecialElementData};
 use crate::{dom_node_id, takia_node_id};
 
+mod baselines;
 mod clamp;
 pub(crate) mod construct;
 pub(crate) mod damage;
@@ -203,8 +204,33 @@ impl LayoutPassState<'_> {
         inputs: takia::tree::LayoutInput,
         block_ctx: Option<&mut BlockContext<'_>>,
     ) -> takia::tree::LayoutOutput {
+        // These wrappers depend on the *placed* children even for intrinsic
+        // block-size queries. Measuring with the unadjusted stack height would
+        // leave a parent grid's tracks larger than the final content.
+        let mut inputs = inputs;
+        if inputs.run_mode == RunMode::ComputeSize
+            && inputs.axis != takia::RequestedAxis::Horizontal
+            && (clamp::is_fieldset(self.node_from_id(node_id))
+                || self
+                    .node_from_id(node_id)
+                    .primary_styles()
+                    .is_some_and(|s| s.get_column().is_multicol()))
+        {
+            inputs.run_mode = RunMode::PerformLayout;
+        }
         let mut output = self.dispatch_child_layout(node_id, inputs, block_ctx);
         if inputs.run_mode == RunMode::PerformLayout {
+            if self
+                .node_from_id(node_id)
+                .primary_styles()
+                .is_some_and(|s| s.get_column().is_multicol())
+            {
+                self.balance_block_columns(node_id, inputs, &mut output);
+            }
+            if clamp::is_fieldset(self.node_from_id(node_id)) {
+                self.place_legend(node_id, inputs, &mut output);
+            }
+            self.export_baselines(node_id, &mut output);
             compute_oof_layout(self, node_id, &mut output);
         }
         output
@@ -310,6 +336,45 @@ impl LayoutPassState<'_> {
                             height: resolved_line_height.unwrap_or(16.0) * rows,
                         },
                     );
+                    if node.primary_styles().is_some_and(|s| {
+                        *s.get_box().get_baseline_source()
+                            == style::values::computed::BaselineSource::First
+                    }) {
+                        let style = node.layout_style();
+                        let pb = style
+                            .padding()
+                            .resolve_or_zero(inputs.parent_size.width, resolve_calc_value)
+                            + style
+                                .border()
+                                .resolve_or_zero(inputs.parent_size.width, resolve_calc_value);
+                        let line = resolved_line_height.unwrap_or(16.);
+                        let vertical = style.style.writing_mode.is_text_vertical();
+                        let base = if vertical {
+                            line / 2.
+                        } else {
+                            let font = style.style.get_font();
+                            let mut ctx = self.doc.font_ctx.lock().unwrap();
+                            let mut query =
+                                crate::font_metrics::query_for_font_styles(&mut ctx, font);
+                            let mut ascent = line * 0.8;
+                            query.matches_with(|matched| {
+                                use skrifa::MetadataProvider;
+                                if let Ok(face) = skrifa::FontRef::from_index(
+                                    matched.blob.as_ref(),
+                                    matched.index,
+                                ) {
+                                    let m = face.metrics(
+                                        skrifa::instance::Size::new(font_size.unwrap_or(16.)),
+                                        skrifa::instance::LocationRef::default(),
+                                    );
+                                    ascent = (line + m.ascent + m.descent) / 2.;
+                                }
+                                parley::fontique::QueryStatus::Stop
+                            });
+                            ascent
+                        };
+                        output.baselines.first = Some((pb.top + base).min(output.size.height));
+                    }
                     if inputs.run_mode == RunMode::PerformLayout {
                         let pb = {
                             let style = node.layout_style();
@@ -627,7 +692,30 @@ impl LayoutPassState<'_> {
                         doc: self,
                         ctx: context,
                     };
-                    let mut output = compute_grid_layout(&mut table_wrapper, node_id, inputs);
+                    // A known block size belongs to the wrapper. Captions
+                    // sit outside the cell grid and must not stretch its tracks.
+                    let mut grid_inputs = inputs;
+                    if !table_wrapper.ctx.captions.is_empty()
+                        && let Some(height) = inputs.known_dimensions.height
+                    {
+                        let width = inputs
+                            .known_dimensions
+                            .width
+                            .or(inputs.available_space.width.into_option())
+                            .unwrap_or_default();
+                        let (top, bottom) = table_wrapper.doc.layout_table_captions(
+                            &table_wrapper.ctx,
+                            takia::LayoutInput {
+                                run_mode: RunMode::ComputeSize,
+                                axis: takia::RequestedAxis::Both,
+                                ..inputs
+                            },
+                            width,
+                            0.,
+                        );
+                        grid_inputs.known_dimensions.height = Some((height - top - bottom).max(0.));
+                    }
+                    let mut output = compute_grid_layout(&mut table_wrapper, node_id, grid_inputs);
 
                     // Absolutely positioned children take no part in the table grid. Their
                     // static position is the top-left of the table's content box.
@@ -658,6 +746,7 @@ impl LayoutPassState<'_> {
                         }
                     }
 
+                    self.layout_table_wrapper(&context, inputs, &mut output);
                     // HACK: Cap scrollable overflow at node size to prevent scrolling
                     let overflow = output.scrollable_overflow_rect;
                     output.scrollable_overflow_rect = takia::ScrollableOverflow::new(

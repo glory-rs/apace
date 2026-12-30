@@ -1271,16 +1271,14 @@ impl Node {
             Some(size.clamp(1, 7) as u8)
         }
 
-        /// The `face` attribute's value parsed as a `font-family` list, as Gecko and
-        /// Blink parse it: CSS-wide keywords and `var()` are not family lists.
-        fn parse_font_face_attr(value: &str) -> Option<PropertyDeclaration> {
+        fn presentation_value(name: &str, value: &str) -> Option<PropertyDeclaration> {
             use style::properties::{
                 PropertyId, SourcePropertyDeclaration, parse_one_declaration_into,
             };
             use style::stylesheets::{CssRuleType, Origin};
             use style_traits::ParsingMode;
 
-            let property = PropertyId::parse_enabled_for_all_content("font-family").ok()?;
+            let property = PropertyId::parse_enabled_for_all_content(name).ok()?;
             let mut declarations = SourcePropertyDeclaration::default();
             parse_one_declaration_into(
                 &mut declarations,
@@ -1294,10 +1292,14 @@ impl Node {
                 CssRuleType::Style,
             )
             .ok()?;
-            declarations
-                .drain()
-                .declarations
-                .find(|declaration| matches!(declaration, PropertyDeclaration::FontFamily(_)))
+            declarations.drain().declarations.find(|declaration| {
+                matches!(
+                    declaration,
+                    PropertyDeclaration::FontFamily(_)
+                        | PropertyDeclaration::FontSize(_)
+                        | PropertyDeclaration::BaselineShift(_)
+                )
+            })
         }
 
         // `<input type=image>` is the only input type that is replaced
@@ -1327,6 +1329,27 @@ impl Node {
                 }
             }
 
+            if elem.name.ns == ns!(svg)
+                && attr.name.ns == ns!()
+                && matches!(
+                    name.as_ref(),
+                    "font-family" | "font-size" | "baseline-shift"
+                )
+            {
+                let pixels;
+                let value = if name.as_str() != "font-family"
+                    && value.trim().parse::<f32>().is_ok_and(f32::is_finite)
+                {
+                    pixels = format!("{}px", value.trim());
+                    &pixels
+                } else {
+                    value
+                };
+                if let Some(declaration) = presentation_value(name.as_ref(), value) {
+                    push_style(declaration);
+                }
+            }
+
             if *tag == local_name!("li")
                 && elem.name.ns == ns!(html)
                 && *name == local_name!("value")
@@ -1350,7 +1373,7 @@ impl Node {
             // https://html.spec.whatwg.org/multipage/rendering.html#phrasing-content-3
             if *tag == local_name!("font") && elem.name.ns == ns!(html) {
                 if *name == local_name!("face")
-                    && let Some(family) = parse_font_face_attr(value)
+                    && let Some(family) = presentation_value("font-family", value)
                 {
                     push_style(family);
                 } else if *name == local_name!("size")
@@ -1518,6 +1541,25 @@ impl Node {
                         PropertyDeclaration::Height(size)
                     });
                 }
+            }
+
+            // The UA stylesheet supplies the table border style (including
+            // frame/rules). The attribute supplies only the width, defaulting
+            // to one CSS pixel for an empty or invalid value.
+            if *tag == local_name!("table")
+                && elem.name.ns == ns!(html)
+                && *name == local_name!("border")
+                && attr.name.ns == ns!()
+            {
+                let px = style::servo::attr::parse_unsigned_integer(value.chars()).unwrap_or(1);
+                if px == 0 && elem.has_attr(local_name!("frame")) {
+                    continue;
+                }
+                let width = style::values::specified::BorderSideWidth::from_px(px as f32);
+                push_style(PropertyDeclaration::BorderTopWidth(width.clone()));
+                push_style(PropertyDeclaration::BorderRightWidth(width.clone()));
+                push_style(PropertyDeclaration::BorderBottomWidth(width.clone()));
+                push_style(PropertyDeclaration::BorderLeftWidth(width));
             }
 
             // The `border` attribute maps to the four border widths as a

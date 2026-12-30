@@ -322,7 +322,7 @@ impl BaseDocument {
                 };
                 match kind {
                     ImageType::Image => element
-                        .attr(crate::local_name!("src"))
+                        .image_url()
                         .and_then(|value| base.resolve_relative(value))
                         .is_some_and(|value| value.as_str() == url),
                     ImageType::Background(index) => element

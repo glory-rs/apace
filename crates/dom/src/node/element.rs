@@ -139,6 +139,8 @@ pub struct ElementData {
 #[derive(Debug, Clone)]
 pub struct LayoutData {
     pub cache: Cache,
+    /// Baselines in block coordinates from the most recent placement pass.
+    pub(crate) baselines: takia::Baselines,
     /// Excluded from normal flow by an ancestor line clamp.
     pub clamped_out: bool,
     pub unrounded_layout: Layout,
@@ -155,6 +157,7 @@ impl LayoutData {
     pub const fn new() -> Self {
         Self {
             cache: Cache::new(),
+            baselines: takia::Baselines::NONE,
             clamped_out: false,
             unrounded_layout: Layout::new(),
             final_layout: Layout::new(),
@@ -564,6 +567,14 @@ impl ElementData {
         self.element_state.set(ElementState::OPEN, is_open);
     }
 
+    pub(crate) fn image_url(&self) -> Option<&str> {
+        if self.name.ns == markup5ever::ns!(svg) && self.name.local.as_str() == "image" {
+            self.attr(crate::local_name!("href"))
+                .filter(|url| !url.starts_with("data:") && !url.starts_with('#'))
+        } else {
+            self.attr(crate::local_name!("src"))
+        }
+    }
     pub fn image_data(&self) -> Option<&ImageData> {
         match &self.special_data {
             SpecialElementData::Image(data) => Some(&**data),

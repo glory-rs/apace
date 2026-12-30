@@ -1,4 +1,4 @@
-use apace_stylo_takia::{CopyStyleGetters, StyleFlags};
+use apace_stylo_takia::{CopyStyleGetters, StyleFlags, WritingModeExt as _};
 use apace_traits::node_id::NodeId;
 #[cfg(feature = "floats")]
 use parley::YieldData;
@@ -643,7 +643,8 @@ impl LayoutPassState<'_> {
             run_mode,
             ..
         } = inputs;
-        let style = self.nodes[node_id].layout_style();
+        let mut style = self.nodes[node_id].layout_style();
+        style.set_percent_basis(self.orthogonal_percent_basis_of(node_id));
 
         // Pull these out earlier to avoid borrowing issues
         let is_scroll_container =
@@ -855,7 +856,8 @@ impl LayoutPassState<'_> {
             .take_inline_layout()
             .unwrap();
 
-        let style = self.nodes[node_id].layout_style();
+        let mut style = self.nodes[node_id].layout_style();
+        style.set_percent_basis(self.orthogonal_percent_basis_of(node_id));
 
         // Note: both horizontal and vertical percentage padding/borders are resolved against the
         // container's inline size (i.e. width). This is not a bug, but is how CSS is specified (see: https://developer.mozilla.org/en-US/docs/Web/CSS/padding#values)
@@ -1008,6 +1010,9 @@ impl LayoutPassState<'_> {
             ..child_inputs
         };
 
+        let container_is_lr = self.nodes[node_id].primary_styles().is_some_and(|s| {
+            s.writing_mode.is_vertical_lr() && !s.writing_mode.line_left_is_bottom()
+        });
         let mut under_ruby = std::collections::HashMap::new();
         // Update inline boxes
         for ibox in inline_layout.layout.inline_boxes_mut() {
@@ -1052,6 +1057,17 @@ impl LayoutPassState<'_> {
             let contain_layout = box_style.slow_clone_contain().contains(Contain::LAYOUT);
             let exports_baseline = !(contain_layout
                 || baseline_source == BaselineSource::Auto && is_block_axis_scroll_container);
+            let child = &self.nodes[NodeId::from_u64(ibox.id)];
+            let textarea = child
+                .element_data()
+                .is_some_and(|e| e.name.local == crate::local_name!("textarea"));
+            let central = inline_layout.central_offset.filter(|_| {
+                style.style.get_box().get_alignment_baseline()
+                    == &style::values::computed::AlignmentBaseline::Baseline
+                    && child.element_data().is_some_and(|e| {
+                        textarea || !crate::layout::replaced::is_inline_box_element(&e.name.local)
+                    })
+            });
             let box_inputs = inline_box_inputs(style.size().width, margin, child_inputs);
             drop(style);
 
@@ -1110,6 +1126,27 @@ impl LayoutPassState<'_> {
                 // the line breaker's `f32::MAX` height limit, and it then yields
                 // `MaxHeightExceeded` for this box forever without advancing.
                 let margin_box_height = margin.top + margin.bottom + output.size.height;
+                if container_is_lr
+                    && central.is_none()
+                    && let Some(b) = &mut ibox.baseline
+                {
+                    *b = margin_box_height * scale - *b;
+                }
+                if let Some(offset) = central {
+                    // An atomic inline with no line boxes synthesizes its
+                    // central baseline at the center of its margin box.
+                    let baseline = ibox.baseline.unwrap_or(margin_box_height * scale / 2.);
+                    let baseline = if container_is_lr {
+                        margin_box_height * scale - baseline
+                    } else {
+                        baseline
+                    };
+                    ibox.baseline = Some(baseline + offset * scale);
+                    if textarea {
+                        ibox.vertical_align.alignment = parley::AlignmentBaseline::Baseline;
+                        ibox.vertical_align.shift = parley::BaselineShift::Length(0.);
+                    }
+                }
                 ibox.height = if ibox.baseline.is_some() {
                     (margin_box_height * scale).min(f32::MAX)
                 } else {
@@ -2315,8 +2352,14 @@ impl LayoutPassState<'_> {
                             (ibox.x / scale) + margin.left + container_pb.left + inset_offset.x;
                         // Parley positions the margin box; offset to the border box even
                         // when a negative top margin makes it extend above the margin box.
+                        let y = if container_is_lr {
+                            let metrics = line.metrics();
+                            metrics.block_min_coord + metrics.block_max_coord - ibox.y - ibox.height
+                        } else {
+                            ibox.y
+                        };
                         layout.location.y =
-                            (ibox.y / scale) + margin.top + line_box_top + inset_offset.y;
+                            (y / scale) + margin.top + line_box_top + inset_offset.y;
                         layout.padding = padding; //.map(|p| p / scale);
                         layout.border = border; //.map(|p| p / scale);
                         layout.margin = margin;
@@ -2344,7 +2387,11 @@ impl LayoutPassState<'_> {
             let baseline = marker_baseline
                 .filter(|_| index + 1 == visible)
                 .unwrap_or(line.metrics().baseline);
-            Some(baseline / scale + line_box_top)
+            let mut y = baseline - inline_layout.central_offset.unwrap_or_default() * scale;
+            if container_is_lr {
+                y = line.metrics().block_min_coord + line.metrics().block_max_coord - y;
+            }
+            Some(y / scale + line_box_top)
         };
         let exports_baseline = has_inline_content && !suppresses_baseline && visible > 0;
         let first_baseline = exports_baseline.then(|| line_baseline(0)).flatten();

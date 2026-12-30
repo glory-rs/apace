@@ -1429,6 +1429,11 @@ impl Node {
             .store(style_is_out_of_flow(style), Ordering::Relaxed);
     }
 
+    #[cfg(not(feature = "svg"))]
+    pub fn svg_bbox(&self) -> Option<[f32; 4]> {
+        None
+    }
+
     pub fn text_content(&self) -> String {
         let mut out = String::new();
         self.write_text_content(&mut out);

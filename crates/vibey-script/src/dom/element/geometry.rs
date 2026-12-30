@@ -205,6 +205,19 @@ fn node_has_boxes(doc: &apace_dom::BaseDocument, node_id: NodeId) -> bool {
     doc.get_node(node_id).is_some_and(|node| node.has_boxes())
 }
 
+pub(super) fn get_bbox(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let id = this_node_id(this)?;
+    let mut doc = ctx.doc.borrow_mut();
+    doc.resolve(0.);
+    let [x, y, w, h] = doc
+        .get_node(id)
+        .and_then(apace_dom::Node::svg_bbox)
+        .unwrap_or_default()
+        .map(f64::from);
+    Ok(make_rect_object(context, x, y, w, h).into())
+}
+
 pub(super) fn get_bounding_client_rect(
     this: &JsValue,
     _: &[JsValue],

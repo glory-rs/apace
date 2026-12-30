@@ -50,7 +50,7 @@ jobs:
           if [ ! -d ../stylot/.git ]; then
             git init --quiet ../stylot
             git -C ../stylot remote add origin https://github.com/glory-rs/stylot
-            git -C ../stylot fetch --depth 1 origin 6c16ce2e469254d0e3f383e99432b36d4cac1565
+            git -C ../stylot fetch --depth 1 origin eccdf5bf3c8d0c0e8a295b6b2ac880bd61c27314
             git -C ../stylot checkout --detach FETCH_HEAD
           fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0

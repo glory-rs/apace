@@ -519,7 +519,12 @@ impl DocumentMutator<'_> {
 
         if (tag, attr) == tag_and_attr!("input", "checked") {
             set_input_checked_state(element, value.to_string());
-        } else if (tag, attr) == tag_and_attr!("img", "src") {
+        } else if (tag, attr) == tag_and_attr!("img", "src")
+            || (cfg!(feature = "svg")
+                && element.name.ns == markup5ever::ns!(svg)
+                && tag.as_str() == "image"
+                && attr.as_str() == "href")
+        {
             // A request for a new src must not keep the previous image alive.
             node.element_data_mut().unwrap().special_data =
                 SpecialElementData::Image(Box::new(crate::node::ImageData::None));
@@ -682,7 +687,12 @@ impl DocumentMutator<'_> {
             node.set_restyle_hint(RestyleHint::RESTYLE_STYLE_ATTRIBUTE);
         } else if (tag, attr) == tag_and_attr!("input", "checked") {
             element.set_checkbox_input_checked(false);
-        } else if (tag, attr) == tag_and_attr!("img", "src") {
+        } else if (tag, attr) == tag_and_attr!("img", "src")
+            || (cfg!(feature = "svg")
+                && element.name.ns == markup5ever::ns!(svg)
+                && tag.as_str() == "image"
+                && attr.as_str() == "href")
+        {
             element.special_data =
                 SpecialElementData::Image(Box::new(crate::node::ImageData::None));
             node.clear_layout_cache();
@@ -1332,6 +1342,13 @@ impl<'doc> DocumentMutator<'doc> {
                 _ if has_custom_widget => {}
                 "link" => self.eager_op_queue.push(SpecialOp::LoadStylesheet(node_id)),
                 "img" => self.eager_op_queue.push(SpecialOp::LoadImage(node_id)),
+                #[cfg(feature = "svg")]
+                "image"
+                    if element.name.ns == markup5ever::ns!(svg)
+                        && element.image_url().is_some() =>
+                {
+                    self.eager_op_queue.push(SpecialOp::LoadImage(node_id))
+                }
                 "iframe" => self.eager_op_queue.push(SpecialOp::LoadIframe(node_id)),
                 "canvas" => self
                     .eager_op_queue
@@ -1559,7 +1576,8 @@ impl<'doc> DocumentMutator<'doc> {
             return;
         }
         let node = &self.doc.nodes[target_id];
-        if let Some(raw_src) = node.attr(local_name!("src")) {
+        let src = node.element_data().and_then(|e| e.image_url());
+        if let Some(raw_src) = src {
             if !raw_src.is_empty() {
                 let Some(src) = self.doc.url.resolve_relative(raw_src) else {
                     self.doc.resource_counters.failures =

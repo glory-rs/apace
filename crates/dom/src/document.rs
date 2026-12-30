@@ -92,6 +92,7 @@ pub(crate) fn init_stylo_prefs() {
         style_config::set_pref!("layout.css.webkit-text-fill-color.enabled", true);
         style_config::set_pref!("layout.css.columns.enabled", true);
         style_config::set_pref!("layout.css.line-clamp.enabled", true);
+        style_config::set_pref!("layout.css.display-webkit-box.enabled", true);
         style_config::set_pref!("layout.css.ruby.enabled", true);
         style_config::set_pref!("layout.css.first-line.enabled", true);
         style_config::set_pref!("layout.css.text-wrap-style.balance.enabled", true);
@@ -1793,10 +1794,21 @@ impl BaseDocument {
                         continue;
                     }
                     element.special_data = SpecialElementData::Image(Box::new(image.clone()));
-
-                    // Clear layout cache
+                    let embedded = element.name.ns == markup5ever::ns!(svg)
+                        && element.name.local.as_str() == "image";
                     node.clear_layout_cache();
                     node.insert_damage(ALL_DAMAGE);
+                    if embedded {
+                        let mut parent = node.parent;
+                        while let Some(id) = parent {
+                            let owner = &mut self.nodes[id];
+                            if owner.data.is_element_with_tag_name(&local_name!("svg")) {
+                                owner.clear_layout_cache();
+                                owner.insert_damage(ALL_DAMAGE);
+                            }
+                            parent = owner.parent;
+                        }
+                    }
                 }
                 ImageType::Background(idx) | ImageType::Mask(idx) => {
                     let layer_image = node.element_data_mut().and_then(|el| {
@@ -2827,16 +2839,87 @@ impl BaseDocument {
             return rects.reduce(BoundingRect::union);
         }
 
-        self.get_node(node_id)?;
+        // Rows and row groups are flattened when building the table grid.
+        // Their boxes follow the placed cells, including any top captions.
+        use style::values::specified::box_::DisplayInside;
+        let node = self.get_node(node_id)?;
+        if node.display_style().is_some_and(|display| {
+            matches!(
+                display.inside(),
+                DisplayInside::TableRow
+                    | DisplayInside::TableRowGroup
+                    | DisplayInside::TableHeaderGroup
+                    | DisplayInside::TableFooterGroup
+            )
+        }) {
+            let mut parent = node.parent;
+            while let Some(id) = parent {
+                let ancestor = self.get_node(id)?;
+                if let Some(SpecialElementData::TableRoot(ctx)) =
+                    ancestor.element_data().map(|el| &el.special_data)
+                {
+                    if let Some(rect) = ctx
+                        .cells
+                        .iter()
+                        .filter_map(|cell| {
+                            let row = ctx.rows.get(usize::from(cell.row))?;
+                            if row.node_id != node_id && row.group != Some(node_id) {
+                                return None;
+                            }
+                            let mut rect = self.client_layout_rect(cell.node_id);
+                            // A spanning cell may extend beyond its originating row.
+                            // Use the row track for its block extent, preserving the
+                            // absolute offset of the positioned cell.
+                            let collapsed =
+                                self.nodes[row.node_id].primary_styles().is_some_and(|s| {
+                                    s.clone_visibility()
+                                        == style::computed_values::visibility::T::Collapse
+                                });
+                            let info = ctx.computed_grid_info.borrow();
+                            let track = info
+                                .as_ref()
+                                .and_then(|grid| grid.rows.positions.get(usize::from(cell.row)));
+                            let extent = if collapsed {
+                                Some(0.)
+                            } else {
+                                track.map(|t| {
+                                    snap_to_layout_unit(f64::from((t.end - t.start).abs()))
+                                })
+                            };
+                            if let Some(extent) = extent {
+                                if ancestor
+                                    .primary_styles()
+                                    .is_some_and(|s| s.writing_mode.is_vertical())
+                                {
+                                    rect.width = extent;
+                                } else {
+                                    rect.height = extent;
+                                }
+                            }
+                            Some(rect)
+                        })
+                        .reduce(BoundingRect::union)
+                    {
+                        return Some(rect);
+                    }
+                    break;
+                }
+                parent = ancestor.parent;
+            }
+        }
+        Some(self.client_layout_rect(node_id))
+    }
+
+    fn client_layout_rect(&self, node_id: NodeId) -> BoundingRect {
         let (pos, layout) = self.physical_unrounded_geometry(node_id);
         let size = layout.size;
 
-        Some(BoundingRect {
+        BoundingRect {
             x: snap_to_layout_unit(pos.x as f64 - self.viewport_scroll().x),
             y: snap_to_layout_unit(pos.y as f64 - self.viewport_scroll().y),
             width: snap_to_layout_unit(size.width as f64),
             height: snap_to_layout_unit(size.height as f64),
-        })
+        }
     }
 
     /// CSSOM View's `offsetLeft`/`offsetTop`/`offsetWidth`/`offsetHeight` as a single rect:

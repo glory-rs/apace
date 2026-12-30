@@ -330,6 +330,7 @@ pub(crate) fn init_element_proto(proto: &JsObject, context: &mut Context) {
     );
     define_method(proto, "focus", 0, form_controls::focus, context);
     define_method(proto, "blur", 0, form_controls::blur, context);
+    define_method(proto, "getBBox", 0, geometry::get_bbox, context);
     define_method(
         proto,
         "getBoundingClientRect",

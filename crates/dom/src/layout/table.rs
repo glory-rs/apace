@@ -41,6 +41,7 @@ pub struct TableContext {
     pub style: takia::Style<Atom>,
     pub cells: Vec<TableCell>,
     pub(super) captions_only: bool,
+    pub(super) captions: Vec<NodeId>,
     /// Absolutely positioned descendants of the table's row groups and rows (and of the
     /// table itself). They take no part in the table grid.
     pub oof_children: Vec<(NodeId, takia::Position)>,
@@ -69,6 +70,7 @@ pub struct TableCell {
     pub row: u16,
     /// Index of the column the cell originates in
     pub column: u16,
+    measure_contents: bool,
     style: takia::Style<Atom>,
 }
 
@@ -410,6 +412,8 @@ pub(crate) fn build_table_context(
     };
 
     if border_collapse == BorderCollapse::Collapse {
+        // The collapsed border model has neither table padding nor border spacing.
+        style.padding = takia::Rect::ZERO.map(style_helpers::length);
         style.border = takia::Rect {
             left: style.gap.width,
             right: style.gap.width,
@@ -420,23 +424,15 @@ pub(crate) fn build_table_context(
 
     let captions_only =
         !captions.is_empty() && rows.is_empty() && num_columns == 0 && cells.is_empty();
-    if captions_only {
-        captions.sort_by_key(|&id| {
-            doc.nodes[id].primary_styles().is_some_and(|s| {
-                s.slow_clone_caption_side() == style::values::computed::table::CaptionSide::Bottom
-            })
-        });
-    } else {
-        // Captions around a populated grid still need a separate wrapper.
-        // Preserve the existing damage handling for unconstructed boxes.
-        for id in captions.drain(..) {
-            doc.nodes[id].remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
-        }
-    }
+    captions.sort_by_key(|&id| {
+        doc.nodes[id].primary_styles().is_some_and(|s| {
+            s.slow_clone_caption_side() == style::values::computed::table::CaptionSide::Bottom
+        })
+    });
     let layout_children = cells
         .iter()
         .map(|cell| cell.node_id)
-        .chain(captions)
+        .chain(captions.iter().copied())
         .chain(oof_children.iter().map(|(node_id, _)| *node_id))
         .collect();
     let root_node = &mut doc.nodes[table_root_node_id];
@@ -447,6 +443,7 @@ pub(crate) fn build_table_context(
             style,
             cells,
             captions_only,
+            captions,
             oof_children,
             rows,
             columns,
@@ -629,6 +626,45 @@ fn collect_table_cells(
                 is_constrained: height.is_some(),
             });
 
+            // A row of bare text forms a single anonymous cell. Keep the
+            // row as its formatting root so the text is shaped and painted.
+            if doc.nodes[node_id]
+                .children
+                .iter()
+                .all(|&id| doc.nodes[id].is_text_node())
+                && doc.nodes[node_id]
+                    .children
+                    .iter()
+                    .any(|&id| !doc.nodes[id].is_collapsible_whitespace_node())
+            {
+                let row = rows.len() - 1;
+                let Some(col) = cursor.place(row, 1, 1) else {
+                    return;
+                };
+                let mut style = table_takia_style(
+                    &doc.nodes[node_id].primary_styles().unwrap(),
+                    wm,
+                    doc.viewport.scale(),
+                );
+                style.grid_column = takia::Line {
+                    start: style_helpers::line(col as i16 + 1),
+                    end: style_helpers::span(1),
+                };
+                style.grid_row = takia::Line {
+                    start: style_helpers::line(row as i16 + 1),
+                    end: style_helpers::span(1),
+                };
+                cells.push(TableCell {
+                    measure_contents: false,
+                    node_id,
+                    row: row as u16,
+                    column: col,
+                    style,
+                });
+                doc.nodes[node_id]
+                    .insert_damage(CONSTRUCT_BOX | CONSTRUCT_DESCENDENT | CONSTRUCT_FC);
+                return;
+            }
             // Row boxes are flattened into the table grid, so they do not
             // go through normal child construction. Include generated cells
             // in tree order without changing the row's DOM children.
@@ -720,11 +756,9 @@ fn collect_table_cells(
                             style_helpers::auto()
                         }
                     }
-                    takia::CompactLength::AUTO_TAG => style_helpers::auto(),
-                    // Dimension values are always length, percentage, auto or calc(),
-                    // so any other tag is a calc() value. Pass it through so that
-                    // Takia resolves it against the table's inner width.
-                    _ => style.size.width.into(),
+                    // A width mixing percentages and lengths does not give
+                    // the table a definite column constraint.
+                    _ => style_helpers::auto(),
                 };
                 if (col as usize) < columns.len() {
                     if !column.max.is_auto() {
@@ -754,8 +788,26 @@ fn collect_table_cells(
                 }
             }
 
+            // A definite cell height contributes a minimum to its row.
+            // Measure its contents without clipping them to that minimum.
+            // Scroll containers have no automatic content minimum in grid.
+            let measure_contents = style.overflow.y.is_scroll_container()
+                && !node.children.is_empty()
+                && style.size.height.tag() == takia::CompactLength::LENGTH_TAG;
+            if measure_contents {
+                let height = style.size.height.value();
+                if style.min_size.height.is_auto()
+                    || style.min_size.height.into_raw().tag() == takia::CompactLength::LENGTH_TAG
+                        && style.min_size.height.into_raw().value() < height
+                {
+                    style.min_size.height = style_helpers::length(height);
+                }
+                style.size.height = style_helpers::auto();
+                style.max_size.height = style_helpers::auto();
+            }
             style.size.width = style_helpers::auto();
             cells.push(TableCell {
+                measure_contents,
                 node_id,
                 row: row as u16,
                 column: col,
@@ -853,6 +905,13 @@ impl takia::LayoutPartialTree for TableTreeWrapper<'_, '_> {
     ) -> takia::LayoutOutput {
         let cell = &self.ctx.cells[usize::from(node_id)];
         let node_id = crate::takia_node_id(cell.node_id);
+        // The grid already applied the cell's minimum. During measurement
+        // the normal block algorithm would reapply the authored height and
+        // discard any content taller than the specified minimum.
+        let mut inputs = inputs;
+        if inputs.known_dimensions.height.is_none() && cell.measure_contents {
+            inputs.sizing_mode = takia::SizingMode::ContentSize;
+        }
         self.doc.compute_child_layout(node_id, inputs)
     }
 }
@@ -882,6 +941,120 @@ impl takia::LayoutGridContainer for TableTreeWrapper<'_, '_> {
         detailed_grid_info: DetailedGridInfo<Atom>,
     ) {
         *self.ctx.computed_grid_info.borrow_mut() = Some(detailed_grid_info);
+    }
+}
+
+// A table wrapper exports the baseline of its first or last row. Both
+// use the *first* baseline of each participating cell, excluding captions.
+impl LayoutPassState<'_> {
+    pub(super) fn layout_table_captions(
+        &mut self,
+        ctx: &TableContext,
+        inputs: takia::LayoutInput,
+        table_width: f32,
+        grid_height: f32,
+    ) -> (f32, f32) {
+        use style::values::computed::table::CaptionSide;
+        use takia::{CoreStyle, RunMode};
+        let mut before = 0.;
+        let mut after = 0.;
+        for &id in &ctx.captions {
+            let node = &self.nodes[id];
+            let style = self.child_layout_style(node);
+            let bottom = style.style.slow_clone_caption_side() == CaptionSide::Bottom;
+            let margin = style
+                .margin()
+                .resolve_or_zero(Some(table_width), resolve_calc_value);
+            let border = style
+                .border()
+                .resolve_or_zero(Some(table_width), resolve_calc_value);
+            let padding = style
+                .padding()
+                .resolve_or_zero(Some(table_width), resolve_calc_value);
+            drop(style);
+            let width = (table_width - margin.horizontal_axis_sum()).max(0.);
+            let layout = self.compute_child_layout(
+                crate::takia_node_id(id),
+                takia::LayoutInput {
+                    known_dimensions: takia::Size {
+                        width: Some(width),
+                        height: None,
+                    },
+                    parent_size: takia::Size {
+                        width: Some(table_width),
+                        height: None,
+                    },
+                    available_space: takia::Size {
+                        width: takia::AvailableSpace::Definite(width),
+                        height: takia::AvailableSpace::MaxContent,
+                    },
+                    sizing_mode: takia::SizingMode::InherentSize,
+                    ..inputs
+                },
+            );
+            let offset = if bottom {
+                before + grid_height + after
+            } else {
+                before
+            };
+            if inputs.run_mode == RunMode::PerformLayout {
+                *self.nodes[id].unrounded_layout_mut() = takia::Layout {
+                    size: layout.size,
+                    margin,
+                    border,
+                    padding,
+                    location: takia::Point {
+                        x: margin.left,
+                        y: offset + margin.top,
+                    },
+                    scrollable_overflow_rect: layout.scrollable_overflow_rect,
+                    ..Default::default()
+                };
+            }
+            let space = layout.size.height + margin.vertical_axis_sum();
+            if bottom {
+                after += space;
+            } else {
+                before += space;
+            }
+        }
+        (before, after)
+    }
+
+    pub(super) fn layout_table_wrapper(
+        &mut self,
+        ctx: &TableContext,
+        inputs: takia::LayoutInput,
+        output: &mut takia::LayoutOutput,
+    ) {
+        use takia::RunMode;
+        let (before, after) =
+            self.layout_table_captions(ctx, inputs, output.size.width, output.size.height);
+        output.size.height += before + after;
+        if inputs.run_mode != RunMode::PerformLayout {
+            return;
+        }
+        let mut first = None;
+        let mut last = None;
+        for cell in &ctx.cells {
+            let node = &mut self.nodes[cell.node_id];
+            let baseline = node.layout_data().baselines.first;
+            let layout = node.unrounded_layout_mut();
+            layout.location.y += before;
+            let y = layout.location.y
+                + baseline
+                    .unwrap_or(layout.size.height - layout.padding.bottom - layout.border.bottom);
+            if cell.row == 0 {
+                first = Some(first.map_or(y, |b: f32| b.max(y)));
+            }
+            if usize::from(cell.row) + 1 == ctx.rows.len() {
+                last = Some(last.map_or(y, |b: f32| b.max(y)));
+            }
+        }
+        if output.baselines.first.is_some() {
+            output.baselines.first = first.or(output.baselines.first);
+            output.baselines.last = last;
+        }
     }
 }
 

@@ -87,6 +87,9 @@ pub(crate) fn build_inline_layout_into(
             ..Default::default()
         });
 
+    text_layout.central_offset = root_node_style
+        .as_ref()
+        .and_then(|s| super::baselines::central_offset(font_ctx, s));
     let baselines = root_node_style
         .as_ref()
         .map(|s| super::baselines::collect(nodes, inline_context_root_node_id, s, font_ctx, scale))

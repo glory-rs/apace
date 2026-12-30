@@ -147,7 +147,10 @@ impl BaseDocument {
         if overflow == Overflow::Visible
             || !matches!(
                 styles.clone_display().inside(),
-                DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell
+                DisplayInside::Flow
+                    | DisplayInside::FlowRoot
+                    | DisplayInside::TableCell
+                    | DisplayInside::WebkitBox
             )
         {
             return None;

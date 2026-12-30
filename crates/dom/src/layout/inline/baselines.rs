@@ -117,6 +117,11 @@ impl Metrics {
     }
 }
 
+pub(super) fn central_offset(ctx: &mut FontContext, style: &ComputedValues) -> Option<f32> {
+    (style.writing_mode.is_text_vertical() && dominant(style) == Align::Central)
+        .then(|| Metrics::for_style(ctx, style).central)
+}
+
 fn dominant(style: &ComputedValues) -> Align {
     match *style.get_inherited_box().get_dominant_baseline() {
         Dominant::Auto if style.writing_mode.is_text_vertical() => Align::Central,

@@ -472,7 +472,7 @@ table:-moz-table-border-nonzero>th {
 }
 
 /* collapse only if rules are really specified */
-table[rules]:not([rules="none"], [rules=""]) {
+table:is([rules="none" i], [rules="all" i], [rules="groups" i], [rules="rows" i], [rules="cols" i]) {
     border-collapse: collapse;
 }
 
