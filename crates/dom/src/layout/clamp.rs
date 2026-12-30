@@ -146,7 +146,25 @@ impl LayoutPassState<'_> {
                 || style.overflow().x.is_scroll_container()
                 || style.overflow().y.is_scroll_container();
             let offset = top + layout.location.y;
-            let margin = margin.collapse_with_margin(layout.margin.bottom);
+            // For an empty self-collapsing block, the border edge already
+            // includes the top margin. Only the excess of an adjoining
+            // positive bottom margin can extend the candidate boundary.
+            let mut after = layout.margin.bottom;
+            if !independent
+                && !style.is_replaced()
+                && layout.size.height == 0.
+                && layout.margin.top > 0.
+                && after > 0.
+                && item
+                    .layout_children
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|ids| ids.is_empty())
+                && !item.flags.is_inline_root()
+            {
+                after = (after - layout.margin.top).max(0.);
+            }
+            let margin = margin.collapse_with_margin(after);
             let available = budget.height - offset - bottom - margin.resolve();
             let fits = layout.size.height <= available + 0.01;
             // Descendants overflowing a height-constrained box cannot
