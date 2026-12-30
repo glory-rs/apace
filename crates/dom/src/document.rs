@@ -90,6 +90,7 @@ pub(crate) fn init_stylo_prefs() {
         style_config::set_pref!("layout.css.webkit-text-fill-color.enabled", true);
         style_config::set_pref!("layout.css.columns.enabled", true);
         style_config::set_pref!("layout.css.line-clamp.enabled", true);
+        style_config::set_pref!("layout.css.ruby.enabled", true);
         style_config::set_pref!("layout.css.first-line.enabled", true);
         style_config::set_pref!("layout.css.text-wrap-style.balance.enabled", true);
         style_config::set_pref!("layout.css.basic-shape-shape.enabled", true);
@@ -3060,6 +3061,7 @@ impl BaseDocument {
             {
                 let local = node.content_to_page(self.viewport().scale_f64()).inverse()
                     * kurbo::Point::new(x.into(), y.into());
+                let local = node.text_to_content(text, 1.).inverse() * local;
                 if let Some(offset) =
                     text.marker_offset(self.tree(), local.x as f32, local.y as f32)
                 {

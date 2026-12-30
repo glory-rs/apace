@@ -315,6 +315,9 @@ fn leading_inline_padding(
         {
             break;
         }
+        #[cfg(feature = "writing-mode")]
+        let inline = node.layout_style_in(nodes[root].writing_mode());
+        #[cfg(not(feature = "writing-mode"))]
         let inline = node.layout_style();
         let rtl = inline.direction().is_rtl();
         if rtl != direction.is_rtl() {
@@ -326,6 +329,36 @@ fn leading_inline_padding(
         start += if rtl { padding.right } else { padding.left };
     }
     start
+}
+
+// A relative inline surrounding all the text can move the entire line
+// without changing its measure. Mixed runs need per-fragment offsets.
+fn relative_line_offset(nodes: &crate::NodeTree, id: NodeId, width: f32, rtl: bool) -> f32 {
+    let root = &nodes[id];
+    let [child] = root.children.as_slice() else {
+        return 0.;
+    };
+    let span = &nodes[*child];
+    if !span.is_non_atomic_inline()
+        || root.before().is_some()
+        || root.after().is_some()
+        || root
+            .element_data()
+            .is_some_and(|e| e.list_item_data.is_some())
+    {
+        return 0.;
+    }
+    let style = span.layout_style();
+    if style.position() != takia::Position::Relative {
+        return 0.;
+    }
+    let inset = style.inset();
+    let left = inset.left.maybe_resolve(width, resolve_calc_value);
+    let right = inset
+        .right
+        .maybe_resolve(width, resolve_calc_value)
+        .map(|v| -v);
+    if rtl { right.or(left) } else { left.or(right) }.unwrap_or(0.)
 }
 
 /// Layout inputs for an atomic inline box, with any sizing keyword on its `width` style
@@ -789,6 +822,7 @@ impl LayoutPassState<'_> {
             ..child_inputs
         };
 
+        let mut under_ruby = std::collections::HashMap::new();
         // Update inline boxes
         for ibox in inline_layout.layout.inline_boxes_mut() {
             let style = self.child_layout_style(&self.nodes[NodeId::from_u64(ibox.id)]);
@@ -815,11 +849,14 @@ impl LayoutPassState<'_> {
                 DisplayInside::Flow | DisplayInside::FlowRoot
             );
             let baseline_source = box_style.slow_clone_baseline_source();
-            let uses_last_baseline = match baseline_source {
-                BaselineSource::Auto => is_flow,
-                BaselineSource::First => false,
-                BaselineSource::Last => true,
-            };
+            let uses_last_baseline = !self.nodes[NodeId::from_u64(ibox.id)]
+                .flags
+                .contains(crate::node::NodeFlags::SIMPLE_RUBY)
+                && match baseline_source {
+                    BaselineSource::Auto => is_flow,
+                    BaselineSource::First => false,
+                    BaselineSource::Last => true,
+                };
             let is_scroll_container = !matches!(overflow.y, Overflow::Visible | Overflow::Clip);
             let is_block_axis_scroll_container = is_flow
                 && is_scroll_container
@@ -838,6 +875,29 @@ impl LayoutPassState<'_> {
                 ibox.baseline = None;
             } else {
                 let output = self.compute_child_layout(takia::NodeId::from(ibox.id), box_inputs);
+                if padding.bottom > 0. {
+                    use style::values::computed::font::LineHeight;
+                    use style::values::specified::text::RubyPosition;
+                    let node = &self.nodes[NodeId::from_u64(ibox.id)];
+                    if node.flags.contains(crate::node::NodeFlags::SIMPLE_RUBY)
+                        && let Some(style) = node.primary_styles()
+                        && matches!(
+                            style.get_inherited_text().ruby_position,
+                            RubyPosition::Under | RubyPosition::AlternateUnder
+                        )
+                    {
+                        let font = style.slow_clone_font_size().used_size().px();
+                        let base = match style.clone_line_height() {
+                            LineHeight::Normal => font * 1.2,
+                            LineHeight::Number(n) => font * n.0,
+                            LineHeight::Length(l) => l.0.px(),
+                        };
+                        under_ruby.insert(
+                            ibox.id,
+                            (output.size.height - base).max(0.).min(padding.bottom) * scale,
+                        );
+                    }
+                }
                 ibox.width = (margin.left + margin.right + output.size.width) * scale;
                 ibox.baseline = if exports_baseline {
                     let baseline = if uses_last_baseline {
@@ -908,6 +968,14 @@ impl LayoutPassState<'_> {
                 leading_inline_padding(nodes, node_id, container_direction, width)
             }
         };
+        let tabs = inline_layout.first_line_style.is_none()
+            && inline_layout.layout.inline_boxes().len() == 0
+            && !inline_layout.layout.is_rtl()
+            && inline_layout.bidi_controls.is_empty()
+            && inline_layout.text.contains('\t');
+        if tabs && known_dimensions.width.is_none() {
+            self.shape_tabs(node_id, &mut inline_layout, None);
+        }
         // Percentage indents do not contribute to intrinsic widths.
         inline_layout.layout.set_text_indent(
             (text_indent.length.resolve(CSSPixelLength::new(0.0)).px()
@@ -1020,8 +1088,20 @@ impl LayoutPassState<'_> {
                     AvailableSpace::Definite(limit) => (limit * scale)
                         .min(max_content_width + float_width)
                         .max(min_content_width),
-                }
-                .ceil();
+                };
+                // An auto-sized atomic text box contributes its advance to
+                // the next inline's origin. Rounding every max-content box
+                // separately accumulates extra space across adjacent spans.
+                let computed_width = if computed_width == max_content_width
+                    && float_width == 0.
+                    && inline_layout.layout.inline_boxes().len() == 0
+                    && self.nodes[node_id].display_style()
+                        == Some(style::values::computed::Display::InlineBlock)
+                {
+                    computed_width
+                } else {
+                    computed_width.ceil()
+                };
 
                 let style_width = node_size.width.map(|w| w * scale);
                 let min_width = node_min_size.width.map(|w| w * scale);
@@ -1079,6 +1159,9 @@ impl LayoutPassState<'_> {
             return LayoutOutput::from_outer_size(clamped_size);
         }
 
+        if tabs {
+            self.shape_tabs(node_id, &mut inline_layout, Some(width));
+        }
         let resolved_text_indent = text_indent
             .length
             .resolve(CSSPixelLength::new((width / scale).max(0.0)))
@@ -1316,6 +1399,28 @@ impl LayoutPassState<'_> {
                 style::values::specified::text::TextWrapStyle::Balance
             )
         });
+        // Only the final retained line may share its annotation space
+        // with the block-end padding. Keep earlier line positions unchanged.
+        let end_trim = |line: &parley::Line<'_, crate::node::TextBrush>| {
+            if under_ruby.is_empty() {
+                return 0.;
+            }
+            let mut trim = 0f32;
+            let mut other = line.metrics().block_min_coord;
+            for item in line.items() {
+                match item {
+                    parley::PositionedLayoutItem::InlineBox(b) => {
+                        let extra = under_ruby.get(&b.id).copied().unwrap_or_default();
+                        trim = trim.max(extra);
+                        other = other.max(b.y + b.height - extra);
+                    }
+                    parley::PositionedLayoutItem::GlyphRun(g) => {
+                        other = other.max(g.baseline() + g.run().font_metrics().descent);
+                    }
+                }
+            }
+            trim.min((line.metrics().block_max_coord - other).max(0.))
+        };
         if balance {
             let count = inline_layout.content_lines();
             let height = node_size
@@ -1328,7 +1433,7 @@ impl LayoutPassState<'_> {
                 .and_then(|t| t.lines)
                 .or_else(|| {
                     self.doc
-                        .clamped_lines(node_id, &inline_layout.layout, count, height)
+                        .clamped_lines(node_id, &inline_layout.layout, count, height, &end_trim)
                 })
                 .unwrap_or(count);
             let previous = inline_layout
@@ -1357,6 +1462,38 @@ impl LayoutPassState<'_> {
                     Some(chars),
                 );
             }
+        }
+        // Move the shaped lines before computing ellipses. Keep the line
+        // measure fixed so wrapping is unchanged. Parley then supplies the
+        // translated positions to painting, caret and selection geometry.
+        let relative_x = if !balance
+            && !inline_layout.has_float_exclusions
+            && inline_layout.layout.inline_boxes().len() == 0
+            && self.nodes[node_id]
+                .primary_styles()
+                .is_some_and(|s| s.get_box().line_clamp.max_lines.is_none())
+            && self.clamp_target.is_none()
+        {
+            relative_line_offset(
+                &self.doc.nodes,
+                node_id,
+                width / scale,
+                container_direction.is_rtl(),
+            ) * scale
+        } else {
+            0.
+        };
+        if relative_x != 0. {
+            let mut breaker = inline_layout.layout.break_lines();
+            breaker.state_mut().set_layout_max_advance(width);
+            loop {
+                breaker.state_mut().set_line_max_advance(width);
+                breaker.state_mut().set_line_x(relative_x);
+                if breaker.break_next().is_none() {
+                    break;
+                }
+            }
+            breaker.finish();
         }
         let (alignment, last_line_alignment) = self.nodes[node_id]
             .primary_styles()
@@ -1465,8 +1602,13 @@ impl LayoutPassState<'_> {
             .and_then(|t| t.lines)
             .map(|lines| lines.min(count))
             .or_else(|| {
-                self.doc
-                    .clamped_lines(node_id, &inline_layout.layout, count, height_limit)
+                self.doc.clamped_lines(
+                    node_id,
+                    &inline_layout.layout,
+                    count,
+                    height_limit,
+                    &end_trim,
+                )
             });
         let visible = clamp.unwrap_or(count);
         if let Some(n) = clamp {
@@ -1476,6 +1618,18 @@ impl LayoutPassState<'_> {
                 .map_or(0., |line| line.metrics().block_max_coord);
         }
 
+        if let Some(last) = visible
+            .checked_sub(1)
+            .and_then(|n| inline_layout.layout.get(n))
+        {
+            let trim = end_trim(&last);
+            if trim > 0. {
+                // Parley snaps the line edges but sums fractional line
+                // heights. Use the same edge for a clamped and a natural
+                // final line before removing the shared padding.
+                height = last.metrics().block_max_coord - trim;
+            }
+        }
         let block_ellipsis = clamp.and_then(|n| {
             let index = n.checked_sub(1)?;
             let rtl =
@@ -1575,7 +1729,17 @@ impl LayoutPassState<'_> {
         // Unbreakable content (e.g. `white-space: pre` text) may overflow the max advance the
         // lines were broken at. `width` is the advance the lines were broken at, so the actual
         // extent of the line boxes must be taken from the laid-out lines for `content_size`.
-        let content_width = if clamp.is_some() {
+        let content_width = if relative_x != 0. {
+            let extra = if container_direction.is_rtl() {
+                -relative_x
+            } else {
+                relative_x
+            };
+            inline_layout.layout.lines().fold(width, |w, line| {
+                let m = line.metrics();
+                w.max(m.advance - m.hanging_advance + m.indent.max(0.) + extra.max(0.))
+            }) / scale
+        } else if clamp.is_some() {
             inline_layout
                 .layout
                 .lines()
@@ -1630,6 +1794,7 @@ impl LayoutPassState<'_> {
         let mut retained_spans = None;
         let has_inline_boxes = inline_layout.layout.inline_boxes().len() > 0;
         let lines = has_inline_boxes.then(|| inline_layout.layout.lines());
+        let mut leading_blocks = None;
         for (index, line) in lines.into_iter().flatten().enumerate() {
             for item in line.items() {
                 if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
@@ -1727,7 +1892,9 @@ impl LayoutPassState<'_> {
                         //   the line (`ibox.y` is the baseline as out-of-flow boxes are zero-sized)
                         //   and spans the line box in the block axis.
                         // - A block-level box's rectangle spans the containing block's content box
-                        //   in the inline axis and is zero-height below the line box.
+                        //   in the inline axis. Before any in-flow content after a forced break it
+                        //   starts at the top of the new line, otherwise it follows the preceding
+                        //   line content.
                         let line_metrics = line.metrics();
                         let line_top = (line_metrics.block_min_coord / scale) + line_box_top;
                         let line_bottom = (line_metrics.block_max_coord / scale) + line_box_top;
@@ -1741,14 +1908,39 @@ impl LayoutPassState<'_> {
                                 },
                             )
                         } else {
+                            // Positioned items are visited in visual order. Check the
+                            // logical insertion point, including zero-width in-flow
+                            // boxes, once per context with block-level abspos items.
+                            let leading = leading_blocks.get_or_insert_with(|| {
+                                let mut result = std::collections::HashSet::new();
+                                let mut prior = None;
+                                for b in inline_layout.layout.inline_boxes() {
+                                    let offset = inline_layout.text_offset(b.index);
+                                    if b.kind == parley::InlineBoxKind::InFlow {
+                                        prior = Some(offset);
+                                    } else if prior != Some(offset)
+                                        && (offset == 0
+                                            || inline_layout.text.as_bytes().get(offset - 1)
+                                                == Some(&b'\n'))
+                                    {
+                                        result.insert(b.id);
+                                    }
+                                }
+                                result
+                            });
+                            let block_start = if leading.contains(&ibox.id) {
+                                line_top
+                            } else {
+                                line_bottom
+                            };
                             (
                                 takia::Line {
                                     start: container_pb.left,
                                     end: final_size.width - container_pb.right,
                                 },
                                 takia::Line {
-                                    start: line_bottom,
-                                    end: line_bottom,
+                                    start: block_start,
+                                    end: block_start,
                                 },
                             )
                         };

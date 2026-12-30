@@ -1008,6 +1008,7 @@ marquee:is([direction="up"], [direction="down"]) {
 
 ruby {
     display: ruby;
+    text-align: center;
 }
 
 rb {

@@ -655,6 +655,44 @@ impl LayoutPassState<'_> {
                     return output;
                 }
 
+                if node.flags.contains(crate::node::NodeFlags::SIMPLE_RUBY)
+                    && let Some((font, line)) = font_styles
+                {
+                    use style::values::specified::text::RubyPosition;
+                    let under = node.primary_styles().is_some_and(|s| {
+                        matches!(
+                            s.get_inherited_text().ruby_position,
+                            RubyPosition::Under | RubyPosition::AlternateUnder
+                        )
+                    });
+                    // Lay out the base and annotation as two centered lines. Use
+                    // the base baseline in the parent and share its half-leading
+                    // with the annotation on the corresponding side.
+                    let mut output = compute_block_layout(self, node_id, inputs, None);
+                    let annotation = (output.size.height - line).max(0.);
+                    let shared = annotation.min(((line - font) / 2.).max(0.));
+                    let extra = annotation - shared;
+                    output.size.height -= shared;
+                    if !under {
+                        output.baselines.first = output.baselines.first.map(|v| v + extra);
+                    }
+                    output.baselines.last = output.baselines.first;
+                    if inputs.run_mode == RunMode::PerformLayout && self.child_count(node_id) == 2 {
+                        let base = self.get_child_id(node_id, 0);
+                        let rt = self.get_child_id(node_id, 1);
+                        if under {
+                            self.node_from_id_mut(rt).unrounded_layout_mut().location.y -= shared;
+                        } else {
+                            self.node_from_id_mut(base)
+                                .unrounded_layout_mut()
+                                .location
+                                .y += extra;
+                            self.node_from_id_mut(rt).unrounded_layout_mut().location.y = 0.;
+                        }
+                    }
+                    return output;
+                }
+
                 if node.flags.is_inline_root() {
                     return self.compute_inline_layout(dom_node_id(node_id), inputs, block_ctx);
                 }
@@ -954,7 +992,23 @@ impl RoundTree for LayoutPassState<'_> {
     }
 
     fn set_final_layout(&mut self, node_id: NodeId, layout: &Layout) {
-        let layout = &scale_layout(*layout, self.viewport.scale().recip());
+        let mut layout = scale_layout(*layout, self.viewport.scale().recip());
+        let node = self.node_from_id(node_id);
+        // Parley positions glyphs and atomic inlines at fractional advances.
+        // Keep text in an inline-block on the same horizontal grid as the
+        // preceding glyphs, including when the last line ends in a marker.
+        if node.flags.is_inline_root()
+            && node.display_style() == Some(style::values::computed::Display::InlineBlock)
+            && let Some(parent) = node.layout_parent.get()
+            && self.nodes[parent].flags.is_inline_root()
+            && self.nodes[parent]
+                .primary_styles()
+                .is_some_and(|s| !s.writing_mode.is_vertical())
+            && !self.is_out_of_flow(node_id)
+        {
+            layout.location.x = node.unrounded_layout().location.x;
+        }
+        let layout = &layout;
         // Rounding visits clean descendants too. Preserve their paint versions.
         if self.node_from_id(node_id).final_layout() != layout {
             *self.node_from_id_mut(node_id).final_layout_mut() = *layout;
