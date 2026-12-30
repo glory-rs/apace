@@ -74,6 +74,9 @@ impl LayoutPassState<'_> {
             let mut natural;
             let layout = if budget.height.is_finite()
                 && text.layout.inline_boxes().len() == 0
+                // A sibling float may narrow a text-only paragraph. A
+                // full-width clone would lose the original exclusion slots.
+                && !text.has_float_exclusions
                 && (2..=6).contains(&text.content_lines())
                 && node.primary_styles().is_some_and(|s| {
                     matches!(
