@@ -271,7 +271,7 @@ fn break_with_measure(
     breaker.finish();
 }
 
-/// When a soft-wrapped line fits with its marker, alignment must include
+/// When the retained line fits with its marker, alignment must include
 /// that marker. Keep the original breaks and adjust just the retained
 /// line's alignment width, so glyphs, selection and hit testing agree.
 fn align_block_marker(
@@ -301,10 +301,12 @@ fn align_block_marker(
         || natural + marker_width > width
         || m.inline_min_coord != 0.
         || (m.inline_max_coord - width).abs() > 0.01
-        || matches!(
+        // Forced and final lines still center or end-align their marker.
+        // Justification alone falls back to start on those lines.
+        || (alignment == Alignment::Justify && matches!(
             line.break_reason(),
             parley::BreakReason::Explicit | parley::BreakReason::None
-        )
+        ))
     {
         return None;
     }
