@@ -85,6 +85,68 @@ pub(in crate::layout) fn balance_lines(
     breaker.finish();
 }
 
+/// When a soft-wrapped line fits with its marker, alignment must include
+/// that marker. Keep the original breaks and adjust just the retained
+/// line's alignment width, so glyphs, selection and hit testing agree.
+fn align_block_marker(
+    layout: &mut parley::Layout<crate::node::TextBrush>,
+    index: usize,
+    width: f32,
+    alignment: parley::layout::Alignment,
+    last: Option<parley::layout::Alignment>,
+    marker_width: f32,
+) -> Option<f32> {
+    use parley::layout::Alignment;
+    if layout.is_rtl()
+        || layout.inline_boxes().len() != 0
+        || last.is_some()
+        || !matches!(
+            alignment,
+            Alignment::Right | Alignment::End | Alignment::Center | Alignment::Justify
+        )
+    {
+        return None;
+    }
+    let line = layout.get(index)?;
+    let m = line.metrics();
+    let natural = m.advance - m.hanging_advance;
+    if !width.is_finite()
+        || natural + marker_width > width
+        || m.inline_min_coord != 0.
+        || (m.inline_max_coord - width).abs() > 0.01
+        || matches!(
+            line.break_reason(),
+            parley::BreakReason::Explicit | parley::BreakReason::None
+        )
+    {
+        return None;
+    }
+    let measure = width - marker_width;
+    let mut breaker = layout.break_lines();
+    breaker.state_mut().set_layout_max_advance(width);
+    breaker.state_mut().set_line_max_advance(width);
+    let mut i = 0;
+    while breaker.break_next().is_some() {
+        if i == index {
+            breaker.set_prior_line_width(measure);
+        }
+        i += 1;
+    }
+    breaker.finish();
+    layout.align(
+        alignment,
+        AlignmentOptions {
+            align_when_overflowing: false,
+            last_line_alignment: last,
+        },
+    );
+    Some(if alignment == Alignment::Center {
+        layout.get(index)?.metrics().offset + natural + marker_width
+    } else {
+        width
+    })
+}
+
 /// Subtract a child's margins from the definite axes of the available space it is laid out in.
 /// Takia's convention is that the parent subtracts a child's margins from the available space
 /// before passing it to the child, and that the child does not subtract them again.
@@ -944,12 +1006,13 @@ impl LayoutPassState<'_> {
             container_pb.top + float_height_contribution,
         );
 
-        if self.nodes[node_id].primary_styles().is_some_and(|s| {
+        let balance = self.nodes[node_id].primary_styles().is_some_and(|s| {
             matches!(
                 s.get_inherited_text().text_wrap_style,
                 style::values::specified::text::TextWrapStyle::Balance
             )
-        }) {
+        });
+        if balance {
             let count = inline_layout.content_lines();
             let height = node_size
                 .height
@@ -1062,8 +1125,26 @@ impl LayoutPassState<'_> {
             } else {
                 None
             };
-            let cut =
-                inline_layout.fit_block_marker(&self.doc.nodes, index, &mut marker, hyphenated)?;
+            let aligned_end =
+                if !balance && !inline_layout.has_float_exclusions && resolved_text_indent == 0. {
+                    align_block_marker(
+                        &mut inline_layout.layout,
+                        index,
+                        width,
+                        alignment,
+                        last_line_alignment,
+                        marker.layout.full_width(),
+                    )
+                } else {
+                    None
+                };
+            let cut = inline_layout.fit_block_marker(
+                &self.doc.nodes,
+                index,
+                &mut marker,
+                hyphenated,
+                aligned_end,
+            )?;
             if inputs.run_mode == RunMode::PerformLayout {
                 marker.inline_end = self.doc.block_marker_overflow(&marker, cut);
             }

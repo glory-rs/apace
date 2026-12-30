@@ -224,12 +224,16 @@ impl TextLayout {
         index: usize,
         marker: &mut OverflowMarker,
         hyphenated: Option<Box<OverflowMarker>>,
+        aligned_end: Option<f32>,
     ) -> Option<TextCut> {
         let line = self.layout.get(index)?;
         let m = line.metrics();
         let start = m.inline_min_coord.max(0.);
         let end = m.inline_max_coord.min(marker.width);
         let width = marker.layout.full_width();
+        if let Some(end) = aligned_end {
+            return cut_edge(&line, false, start, end, width);
+        }
         let rtl = self.layout.is_rtl();
         if m.advance - m.hanging_advance + width > end - start + EPSILON
             && let Some((mut cut, hyphen)) = self.wrap_cut(
