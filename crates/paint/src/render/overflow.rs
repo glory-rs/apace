@@ -1,33 +1,17 @@
 //! Paint text-overflow at visual cluster boundaries in unscrolled device pixels.
+use std::collections::HashMap;
+
 use anyrender::PaintScene;
 use apace_dom::node::{TextBrush, TextLayout};
 use apace_dom::{BaseDocument, NodeId};
-use kurbo::{Affine, Rect};
-use parley::{Line, PositionedLayoutItem};
-use peniko::Fill;
+use kurbo::Affine;
+use parley::{InlineBoxKind, Line, PositionedLayoutItem};
 use smallvec::SmallVec;
 
-use super::{ElementCx, TextPaintOptions, UNCLIPPED_REACH};
-use crate::text::stroke_text;
+use super::{ElementCx, TextPaintOptions};
+use crate::text::{TextCut, stroke_text};
 
 const EPSILON: f32 = 0.01;
-
-pub(super) struct Cut {
-    line: usize,
-    edge: f32,
-    rtl: bool,
-}
-
-impl Cut {
-    pub(super) fn clip(&self) -> Rect {
-        let (left, right) = if self.rtl {
-            (f64::from(self.edge), UNCLIPPED_REACH)
-        } else {
-            (-UNCLIPPED_REACH, f64::from(self.edge))
-        };
-        Rect::new(left, -UNCLIPPED_REACH, right, UNCLIPPED_REACH)
-    }
-}
 
 /// Parley 0.12 exposes inline boxes separately from shaping runs. Visit a
 /// shaping run only once even if it spans multiple styled glyph runs.
@@ -37,30 +21,45 @@ fn cut_edge(
     start: f32,
     end: f32,
     marker: f32,
-) -> Option<f32> {
+) -> Option<TextCut> {
     let mut first = None;
     let mut last_fit = None;
-    let mut visit = |left: f32, right: f32| {
+    let mut visit = |left: f32, right: f32, before: usize, after: usize| {
         if left >= end || right <= start || right <= left {
             return;
         }
         if rtl {
-            first = Some(left);
+            let cut = TextCut {
+                edge: left,
+                glyph_index: before,
+                rtl,
+            };
+            first = Some(cut);
             if left >= start + marker - EPSILON {
-                last_fit.get_or_insert(left);
+                last_fit.get_or_insert(cut);
             }
         } else {
-            first.get_or_insert(right);
+            let cut = TextCut {
+                edge: right,
+                glyph_index: after,
+                rtl,
+            };
+            first.get_or_insert(cut);
             if right <= end - marker + EPSILON {
-                last_fit = Some(right);
+                last_fit = Some(cut);
             }
         }
     };
 
+    let mut glyph_index = 0;
     let mut previous = None;
     for item in line.items() {
         match item {
-            PositionedLayoutItem::InlineBox(b) => visit(b.x, b.x + b.width),
+            PositionedLayoutItem::InlineBox(b) => {
+                if b.kind == InlineBoxKind::InFlow {
+                    visit(b.x, b.x + b.width, glyph_index, glyph_index);
+                }
+            }
             PositionedLayoutItem::GlyphRun(glyphs) => {
                 let run = glyphs.run();
                 if previous == Some(run.index()) {
@@ -71,13 +70,12 @@ fn cut_edge(
                 if x >= end {
                     break;
                 }
-                if x + run.advance() <= start {
-                    continue;
-                }
                 let mut left = x;
+                let mut before = glyph_index;
                 let mut clusters = run.visual_clusters().peekable();
                 while let Some(cluster) = clusters.next() {
                     x += cluster.advance();
+                    glyph_index += cluster.glyphs().count();
                     let continues = if run.is_rtl() {
                         cluster.is_ligature_continuation()
                     } else {
@@ -86,7 +84,8 @@ fn cut_edge(
                             .is_some_and(|next| next.is_ligature_continuation())
                     };
                     if !continues {
-                        visit(left, x);
+                        visit(left, x, before, glyph_index);
+                        before = glyph_index;
                         left = x;
                         if x >= end {
                             break;
@@ -103,7 +102,7 @@ fn cut_edge(
 
 #[derive(Default)]
 pub(super) struct Cuts {
-    lines: SmallVec<[Cut; 1]>,
+    lines: SmallVec<[(usize, TextCut); 1]>,
     hidden: Vec<NodeId>,
 }
 
@@ -111,6 +110,48 @@ pub(super) fn is_hidden(hidden: &[NodeId], id: NodeId) -> bool {
     hidden
         .binary_search_by_key(&id.as_u64(), |item| item.as_u64())
         .is_ok()
+}
+
+/// Hoisting skips the normal child walk, including anonymous inline roots.
+/// Check each skipped ancestor, sharing the result for siblings in either
+/// z-order list. Nothing here survives the current stacking context.
+#[derive(Default)]
+pub(super) struct HoistedCuts(Option<HashMap<NodeId, Vec<NodeId>>>);
+
+impl HoistedCuts {
+    pub(super) fn hides(
+        &mut self,
+        doc: &BaseDocument,
+        root: NodeId,
+        hidden: &[NodeId],
+        mut child: NodeId,
+    ) -> bool {
+        while let Some(parent) = doc.tree()[child].layout_parent.get() {
+            if parent == root {
+                return is_hidden(hidden, child);
+            }
+            if let Some(text) = doc.tree()[parent]
+                .element_data()
+                .and_then(|el| el.inline_layout_data.as_deref())
+                && text.overflow_marker.is_some()
+            {
+                let ids = self
+                    .0
+                    .get_or_insert_default()
+                    .entry(parent)
+                    .or_insert_with(|| {
+                        Cuts::new(doc, text)
+                            .map(|cuts| cuts.hidden)
+                            .unwrap_or_default()
+                    });
+                if is_hidden(ids, child) {
+                    return true;
+                }
+            }
+            child = parent;
+        }
+        false
+    }
 }
 
 impl Cuts {
@@ -149,39 +190,36 @@ impl Cuts {
             if start >= end || !overflows {
                 continue;
             }
-            let Some(edge) = cut_edge(&line, rtl, start, end, marker.layout.full_width()) else {
+            let Some(cut) = cut_edge(&line, rtl, start, end, marker.layout.full_width()) else {
                 continue;
             };
+            let edge = cut.edge;
             if text.layout.inline_boxes().len() != 0 {
                 for item in line.items() {
                     if let PositionedLayoutItem::InlineBox(b) = item
-                        && b.width > 0.0
+                        && b.kind == InlineBoxKind::InFlow
                         && (if rtl {
-                            b.x < edge - EPSILON
+                            b.x.min(b.x + b.width) < edge - EPSILON
                         } else {
-                            b.x + b.width > edge + EPSILON
+                            b.x.max(b.x + b.width) > edge + EPSILON
                         })
                     {
                         cuts.hidden.push(NodeId::from_u64(b.id));
                     }
                 }
             }
-            cuts.lines.push(Cut {
-                line: index,
-                edge,
-                rtl,
-            });
+            cuts.lines.push((index, cut));
         }
         // A single unwrapped line can contain thousands of inline boxes.
         cuts.hidden.sort_unstable_by_key(|id| id.as_u64());
         (!cuts.lines.is_empty()).then_some(cuts)
     }
 
-    pub(super) fn line(&self, index: usize) -> Option<&Cut> {
+    pub(super) fn line(&self, index: usize) -> Option<&TextCut> {
         self.lines
-            .binary_search_by_key(&index, |cut| cut.line)
+            .binary_search_by_key(&index, |(line, _)| *line)
             .ok()
-            .map(|i| &self.lines[i])
+            .map(|i| &self.lines[i].1)
     }
 
     pub(super) fn hidden(&self) -> &[NodeId] {
@@ -198,55 +236,19 @@ impl ElementCx<'_, '_> {
         transform: Affine,
         options: TextPaintOptions,
     ) {
-        let mut context = self.context.draw_text_context.borrow_mut();
-        let doc = self.context.dom;
-        let (Some(cuts), Some(marker)) = (&self.cuts, &text.overflow_marker) else {
-            return stroke_text(
-                scene,
-                text.layout.lines(),
-                doc,
-                transform,
-                options,
-                self.node.id,
-                &mut context,
-            );
-        };
-        for (index, line) in text.layout.lines().enumerate() {
-            let cut = cuts.line(index);
-            if let Some(cut) = cut {
-                scene.push_clip_layer(Fill::NonZero, transform, &cut.clip());
-            }
-            let baseline = line.metrics().baseline;
-            stroke_text(
-                scene,
-                std::iter::once(line),
-                doc,
-                transform,
-                options,
-                self.node.id,
-                &mut context,
-            );
-            if let Some(cut) = cut {
-                scene.pop_layer();
-                if let Some(first) = marker.layout.get(0) {
-                    let x = if cut.rtl {
-                        cut.edge - marker.layout.full_width()
-                    } else {
-                        cut.edge
-                    };
-                    let y = baseline - first.metrics().baseline;
-                    let offset = Affine::translate((f64::from(x), f64::from(y)));
-                    stroke_text(
-                        scene,
-                        marker.layout.lines(),
-                        doc,
-                        transform * offset,
-                        options,
-                        marker.owner,
-                        &mut context,
-                    );
-                }
-            }
-        }
+        let marker = text.overflow_marker.as_deref();
+        let lines = text.layout.lines().enumerate().map(|(index, line)| {
+            let cut = self.cuts.as_ref().and_then(|cuts| cuts.line(index));
+            (line, cut.zip(marker))
+        });
+        stroke_text(
+            scene,
+            lines,
+            self.context.dom,
+            transform,
+            options,
+            marker.map_or(self.node.id, |m| m.owner),
+            &mut self.context.draw_text_context.borrow_mut(),
+        );
     }
 }

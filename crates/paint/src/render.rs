@@ -1008,9 +1008,10 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         clip_rect: Rect,
         hidden: &[NodeId],
     ) {
+        let mut hoisted_cuts = overflow::HoistedCuts::default();
         if let Some(hoisted) = &node.stacking_context {
             for hoisted_child in hoisted.neg_z_hoisted_children() {
-                if overflow::is_hidden(hidden, hoisted_child.node_id) {
+                if hoisted_cuts.hides(self.dom, node.id, hidden, hoisted_child.node_id) {
                     continue;
                 }
                 let position = hoisted_child.position(node.tree(), node.id);
@@ -1080,7 +1081,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
 
         if let Some(hoisted) = &node.stacking_context {
             for hoisted_child in hoisted.pos_z_hoisted_children() {
-                if overflow::is_hidden(hidden, hoisted_child.node_id) {
+                if hoisted_cuts.hides(self.dom, node.id, hidden, hoisted_child.node_id) {
                     continue;
                 }
                 let position = hoisted_child.position(node.tree(), node.id);
@@ -1354,7 +1355,7 @@ impl ElementCx<'_, '_> {
                 );
                 crate::text::stroke_text(
                     scene,
-                    hint.lines(),
+                    hint.lines().map(|line| (line, None)),
                     self.context.dom,
                     base * Affine::translate((0.0, y * self.scale)),
                     TextPaintOptions {
@@ -1419,7 +1420,12 @@ impl ElementCx<'_, '_> {
             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
             crate::text::stroke_text(
                 scene,
-                input_data.display_editor().try_layout().unwrap().lines(),
+                input_data
+                    .display_editor()
+                    .try_layout()
+                    .unwrap()
+                    .lines()
+                    .map(|line| (line, None)),
                 self.context.dom,
                 transform,
                 TextPaintOptions {
@@ -1477,7 +1483,7 @@ impl ElementCx<'_, '_> {
             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
             crate::text::stroke_text(
                 scene,
-                layout.lines(),
+                layout.lines().map(|line| (line, None)),
                 self.context.dom,
                 transform,
                 TextPaintOptions {

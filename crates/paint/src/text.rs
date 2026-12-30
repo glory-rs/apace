@@ -1,7 +1,8 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 use anyrender::PaintScene;
-use apace_dom::node::TextBrush;
+use apace_dom::node::{OverflowMarker, TextBrush};
 use apace_dom::util::ToColorColor;
 use apace_dom::{BaseDocument, CopyStyleGetters, NodeId};
 use kurbo::{Affine, BezPath, Cap, Circle, Rect, Stroke};
@@ -16,6 +17,40 @@ use style::values::generics::text::{GenericTextDecorationInset, GenericTextDecor
 use crate::color::{Color, ToColorColor as _};
 use crate::{FONT_EMBOLDEN_ENABLED, SELECTION_COLOR};
 
+/// The boundary between visible and suppressed clusters, in visual order.
+/// Keep the glyph index as well as the advance so ink can overhang the edge.
+#[derive(Clone, Copy)]
+pub(crate) struct TextCut {
+    pub edge: f32,
+    pub glyph_index: usize,
+    pub rtl: bool,
+}
+
+impl TextCut {
+    pub fn visible_glyphs(
+        &self,
+        run: &parley::GlyphRun<'_, TextBrush>,
+        cursor: &mut usize,
+    ) -> Range<usize> {
+        let remaining = self.glyph_index.saturating_sub(*cursor);
+        if remaining == 0 {
+            return if self.rtl { 0..usize::MAX } else { 0..0 };
+        }
+        // Do not traverse the hidden tail of a long unwrapped run.
+        let count = run.glyphs().take(remaining + 1).count();
+        *cursor += count;
+        if self.rtl {
+            if count > remaining {
+                remaining..usize::MAX
+            } else {
+                0..0
+            }
+        } else {
+            0..remaining.min(count)
+        }
+    }
+}
+
 /// Foreground text and inline background masks must use identical glyph geometry.
 pub(crate) fn draw_glyph_run(
     scene: &mut impl PaintScene,
@@ -23,6 +58,7 @@ pub(crate) fn draw_glyph_run(
     transform: Affine,
     scale: f64,
     fill_color: Color,
+    visible: Range<usize>,
 ) {
     let run = glyph_run.run();
     let font = run.font();
@@ -53,11 +89,15 @@ pub(crate) fn draw_glyph_run(
             1.0, // alpha
             transform,
             glyph_xform,
-            glyph_run.positioned_glyphs().map(|glyph| anyrender::Glyph {
-                id: glyph.id as _,
-                x: glyph.x,
-                y: glyph.y,
-            }),
+            glyph_run
+                .positioned_glyphs()
+                .skip(visible.start)
+                .take(visible.len())
+                .map(|glyph| anyrender::Glyph {
+                    id: glyph.id as _,
+                    x: glyph.x,
+                    y: glyph.y,
+                }),
         );
     }
 }
@@ -573,7 +613,12 @@ fn flush_line_decorations(
 
 pub(crate) fn stroke_text<'a>(
     scene: &mut impl PaintScene,
-    lines: impl Iterator<Item = Line<'a, TextBrush>>,
+    lines: impl Iterator<
+        Item = (
+            Line<'a, TextBrush>,
+            Option<(&'a TextCut, &'a OverflowMarker)>,
+        ),
+    >,
     doc: &BaseDocument,
     transform: Affine,
     options: TextPaintOptions,
@@ -601,15 +646,40 @@ pub(crate) fn stroke_text<'a>(
     // ancestor chain on every run, we cache each node's resolved values here and,
     // for each run, only resolve styles for the nodes newly descended into (popping
     // as we ascend). `path_scratch` is a reusable buffer for the run's node path.
-    for line in lines {
+    for (line, overflow) in lines {
         // Decorations accumulated for this line, keyed by decorating box, so each box is
         // painted once (spanning all its runs) using its own font — matching Firefox, which
         // draws one decoration per box rather than one stepped segment per differently-sized
         // run. Clearing preserves the allocation for the next line and inline context.
         deco_boxes.clear();
 
-        for item in line.items() {
+        // Treat the marker as the final run on this line so decoration
+        // insets, dash phase and alpha are applied once per decorating box.
+        let marker = overflow.and_then(|(cut, marker)| {
+            let first = marker.layout.get(0)?;
+            let x = if cut.rtl {
+                cut.edge - marker.layout.full_width()
+            } else {
+                cut.edge
+            };
+            let y = line.metrics().baseline - first.metrics().baseline;
+            Some((first, x, y))
+        });
+        let mut cursor = 0;
+        let content = line
+            .items()
+            .map(|item| (item, 0., 0., overflow.map(|(cut, _)| cut)));
+        let tail = marker
+            .into_iter()
+            .flat_map(|(line, x, y)| line.items().map(move |item| (item, x, y, None)));
+        for (item, dx, dy, cut) in content.chain(tail) {
             if let PositionedLayoutItem::GlyphRun(glyph_run) = item {
+                let visible = cut.map_or(0..usize::MAX, |cut| {
+                    cut.visible_glyphs(&glyph_run, &mut cursor)
+                });
+                if visible.is_empty() {
+                    continue;
+                }
                 let run = glyph_run.run();
                 let font = run.font();
                 let font_size = run.font_size();
@@ -646,14 +716,15 @@ pub(crate) fn stroke_text<'a>(
                 let fill_color = brush_override
                     .unwrap_or_else(|| stack.last().map(|e| e.fill_color).unwrap_or(Color::BLACK));
 
-                draw_glyph_run(scene, &glyph_run, transform, scale, fill_color);
+                let run_transform = transform.pre_translate((f64::from(dx), f64::from(dy)).into());
+                draw_glyph_run(scene, &glyph_run, run_transform, scale, fill_color, visible);
 
                 // Accumulate this run's contribution to each decorating box on its ancestor
                 // path. The decoration is drawn once per box after the whole line has been
                 // walked (see `flush_line_decorations`), so mixed font sizes within a box
                 // produce a single straight line rather than one stepped segment per run.
                 let geometry = DecorationRunGeometry {
-                    baseline: glyph_run.baseline(),
+                    baseline: glyph_run.baseline() + dy,
                     ascent: metrics.ascent,
                     descent: metrics.descent,
                     underline_offset: metrics.underline_offset,
@@ -664,8 +735,15 @@ pub(crate) fn stroke_text<'a>(
                     css_font_size,
                 };
                 let run_node_id = style.brush.id;
-                let run_x0 = glyph_run.offset() as f64;
-                let run_x1 = run_x0 + glyph_run.advance() as f64;
+                let mut run_x0 = f64::from(glyph_run.offset()) + f64::from(dx);
+                let mut run_x1 = run_x0 + f64::from(glyph_run.advance());
+                if let Some(cut) = cut {
+                    if cut.rtl {
+                        run_x0 = run_x0.max(f64::from(cut.edge));
+                    } else {
+                        run_x1 = run_x1.min(f64::from(cut.edge));
+                    }
+                }
 
                 for entry in stack.iter() {
                     if entry.decoration.is_none() {

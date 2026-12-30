@@ -449,6 +449,90 @@ fn labels(count: usize) -> (BaseDocument, NodeId, NodeId) {
     (doc, first, first_text.unwrap())
 }
 
+fn overflow_owner(style: &str) -> (BaseDocument, NodeId) {
+    let (mut doc, owner) = cards(1, false);
+    let mut m = doc.mutate();
+    m.set_attribute(
+        owner,
+        qual_name!("style"),
+        &format!(
+            "width:80px;height:100px;white-space:nowrap;text-overflow:ellipsis;
+         background:none;border:none;padding:0;border-radius:0;outline:none;{style}"
+        ),
+    );
+    m.set_attribute(owner, qual_name!("contenteditable"), "true");
+    // Alternate text with blocks to get anonymous inline roots in a group
+    // large enough for display-list admission.
+    for _ in 0..3 {
+        let text = m.create_text_node("A sufficiently long line of text");
+        let block = m.create_element(qual_name!("section", html), vec![]);
+        m.append_children(owner, &[text, block]);
+    }
+    drop(m);
+    (doc, owner)
+}
+
+#[test]
+fn overflow_display_lists_follow_owner_scroll() {
+    let (mut doc, owner) = overflow_owner("");
+    let mut cache = PaintCache::with_display_lists();
+    let initial = compare(&mut doc, &mut cache);
+    doc.get_node_mut(owner).unwrap().scroll_offset_mut().x = 22.0;
+    assert!(initial != compare(&mut doc, &mut cache));
+}
+
+#[test]
+fn overflow_display_lists_follow_owner_focus() {
+    let (mut doc, owner) = overflow_owner("direction:rtl;text-overflow:'!'");
+    let mut cache = PaintCache::with_display_lists();
+    let initial = compare(&mut doc, &mut cache);
+    assert!(doc.set_focus_to(owner));
+    assert!(initial != compare(&mut doc, &mut cache));
+    doc.clear_focus();
+    assert!(initial == compare(&mut doc, &mut cache));
+}
+
+#[test]
+fn overflow_keeps_italic_ink_and_decorates_the_marker_once() {
+    // Compare an actual marker with the same glyph at the end of the
+    // original text. A separate clip or underline splits the ink after f.
+    let render = |truncate| {
+        let (mut doc, owner) = cards(1, false);
+        let mut m = doc.mutate();
+        m.set_attribute(
+            owner,
+            qual_name!("style"),
+            "width:90px;height:70px;white-space:nowrap;text-overflow:'!';
+             font:italic 24px serif;font-kerning:none;text-decoration:underline rgba(0,0,0,0.5);
+             text-decoration-inset:3px;background:none;border:none;padding:0;border-radius:0",
+        );
+        let text = m.create_text_node(if truncate { "ffif" } else { "ffif!" });
+        m.append_children(owner, &[text]);
+        if truncate {
+            let atom = m.create_element(qual_name!("span", html), vec![]);
+            m.set_attribute(
+                atom,
+                qual_name!("style"),
+                "display:inline-block;width:120px",
+            );
+            m.append_children(owner, &[atom]);
+        }
+        drop(m);
+        doc.resolve(0.);
+        let line = doc
+            .get_node(owner)
+            .unwrap()
+            .element_data()
+            .unwrap()
+            .inline_layout_data
+            .as_ref()
+            .unwrap();
+        assert_eq!(line.overflow_marker.is_some(), truncate);
+        pixels(&mut doc, 1., None)
+    };
+    assert!(render(true) == render(false));
+}
+
 #[test]
 fn text_edit_only_rebuilds_its_group() {
     let (mut doc, _, text) = labels(64);

@@ -205,6 +205,11 @@ impl ApaceDomPainter<'_, '_> {
 
     fn plain_text_root(&self, node: &apace_dom::Node) -> bool {
         node.flags.is_inline_root()
+            // A marker may depend on the scroll and focus of an owner
+            // outside this group, which the inline root's stamp cannot see.
+            && !node.element_data().is_some_and(|el| {
+                el.inline_layout_data.as_deref().is_some_and(|text| text.overflow_marker.is_some())
+            })
             && node.before().is_none()
             && node.after().is_none()
             && !node.children.is_empty()
