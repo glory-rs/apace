@@ -31,18 +31,23 @@ let closeChangedPopover;
         }
         state.call(el, open);
 
-        queueToggle(el, wasOpen);
+        queueToggle(el, wasOpen, open);
         return open;
     }
 
-    function queueToggle(el, wasOpen) {
-        if (pending.has(el)) return;
-        pending.set(el, wasOpen);
-        setTimeout(() => {
-            const initial = pending.get(el);
+    function queueToggle(el, wasOpen, open) {
+        // An element may detach before its task runs. Only another
+        // queued transition can change the event's destination state.
+        const previous = pending.get(el);
+        if (previous) {
+            wasOpen = previous.wasOpen;
+            clearTimeout(previous.timer);
+        }
+        const timer = setTimeout(() => {
             pending.delete(el);
-            send.call(el, false, initial, state.call(el));
+            send.call(el, false, wasOpen, open);
         }, 0);
+        pending.set(el, {wasOpen, timer});
     }
 
     // Mutating an open popover's mode hides it after the attribute
@@ -55,7 +60,7 @@ let closeChangedPopover;
         } finally {
             changing.delete(el);
             if (state.call(el)) state.call(el, false);
-            queueToggle(el, true);
+            queueToggle(el, true, false);
         }
     };
 
