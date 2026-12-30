@@ -13,6 +13,7 @@
 //! use apace_dom::DocumentConfig;
 //! use apace_vibey_script::ScriptDocument;
 //!
+//! # fn run_example() {
 //! let mut doc = ScriptDocument::from_html(
 //!     r#"
 //!         <div id="root"></div>
@@ -25,6 +26,13 @@
 //!     DocumentConfig::default(),
 //! );
 //! doc.execute_scripts();
+//! # }
+//! # // Boa in debug builds can exceed the default Windows executable stack.
+//! # #[cfg(windows)]
+//! # std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+//! #     .spawn(run_example).unwrap().join().unwrap();
+//! # #[cfg(not(windows))]
+//! # run_example();
 //! ```
 
 #![allow(clippy::collapsible_if)]
