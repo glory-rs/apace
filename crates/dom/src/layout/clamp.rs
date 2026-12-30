@@ -4,8 +4,8 @@ use apace_stylo_takia::CopyStyleGetters;
 use apace_stylo_takia::WritingModeExt;
 use style::values::generics::box_::MaxLinesKeyword;
 use takia::{
-    CollapsibleMarginSet, CoreStyle, Display, LayoutInput, LayoutOutput, ResolveOrZero, RunMode,
-    compute_block_layout,
+    CollapsibleMarginSet, CoreStyle, Display, LayoutInput, LayoutOutput, MaybeResolve,
+    ResolveOrZero, RunMode, compute_block_layout,
 };
 
 use super::{LayoutPassState, resolve_calc_value};
@@ -22,6 +22,7 @@ pub(super) struct Target {
 pub(super) struct Budget {
     remaining: usize,
     height: f32,
+    owner_height: Option<f32>,
     last: Option<Target>,
     #[cfg(feature = "floats")]
     has_float: bool,
@@ -45,6 +46,7 @@ impl Budget {
                 f32::INFINITY
             },
             last: None,
+            owner_height: None,
             #[cfg(feature = "floats")]
             has_float: false,
         })
@@ -173,8 +175,22 @@ impl LayoutPassState<'_> {
                 .min_size()
                 .height
                 .resolve_or_zero(None, resolve_calc_value);
+            // A max-height budget is not a percentage basis. Only the
+            // owner can have a definite height here: a definite descendant
+            // either fits atomically or stops the scan at its start edge.
+            let basis = if id == owner {
+                budget.owner_height
+            } else {
+                None
+            };
             if !fits
-                && (independent || !style.size().height.is_auto() || min_height > available + 0.01)
+                && (independent
+                    || min_height > available + 0.01
+                    || style
+                        .size()
+                        .height
+                        .maybe_resolve(basis, resolve_calc_value)
+                        .is_some())
             {
                 return true;
             }
@@ -237,6 +253,12 @@ impl LayoutPassState<'_> {
         };
         let full = compute_block_layout(self, node, measure, None);
         let style = self.nodes[owner].layout_style();
+        budget.owner_height = inputs.known_dimensions.height.or_else(|| {
+            style
+                .size()
+                .height
+                .maybe_resolve(inputs.parent_size.height, resolve_calc_value)
+        });
         let bottom = style
             .padding()
             .resolve_or_zero(inputs.parent_size.width, resolve_calc_value)
