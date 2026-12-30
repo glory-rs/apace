@@ -23,6 +23,8 @@ pub(super) struct Budget {
     remaining: usize,
     height: f32,
     last: Option<Target>,
+    #[cfg(feature = "floats")]
+    has_float: bool,
 }
 
 impl Budget {
@@ -43,6 +45,8 @@ impl Budget {
                 f32::INFINITY
             },
             last: None,
+            #[cfg(feature = "floats")]
+            has_float: false,
         })
     }
 }
@@ -132,6 +136,10 @@ impl LayoutPassState<'_> {
             // Floats may extend below the available height. Clip the
             // protruding part instead of discarding the entire float.
             if style.style.clone_float().is_floating() {
+                #[cfg(feature = "floats")]
+                {
+                    budget.has_float = true;
+                }
                 continue;
             }
             let independent = !style.is_block()
@@ -272,7 +280,24 @@ impl LayoutPassState<'_> {
             child = parent;
         }
         let previous = self.clamp_target.replace(target);
-        let mut output = compute_block_layout(self, node, measure, None);
+        // The retained prefix is laid out in a fresh formatting context,
+        // but its block end is determined by in-flow content. Treat it as
+        // a child of that context to keep a protruding float from extending
+        // the root's intrinsic height past the clamp boundary.
+        #[cfg(feature = "floats")]
+        let mut bfc = takia::BlockFormattingContext::new();
+        #[cfg(feature = "floats")]
+        let mut root = bfc.root_block_context();
+        #[cfg(feature = "floats")]
+        let mut prefix = {
+            root.set_width(full.size.width);
+            root.sub_context(0., [0., 0.])
+        };
+        #[cfg(feature = "floats")]
+        let context = budget.has_float.then_some(&mut prefix);
+        #[cfg(not(feature = "floats"))]
+        let context = None;
+        let mut output = compute_block_layout(self, node, measure, context);
         self.clamp_target = previous;
         for (parent, child, old, end) in restore {
             self.nodes[child].clear_layout_cache();

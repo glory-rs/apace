@@ -804,7 +804,24 @@ impl LayoutPassState<'_> {
         {
             let _span = self.profile_span(crate::profile::Phase::TextBreak);
             let mut breaker = inline_layout.layout.break_lines();
-            let initial_slot = block_ctx.find_content_slot(0.0, Clear::None, None);
+            // An over-wide float leaves no room even for the first
+            // character. Move to the next available band before asking
+            // Parley to break the line, so its block offset includes the
+            // clearance when a height-based clamp counts visible lines.
+            let line_slot = |ctx: &BlockContext<'_>, y| {
+                let mut slot = ctx.find_content_slot(y, Clear::None, None);
+                while slot.width <= 0.
+                    && let Some(segment) = slot.segment_id
+                {
+                    slot = ctx.find_content_slot(y, Clear::None, Some(segment));
+                    if slot.segment_id.is_none() {
+                        slot = ctx.find_content_slot(y, Clear::Both, None);
+                        break;
+                    }
+                }
+                slot
+            };
+            let initial_slot = line_slot(&block_ctx, 0.0);
             let mut has_active_floats = initial_slot.segment_id.is_some();
             inline_layout.has_float_exclusions = has_active_floats;
             let state = breaker.state_mut();
@@ -830,8 +847,7 @@ impl LayoutPassState<'_> {
                             // saved_state = state.clone();
 
                             let min_y = state.line_y() / scale as f64;
-                            let next_slot =
-                                block_ctx.find_content_slot(min_y as f32, Clear::None, None);
+                            let next_slot = line_slot(&block_ctx, min_y as f32);
                             has_active_floats = next_slot.segment_id.is_some();
 
                             state.set_line_max_advance(next_slot.width * scale);
@@ -889,8 +905,7 @@ impl LayoutPassState<'_> {
                         );
 
                         let min_y = state.line_y() / scale as f64; //.max(pos.y as f64);
-                        let next_slot =
-                            block_ctx.find_content_slot(min_y as f32, Clear::None, None);
+                        let next_slot = line_slot(&block_ctx, min_y as f32);
                         has_active_floats = next_slot.segment_id.is_some();
 
                         state.set_line_max_advance(next_slot.width * scale);
@@ -1011,6 +1026,17 @@ impl LayoutPassState<'_> {
                 .unwrap()
                 .metrics()
                 .line_height;
+        }
+
+        // Parley's aggregate height sums line heights and misses gaps
+        // introduced by set_line_y when a float leaves no space.
+        #[cfg(feature = "floats")]
+        if has_inline_content
+            && let Some(last) = count
+                .checked_sub(1)
+                .and_then(|i| inline_layout.layout.get(i))
+        {
+            height = height.max(last.metrics().block_max_coord);
         }
 
         let height_limit = node_size
