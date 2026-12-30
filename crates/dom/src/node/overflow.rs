@@ -337,12 +337,10 @@ impl TextLayout {
         use style::values::computed::{LineBreak, WordBreak};
 
         let rtl = self.paragraph_rtl(line.text_range().start);
-        // Keep the visual cut for interleaved bidi runs and atomic boxes.
-        if line.runs().any(|r| r.is_rtl() != rtl && r.advance() > 0.)
-            || (self.layout.inline_boxes().len() != 0
-                && line
-                    .items()
-                    .any(|i| matches!(i, PositionedLayoutItem::InlineBox(_))))
+        if self.layout.inline_boxes().len() != 0
+            && line
+                .items()
+                .any(|i| matches!(i, PositionedLayoutItem::InlineBox(_)))
         {
             return None;
         }
@@ -370,13 +368,24 @@ impl TextLayout {
                 cut.cluster_index += 1;
             }
         }
+        // A whole opposite-direction run can stay on the line. Only
+        // break where the retained visual runs form a logical prefix.
+        // A reordered group still needs the visual fallback below.
+        let mixed = runs.iter().any(|r| r.is_rtl() != rtl && r.advance() > 0.);
+        if mixed
+            && runs
+                .windows(2)
+                .any(|w| w[0].text_range().end > w[1].text_range().start)
+        {
+            return None;
+        }
         let mut best = TextCut {
             uses_root_metrics: true,
             ..cut
         };
         let mut best_hyphen = false;
         let mut trimmed = cut;
-        for cluster in runs.iter().flat_map(|r| r.clusters()) {
+        for (run, cluster) in runs.iter().flat_map(|r| r.clusters().map(move |c| (r, c))) {
             let range = cluster.text_range();
             let a = self.text_offset(range.start).checked_sub(from)?;
             let b = self.text_offset(range.end).checked_sub(from)?;
@@ -400,7 +409,10 @@ impl TextLayout {
             {
                 break;
             }
-            if b == text.len() || b == a {
+            if b == text.len()
+                || b == a
+                || (run.is_rtl() != rtl && range.end != run.text_range().end)
+            {
                 continue;
             }
             let node = tree.get(cluster.style().brush.id)?;
@@ -465,6 +477,9 @@ impl TextLayout {
                 best = candidate;
                 best_hyphen = hyphen;
             }
+        }
+        if mixed && best.uses_root_metrics {
+            return None;
         }
         Some((best, best_hyphen))
     }
