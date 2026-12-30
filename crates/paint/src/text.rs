@@ -621,6 +621,7 @@ pub(crate) fn stroke_text<'a>(
 
         // Treat the marker as the final run on this line so decoration
         // insets, dash phase and alpha are applied once per decorating box.
+        let mut baseline = line.metrics().baseline;
         let marker = overflow.and_then(|(cut, marker)| {
             let first = marker.layout.get(0)?;
             let x = if cut.rtl {
@@ -628,13 +629,17 @@ pub(crate) fn stroke_text<'a>(
             } else {
                 cut.edge
             };
-            let y = line.metrics().baseline - first.metrics().baseline;
+            if cut.uses_root_metrics {
+                baseline = line.metrics().block_min_coord + first.metrics().baseline;
+            }
+            let y = baseline - first.metrics().baseline;
             Some((first, x, y))
         });
         let mut cursor = 0;
+        let shift = baseline - line.metrics().baseline;
         let content = line
             .items()
-            .map(|item| (item, 0., 0., overflow.map(|(cut, _)| cut)));
+            .map(|item| (item, 0., shift, overflow.map(|(cut, _)| cut)));
         let tail = marker
             .into_iter()
             .flat_map(|(line, x, y)| line.items().map(move |item| (item, x, y, None)));
@@ -751,7 +756,7 @@ pub(crate) fn stroke_text<'a>(
             deco_boxes,
             win_ascent_ratios,
             inline_root_id,
-            line.metrics().baseline,
+            baseline,
         );
     }
 }

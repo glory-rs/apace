@@ -155,6 +155,10 @@ impl ElementCx<'_, '_> {
             let mut rect = Rect::new(rect.x0, rect.y0, rect.x1, rect.y1);
             if let Some(cut) = self.cuts.as_ref().and_then(|cuts| cuts.line(index)) {
                 let edge = f64::from(cut.edge);
+                if let Some(bounds) = text.replacement_line_bounds(index) {
+                    rect.y0 = f64::from(bounds.start);
+                    rect.y1 = f64::from(bounds.end);
+                }
                 if cut.rtl {
                     rect.x0 = rect.x0.max(edge);
                 } else {
@@ -192,11 +196,15 @@ impl ElementCx<'_, '_> {
                     }
                     let bounds = cut.marker_bounds();
                     let m = line.metrics();
+                    let vertical = text.replacement_line_bounds(index).unwrap_or_else(|| {
+                        m.block_min_coord.min(m.content_block_min_coord)
+                            ..m.block_max_coord.max(m.content_block_max_coord)
+                    });
                     highlight(Rect::new(
                         bounds.start.into(),
-                        m.block_min_coord.min(m.content_block_min_coord).into(),
+                        vertical.start.into(),
                         bounds.end.into(),
-                        m.block_max_coord.max(m.content_block_max_coord).into(),
+                        vertical.end.into(),
                     ));
                 }
             }
