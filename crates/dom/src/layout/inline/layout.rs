@@ -108,6 +108,15 @@ fn leading_inline_padding(
     use crate::layout::replaced::is_inline_box_element;
 
     let mut node = &nodes[root];
+    // An inside marker is inserted before the DOM children. A paragraph
+    // inset would shift the marker itself, not the span that follows it.
+    if node
+        .element_data()
+        .and_then(|el| el.list_item_data.as_deref())
+        .is_some_and(|item| matches!(item.position, crate::node::ListItemLayoutPosition::Inside))
+    {
+        return 0.;
+    }
     let mut start = 0.;
     while node.before().is_none() {
         let Some(&id) = node.children.first() else {
