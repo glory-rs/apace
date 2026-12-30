@@ -1514,7 +1514,7 @@ impl Node {
         use style::computed_values::pointer_events::T as PointerEvents;
         use style::computed_values::visibility::T as Visibility;
 
-        if self.layout_data().clamped_out {
+        if self.layout_data().clamped_out || self.float_clamp_edge().is_some_and(|edge| y >= edge) {
             return None;
         }
 

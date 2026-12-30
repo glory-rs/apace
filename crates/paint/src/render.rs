@@ -850,7 +850,22 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
 
         match &node.data {
             NodeData::Element(_) | NodeData::AnonymousBlock(_) => {
-                self.render_element(scene, sink, node_id, parent_style_transform, clip_rect)
+                // Clip in parent space so transforms on the float cannot
+                // rotate the clamp edge. Only the block-end side clips.
+                if let Some(edge) = node.float_clamp_edge() {
+                    let mut clip = parent_style_transform
+                        .inverse()
+                        .transform_rect_bbox(clip_rect);
+                    clip.y1 = clip.y1.min(f64::from(edge) * self.scale);
+                    if clip.y1 <= clip.y0 || !clip.is_finite() {
+                        return;
+                    }
+                    scene.push_clip_layer(Fill::NonZero, parent_style_transform, &clip);
+                    self.render_element(scene, sink, node_id, parent_style_transform, clip_rect);
+                    scene.pop_layer();
+                } else {
+                    self.render_element(scene, sink, node_id, parent_style_transform, clip_rect);
+                }
             }
             NodeData::Text(TextNodeData { .. }) => {
                 // Text nodes should never be rendered directly
