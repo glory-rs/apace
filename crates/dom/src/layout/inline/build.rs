@@ -64,6 +64,9 @@ pub(crate) fn build_inline_layout_into(
     inline_context_root_node_id: NodeId,
     profile: Option<&crate::profile::Profile>,
 ) {
+    // Rebuilding replaces all shaped runs and boxes. Never restore a
+    // previous plain paragraph over newly constructed inline content.
+    text_layout.first_line_style = None;
     // Get the inline context's root node's text styles
     let root_node = &nodes[inline_context_root_node_id];
     let root_node_style = root_node.primary_styles().or_else(|| {

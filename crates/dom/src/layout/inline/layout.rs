@@ -83,7 +83,7 @@ pub(in crate::layout) fn balance_lines(
     layout: &mut parley::Layout<crate::node::TextBrush>,
     width: f32,
     count: usize,
-) {
+) -> Option<f32> {
     if !(2..=6).contains(&count)
         || !width.is_finite()
         || width <= 0.
@@ -95,7 +95,7 @@ pub(in crate::layout) fn balance_lines(
                 || line.break_reason() == parley::BreakReason::Explicit
         })
     {
-        return;
+        return None;
     }
     let end = layout.get(count - 1).unwrap().text_range().end;
     let mut high = width;
@@ -128,10 +128,26 @@ pub(in crate::layout) fn balance_lines(
             low = mid;
         }
     }
+    break_balanced(layout, width, high, count, None);
+    Some(high)
+}
+
+fn break_balanced(
+    layout: &mut parley::Layout<crate::node::TextBrush>,
+    width: f32,
+    high: f32,
+    count: usize,
+    first_chars: Option<u32>,
+) {
     let mut breaker = layout.break_lines();
     breaker.state_mut().set_layout_max_advance(width);
     breaker.state_mut().set_line_max_advance(high);
     let mut index = 0;
+    if let Some(chars) = first_chars {
+        breaker.break_next_with_length(chars);
+        breaker.set_prior_line_width(width);
+        index = 1;
+    }
     while breaker.break_next().is_some() {
         breaker.set_prior_line_width(width);
         index += 1;
@@ -1175,7 +1191,32 @@ impl LayoutPassState<'_> {
                         .clamped_lines(node_id, &inline_layout.layout, count, height)
                 })
                 .unwrap_or(count);
-            balance_lines(&mut inline_layout.layout, width, visible);
+            let previous = inline_layout
+                .layout
+                .get(0)
+                .map(|line| line.text_range().end);
+            if let Some(measure) = balance_lines(&mut inline_layout.layout, width, visible)
+                && first_end > 0
+                && let Some(line) = inline_layout.layout.get(0)
+                && Some(line.text_range().end) != previous
+            {
+                // Balancing can move a word off the first line. Pin the
+                // chosen break while reshaping the suffix in its own style,
+                // so narrower glyphs cannot pull that word back.
+                let end = line.text_range().end;
+                let chars = inline_layout.text[..end].chars().count() as u32;
+                self.shape_first_line(node_id, &mut inline_layout, end);
+                inline_layout
+                    .layout
+                    .set_text_indent(resolved_text_indent * scale, indent_options);
+                break_balanced(
+                    &mut inline_layout.layout,
+                    width,
+                    measure,
+                    visible,
+                    Some(chars),
+                );
+            }
         }
         let (alignment, last_line_alignment) = self.nodes[node_id]
             .primary_styles()
