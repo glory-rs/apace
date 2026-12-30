@@ -19,6 +19,102 @@ use takia::{BlockItemStyle as _, Clear, Float, prelude::TakiaMaxContent};
 use crate::layout::{LayoutPassState, resolve_calc_value};
 use crate::stylo_to_parley;
 
+pub(in crate::layout) fn first_line_style(
+    doc: &crate::BaseDocument,
+    id: NodeId,
+) -> Option<style::servo_arc::Arc<style::properties::ComputedValues>> {
+    let nodes = &doc.nodes;
+    let root_node = &nodes[id];
+    // A block's first line can be supplied by its first in-flow block
+    // descendant. Nested styled runs need a separate first-line cascade.
+
+    let mut origin = root_node;
+    loop {
+        if let Some(first) = origin
+            .try_stylo_element_data()
+            .and_then(|s| s.get())
+            .and_then(|data| {
+                data.styles
+                    .pseudos
+                    .get(&style::selector_parser::PseudoElement::FirstLine)
+                    .cloned()
+            })
+        {
+            if origin.id == root_node.id {
+                return Some(first);
+            }
+            // Reuse the matched pseudo rules, not the ancestor's inherited
+            // values. Unspecified properties must come from the block that
+            // actually supplies the line (including its font and line height).
+            let parent = root_node.primary_styles()?;
+            let guard = doc.guard.read();
+            return Some(doc.stylist.compute_pseudo_element_style_with_inputs(
+                style::context::CascadeInputs::new_from_style(&first),
+                &style::selector_parser::PseudoElement::FirstLine,
+                &style::shared_lock::StylesheetGuards::same(&guard),
+                Some(&parent),
+                Some(origin),
+            ));
+        }
+        let Some(id) = origin.layout_parent.get() else {
+            break;
+        };
+        // Only in-flow block descendants can supply an ancestor's
+        // first line. Embedded inline boxes own independent paragraphs.
+        let parent = &nodes[id];
+        if parent.flags.is_inline_root()
+            || !origin.primary_styles().is_some_and(|s| {
+                s.clone_display().outside() == DisplayOutside::Block
+                    && !s.clone_float().is_floating()
+                    && !s.clone_position().is_absolutely_positioned()
+            })
+            || !parent.primary_styles().is_some_and(|s| {
+                matches!(
+                    s.clone_display().inside(),
+                    DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell
+                )
+            })
+        {
+            break;
+        }
+        if parent.layout_children.borrow().as_ref().and_then(|ids| {
+            ids.iter().copied().find(|&id| {
+                let sibling = &nodes[id];
+                !sibling.flags.is_top_layer()
+                    && !sibling.primary_styles().is_some_and(|s| {
+                        s.clone_position().is_absolutely_positioned()
+                            || s.clone_float().is_floating()
+                    })
+            })
+        }) != Some(origin.id)
+        {
+            break;
+        }
+        origin = parent;
+    }
+
+    None
+}
+
+// An embedded box or nested styled run must keep the full inline
+// layout. Direct text can still receive the first line's fill at paint.
+fn plain_first_line(nodes: &crate::NodeTree, id: NodeId) -> bool {
+    use crate::local_name;
+    let root_node = &nodes[id];
+    root_node
+        .element_data()
+        .is_some_and(|el| el.list_item_data.is_none())
+        && root_node.before().is_none()
+        && root_node.after().is_none()
+        && root_node.children.iter().all(|&id| {
+            nodes[id].is_text_node()
+                || nodes[id].data.kind() == crate::node::NodeKind::Comment
+                || nodes[id]
+                    .element_data()
+                    .is_some_and(|el| el.name.local == local_name!("br"))
+        })
+}
+
 /// Find the shortest measure that keeps the same text on the same
 /// number of lines. The final pass keeps the original width for alignment.
 /// Leave the normal breaker in charge of floats and forced breaks.
@@ -26,7 +122,7 @@ pub(in crate::layout) fn balance_lines(
     layout: &mut parley::Layout<crate::node::TextBrush>,
     width: f32,
     count: usize,
-) {
+) -> Option<f32> {
     if !(2..=6).contains(&count)
         || !width.is_finite()
         || width <= 0.
@@ -38,7 +134,7 @@ pub(in crate::layout) fn balance_lines(
                 || line.break_reason() == parley::BreakReason::Explicit
         })
     {
-        return;
+        return None;
     }
     let end = layout.get(count - 1).unwrap().text_range().end;
     let mut high = width;
@@ -71,10 +167,26 @@ pub(in crate::layout) fn balance_lines(
             low = mid;
         }
     }
+    break_with_measure(layout, width, high, count, None);
+    Some(high)
+}
+
+fn break_with_measure(
+    layout: &mut parley::Layout<crate::node::TextBrush>,
+    width: f32,
+    high: f32,
+    count: usize,
+    first_chars: Option<u32>,
+) {
     let mut breaker = layout.break_lines();
     breaker.state_mut().set_layout_max_advance(width);
     breaker.state_mut().set_line_max_advance(high);
     let mut index = 0;
+    if let Some(chars) = first_chars {
+        breaker.break_next_with_length(chars);
+        breaker.set_prior_line_width(width);
+        index = 1;
+    }
     while breaker.break_next().is_some() {
         breaker.set_prior_line_width(width);
         index += 1;
@@ -95,6 +207,7 @@ fn align_block_marker(
     alignment: parley::layout::Alignment,
     last: Option<parley::layout::Alignment>,
     marker_width: f32,
+    first_chars: Option<u32>,
 ) -> Option<f32> {
     use parley::layout::Alignment;
     if layout.is_rtl()
@@ -126,6 +239,11 @@ fn align_block_marker(
     breaker.state_mut().set_layout_max_advance(width);
     breaker.state_mut().set_line_max_advance(width);
     let mut i = 0;
+    if let Some(chars) = first_chars {
+        breaker.break_next_with_length(chars);
+        breaker.set_prior_line_width(if index == 0 { measure } else { width });
+        i = 1;
+    }
     while breaker.break_next().is_some() {
         if i == index {
             breaker.set_prior_line_width(measure);
@@ -257,6 +375,43 @@ fn inline_box_inputs(
 }
 
 impl LayoutPassState<'_> {
+    // Reuse the collapsed input: this path only handles plain paragraphs.
+    fn shape_first_line(
+        &mut self,
+        node_id: NodeId,
+        inline: &mut crate::node::TextLayout,
+        end: usize,
+    ) {
+        let Some(root) = self.doc.nodes[node_id].primary_styles() else {
+            return;
+        };
+        let mut root = stylo_to_parley::style(node_id, &root);
+        // The text has been collapsed already. Break-spaces still
+        // affects wrapping and the advance of trailing spaces.
+        if root.white_space_collapse != parley::WhiteSpaceCollapse::BreakSpaces {
+            root.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
+        }
+        let mut fonts = self.doc.font_ctx.lock().unwrap();
+        let mut builder =
+            self.doc
+                .layout_ctx
+                .tree_builder(&mut fonts, self.viewport.scale(), true, &root);
+        builder.set_base_direction(if inline.layout.is_rtl() {
+            parley::BaseDirection::Rtl
+        } else {
+            parley::BaseDirection::Ltr
+        });
+        if let Some(first) = &inline.first_line_style {
+            let mut first = stylo_to_parley::style(node_id, first);
+            first.white_space_collapse = root.white_space_collapse;
+            builder.push_style_span(first);
+            builder.push_text(&inline.text[..end]);
+            builder.pop_style_span();
+        }
+        builder.push_text(&inline.text[end..]);
+        builder.build_into(&mut inline.layout);
+    }
+
     pub(crate) fn compute_inline_layout(
         &mut self,
         node_id: NodeId,
@@ -717,6 +872,26 @@ impl LayoutPassState<'_> {
             }
         }
 
+        // Max-content measurement has no soft wraps. Shape up to the
+        // first forced break before the horizontal-only fast path, even
+        // if a previous layout pass ended the styled range earlier.
+        let had_first = inline_layout.first_line_style.is_some();
+        inline_layout.first_line_style = first_line_style(self.doc, node_id);
+        let can_reshape = (had_first || inline_layout.first_line_style.is_some())
+            && inline_layout.layout.inline_boxes().len() == 0
+            && plain_first_line(&self.doc.nodes, node_id);
+        let first_end = if can_reshape && inline_layout.first_line_style.is_some() {
+            inline_layout
+                .text
+                .find('\n')
+                .unwrap_or(inline_layout.text.len())
+        } else {
+            0
+        };
+        if first_end > 0 || (had_first && can_reshape) {
+            self.shape_first_line(node_id, &mut inline_layout, first_end);
+        }
+
         let text_indent = self.nodes[node_id]
             .primary_styles()
             .map(|s| s.slow_clone_text_indent())
@@ -914,10 +1089,66 @@ impl LayoutPassState<'_> {
             .layout
             .set_text_indent(resolved_text_indent * scale, indent_options);
 
+        #[cfg(feature = "floats")]
+        // An over-wide float leaves no room even for the first
+        // character. Move to the next available band before asking
+        // Parley to break the line, so its block offset includes the
+        // clearance when a height-based clamp counts visible lines.
+        let line_slot = |ctx: &BlockContext<'_>, y| {
+            let mut slot = ctx.find_content_slot(y, Clear::None, None);
+            while slot.width <= 0.
+                && let Some(segment) = slot.segment_id
+            {
+                slot = ctx.find_content_slot(y, Clear::None, Some(segment));
+                if slot.segment_id.is_none() {
+                    slot = ctx.find_content_slot(y, Clear::Both, None);
+                    break;
+                }
+            }
+            slot
+        };
+        #[cfg(feature = "floats")]
+        let initial_slot = line_slot(&block_ctx, 0.0);
+
+        let mut first_chars = None;
+        if first_end > 0 {
+            // Find the soft break with the same indent and float exclusion
+            // as the final breaker. Only the first line is needed here.
+            #[cfg(feature = "floats")]
+            let available = initial_slot.width * scale;
+            #[cfg(not(feature = "floats"))]
+            let available = width;
+            {
+                let mut probe = inline_layout.layout.break_lines();
+                probe.state_mut().set_layout_max_advance(width);
+                probe.state_mut().set_line_max_advance(available);
+                probe.break_next();
+                probe.finish();
+            }
+            if let Some(boundary) = inline_layout
+                .layout
+                .get(0)
+                .map(|line| line.text_range().end)
+                && boundary < first_end
+            {
+                // Preserve the chosen soft break. A narrower suffix
+                // must not move back onto the first line unstyled.
+                first_chars = Some(inline_layout.text[..boundary].chars().count() as u32);
+                self.shape_first_line(node_id, &mut inline_layout, boundary);
+                inline_layout
+                    .layout
+                    .set_text_indent(resolved_text_indent * scale, indent_options);
+            }
+        }
+
         #[cfg(not(feature = "floats"))]
         {
             let _span = self.profile_span(crate::profile::Phase::TextBreak);
-            inline_layout.layout.break_all_lines(Some(width));
+            if first_chars.is_some() {
+                break_with_measure(&mut inline_layout.layout, width, width, 1, first_chars);
+            } else {
+                inline_layout.layout.break_all_lines(Some(width));
+            }
         }
 
         // Out-of-flow candidates bubbled up from this container and its in-flow subtree.
@@ -931,24 +1162,6 @@ impl LayoutPassState<'_> {
         {
             let _span = self.profile_span(crate::profile::Phase::TextBreak);
             let mut breaker = inline_layout.layout.break_lines();
-            // An over-wide float leaves no room even for the first
-            // character. Move to the next available band before asking
-            // Parley to break the line, so its block offset includes the
-            // clearance when a height-based clamp counts visible lines.
-            let line_slot = |ctx: &BlockContext<'_>, y| {
-                let mut slot = ctx.find_content_slot(y, Clear::None, None);
-                while slot.width <= 0.
-                    && let Some(segment) = slot.segment_id
-                {
-                    slot = ctx.find_content_slot(y, Clear::None, Some(segment));
-                    if slot.segment_id.is_none() {
-                        slot = ctx.find_content_slot(y, Clear::Both, None);
-                        break;
-                    }
-                }
-                slot
-            };
-            let initial_slot = line_slot(&block_ctx, 0.0);
             let mut has_active_floats = initial_slot.segment_id.is_some();
             inline_layout.has_float_exclusions = has_active_floats;
             let state = breaker.state_mut();
@@ -956,6 +1169,21 @@ impl LayoutPassState<'_> {
             state.set_line_max_advance(initial_slot.width * scale);
             state.set_line_x(initial_slot.x * scale);
             state.set_line_y((initial_slot.y * scale) as f64);
+
+            if let Some(chars) = first_chars {
+                breaker.break_next_with_length(chars);
+                breaker.set_prior_line_width(initial_slot.width * scale);
+                let state = breaker.state_mut();
+                let next_slot = line_slot(&block_ctx, (state.line_y() / scale as f64) as f32);
+                has_active_floats = next_slot.segment_id.is_some();
+                state.set_line_max_advance(if has_active_floats {
+                    next_slot.width * scale
+                } else {
+                    width
+                });
+                state.set_line_x(next_slot.x * scale);
+                state.set_line_y((next_slot.y * scale) as f64);
+            }
 
             let place_float =
                 |ctx: &mut BlockContext<'_>, id, layout: &mut takia::Layout, y, side, clear| {
@@ -1103,7 +1331,32 @@ impl LayoutPassState<'_> {
                         .clamped_lines(node_id, &inline_layout.layout, count, height)
                 })
                 .unwrap_or(count);
-            balance_lines(&mut inline_layout.layout, width, visible);
+            let previous = inline_layout
+                .layout
+                .get(0)
+                .map(|line| line.text_range().end);
+            if let Some(measure) = balance_lines(&mut inline_layout.layout, width, visible)
+                && first_end > 0
+                && let Some(line) = inline_layout.layout.get(0)
+                && Some(line.text_range().end) != previous
+            {
+                // Balancing can move a word off the first line. Pin the
+                // chosen break while reshaping the suffix in its own style,
+                // so narrower glyphs cannot pull that word back.
+                let end = line.text_range().end;
+                let chars = inline_layout.text[..end].chars().count() as u32;
+                self.shape_first_line(node_id, &mut inline_layout, end);
+                inline_layout
+                    .layout
+                    .set_text_indent(resolved_text_indent * scale, indent_options);
+                break_with_measure(
+                    &mut inline_layout.layout,
+                    width,
+                    measure,
+                    visible,
+                    Some(chars),
+                );
+            }
         }
         let (alignment, last_line_alignment) = self.nodes[node_id]
             .primary_styles()
@@ -1221,6 +1474,7 @@ impl LayoutPassState<'_> {
                         alignment,
                         last_line_alignment,
                         marker.layout.full_width(),
+                        first_chars,
                     )
                 } else {
                     None

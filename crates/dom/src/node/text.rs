@@ -35,6 +35,8 @@ pub struct OverflowMarker {
 
 #[derive(Clone, Default)]
 pub struct TextLayout {
+    /// First formatted line style for a plain paragraph.
+    pub first_line_style: Option<style::servo_arc::Arc<style::properties::ComputedValues>>,
     pub overflow_marker: Option<Box<OverflowMarker>>,
     /// Number of retained lines when the block actually suppressed content.
     /// Keep Parley's full layout for intrinsic measurement and source offsets.
