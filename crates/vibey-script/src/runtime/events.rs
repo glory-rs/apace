@@ -427,6 +427,39 @@ impl ScriptRuntime {
         any_called
     }
 
+    // The HTML parser attaches srcdoc documents synchronously. Deliver their
+    // load events after parser scripts have installed listeners, before the
+    // parent window loads. Fetched frames have a separate loading lifecycle.
+    pub(crate) fn dispatch_initial_srcdoc_loads(&mut self) {
+        let frames = self.ctx.doc.borrow().sub_document_node_ids();
+        for id in frames {
+            // An earlier callback may have removed or navigated this frame.
+            let attached = self
+                .ctx
+                .doc
+                .borrow()
+                .get_node(id)
+                .filter(|node| node.flags.is_in_document())
+                .and_then(|node| node.element_data())
+                .is_some_and(|el| {
+                    el.name.local == apace_dom::local_name!("iframe")
+                        && el.attr(apace_dom::local_name!("srcdoc")).is_some()
+                        && el.sub_doc_data().is_some()
+                });
+            if attached
+                && self.dispatch_event_inner(
+                    &[id],
+                    "load",
+                    false,
+                    |ctx, target, context| create_event(ctx, "load", false, false, target, context),
+                    &mut EventState::default(),
+                )
+            {
+                self.run_jobs("event microtasks");
+            }
+        }
+    }
+
     /// Dispatch a simple event (e.g. `DOMContentLoaded`) targeting the document node
     pub fn dispatch_document_event(&mut self, name: &str) -> bool {
         let root_id = self.ctx.doc.borrow().root_node().id;
