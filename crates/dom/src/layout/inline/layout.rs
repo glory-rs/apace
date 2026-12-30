@@ -1037,13 +1037,16 @@ impl LayoutPassState<'_> {
 
         let block_ellipsis = clamp.and_then(|n| {
             let index = n.checked_sub(1)?;
-            let marker = self.doc.block_ellipsis(
+            let mut marker = self.doc.block_ellipsis(
                 target.map_or(node_id, |t| t.owner),
                 node_id,
                 &inline_layout.layout,
                 width,
             )?;
             let cut = inline_layout.fit_block_marker(&self.doc.nodes, index, &marker)?;
+            if inputs.run_mode == RunMode::PerformLayout {
+                marker.inline_end = self.doc.block_marker_overflow(&marker, cut);
+            }
             Some(Box::new((*marker, cut)))
         });
 

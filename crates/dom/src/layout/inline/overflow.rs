@@ -183,6 +183,35 @@ impl BaseDocument {
         self.shape_marker(id, layout.is_rtl(), width, text, &styles, true)
     }
 
+    // Fit the block marker at its original width before applying text-overflow.
+    // The inline cut must not bring back a word displaced by the block marker.
+    pub(super) fn block_marker_overflow(
+        &mut self,
+        marker: &OverflowMarker,
+        cut: crate::node::TextCut,
+    ) -> Option<Box<(crate::node::TextCut, OverflowMarker)>> {
+        let width = cut.marker_width;
+        let excess = marker.layout.full_width() - width;
+        if width <= 0. || excess <= 0.5 {
+            return None;
+        }
+        let node = &self.nodes[marker.owner];
+        let id = if node.is_anonymous() {
+            node.parent?
+        } else {
+            marker.owner
+        };
+        let styles = self.nodes[id].primary_styles()?.clone();
+        if styles.get_box().overflow_x == Overflow::Visible {
+            return None;
+        }
+        let text = Self::marker_text(&styles, cut.rtl)?;
+        let inline = self.shape_marker(id, cut.rtl, width, text, &styles, false)?;
+        let scroll = if cut.rtl { excess } else { 0. };
+        let inner = inline.view(cut.rtl, scroll).cut(&marker.layout.get(0)?)?;
+        Some(Box::new((inner, *inline)))
+    }
+
     fn shape_marker(
         &mut self,
         owner: NodeId,
@@ -227,6 +256,7 @@ impl BaseDocument {
             owner,
             width,
             layout: marker,
+            inline_end: None,
         }))
     }
 }

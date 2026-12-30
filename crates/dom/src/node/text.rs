@@ -28,6 +28,9 @@ pub struct OverflowMarker {
     pub owner: NodeId,
     pub width: f32,
     pub layout: parley::Layout<TextBrush>,
+    /// A long block ellipsis can itself be subject to text-overflow.
+    /// This second cut refers only to the marker's glyphs.
+    pub inline_end: Option<Box<(super::TextCut, OverflowMarker)>>,
 }
 
 #[derive(Clone, Default)]
