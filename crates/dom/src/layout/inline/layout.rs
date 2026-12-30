@@ -23,7 +23,6 @@ fn first_line_style(
     nodes: &crate::NodeTree,
     id: NodeId,
 ) -> Option<style::servo_arc::Arc<style::properties::ComputedValues>> {
-    use crate::local_name;
     let root_node = &nodes[id];
     // A block's first line can be supplied by its first in-flow block
     // descendant. Nested styled runs need a separate first-line cascade.
@@ -40,26 +39,29 @@ fn first_line_style(
                     .cloned()
             })
         {
-            if root_node
-                .element_data()
-                .is_some_and(|el| el.list_item_data.is_none())
-                && root_node.before().is_none()
-                && root_node.after().is_none()
-                && root_node.children.iter().all(|&id| {
-                    nodes[id].is_text_node()
-                        || nodes[id]
-                            .element_data()
-                            .is_some_and(|el| el.name.local == local_name!("br"))
-                })
-            {
-                return Some(first);
-            }
-            break;
+            return Some(first);
         }
         let Some(id) = origin.layout_parent.get() else {
             break;
         };
+        // Only in-flow block descendants can supply an ancestor's
+        // first line. Embedded inline boxes own independent paragraphs.
         let parent = &nodes[id];
+        if parent.flags.is_inline_root()
+            || !origin.primary_styles().is_some_and(|s| {
+                s.clone_display().outside() == DisplayOutside::Block
+                    && !s.clone_float().is_floating()
+                    && !s.clone_position().is_absolutely_positioned()
+            })
+            || !parent.primary_styles().is_some_and(|s| {
+                matches!(
+                    s.clone_display().inside(),
+                    DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell
+                )
+            })
+        {
+            break;
+        }
         if parent
             .layout_children
             .borrow()
@@ -74,6 +76,24 @@ fn first_line_style(
     }
 
     None
+}
+
+// An embedded box or nested styled run must keep the full inline
+// layout. Direct text can still receive the first line's fill at paint.
+fn plain_first_line(nodes: &crate::NodeTree, id: NodeId) -> bool {
+    use crate::local_name;
+    let root_node = &nodes[id];
+    root_node
+        .element_data()
+        .is_some_and(|el| el.list_item_data.is_none())
+        && root_node.before().is_none()
+        && root_node.after().is_none()
+        && root_node.children.iter().all(|&id| {
+            nodes[id].is_text_node()
+                || nodes[id]
+                    .element_data()
+                    .is_some_and(|el| el.name.local == local_name!("br"))
+        })
 }
 
 /// Find the shortest measure that keeps the same text on the same
@@ -128,11 +148,11 @@ pub(in crate::layout) fn balance_lines(
             low = mid;
         }
     }
-    break_balanced(layout, width, high, count, None);
+    break_with_measure(layout, width, high, count, None);
     Some(high)
 }
 
-fn break_balanced(
+fn break_with_measure(
     layout: &mut parley::Layout<crate::node::TextBrush>,
     width: f32,
     high: f32,
@@ -168,6 +188,7 @@ fn align_block_marker(
     alignment: parley::layout::Alignment,
     last: Option<parley::layout::Alignment>,
     marker_width: f32,
+    first_chars: Option<u32>,
 ) -> Option<f32> {
     use parley::layout::Alignment;
     if layout.is_rtl()
@@ -199,6 +220,11 @@ fn align_block_marker(
     breaker.state_mut().set_layout_max_advance(width);
     breaker.state_mut().set_line_max_advance(width);
     let mut i = 0;
+    if let Some(chars) = first_chars {
+        breaker.break_next_with_length(chars);
+        breaker.set_prior_line_width(if index == 0 { measure } else { width });
+        i = 1;
+    }
     while breaker.break_next().is_some() {
         if i == index {
             breaker.set_prior_line_width(measure);
@@ -289,7 +315,11 @@ impl LayoutPassState<'_> {
             return;
         };
         let mut root = stylo_to_parley::style(node_id, &root);
-        root.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
+        // The text has been collapsed already. Break-spaces still
+        // affects wrapping and the advance of trailing spaces.
+        if root.white_space_collapse != parley::WhiteSpaceCollapse::BreakSpaces {
+            root.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
+        }
         let mut fonts = self.doc.font_ctx.lock().unwrap();
         let mut builder =
             self.doc
@@ -302,7 +332,7 @@ impl LayoutPassState<'_> {
         });
         if let Some(first) = &inline.first_line_style {
             let mut first = stylo_to_parley::style(node_id, first);
-            first.white_space_collapse = parley::WhiteSpaceCollapse::Preserve;
+            first.white_space_collapse = root.white_space_collapse;
             builder.push_style_span(first);
             builder.push_text(&inline.text[..end]);
             builder.pop_style_span();
@@ -775,7 +805,10 @@ impl LayoutPassState<'_> {
         // if a previous layout pass ended the styled range earlier.
         let had_first = inline_layout.first_line_style.is_some();
         inline_layout.first_line_style = first_line_style(&self.doc.nodes, node_id);
-        let first_end = if inline_layout.first_line_style.is_some() {
+        let can_reshape = (had_first || inline_layout.first_line_style.is_some())
+            && inline_layout.layout.inline_boxes().len() == 0
+            && plain_first_line(&self.doc.nodes, node_id);
+        let first_end = if can_reshape && inline_layout.first_line_style.is_some() {
             inline_layout
                 .text
                 .find('\n')
@@ -783,7 +816,7 @@ impl LayoutPassState<'_> {
         } else {
             0
         };
-        if first_end > 0 || had_first {
+        if first_end > 0 || (had_first && can_reshape) {
             self.shape_first_line(node_id, &mut inline_layout, first_end);
         }
 
@@ -993,6 +1026,7 @@ impl LayoutPassState<'_> {
         #[cfg(feature = "floats")]
         let initial_slot = line_slot(&block_ctx, 0.0);
 
+        let mut first_chars = None;
         if first_end > 0 {
             // Find the soft break with the same indent and float exclusion
             // as the final breaker. Only the first line is needed here.
@@ -1013,6 +1047,9 @@ impl LayoutPassState<'_> {
                 .map(|line| line.text_range().end)
                 && boundary < first_end
             {
+                // Preserve the chosen soft break. A narrower suffix
+                // must not move back onto the first line unstyled.
+                first_chars = Some(inline_layout.text[..boundary].chars().count() as u32);
                 self.shape_first_line(node_id, &mut inline_layout, boundary);
                 inline_layout
                     .layout
@@ -1023,7 +1060,11 @@ impl LayoutPassState<'_> {
         #[cfg(not(feature = "floats"))]
         {
             let _span = self.profile_span(crate::profile::Phase::TextBreak);
-            inline_layout.layout.break_all_lines(Some(width));
+            if first_chars.is_some() {
+                break_with_measure(&mut inline_layout.layout, width, width, 1, first_chars);
+            } else {
+                inline_layout.layout.break_all_lines(Some(width));
+            }
         }
 
         // Out-of-flow candidates bubbled up from this container and its in-flow subtree.
@@ -1044,6 +1085,21 @@ impl LayoutPassState<'_> {
             state.set_line_max_advance(initial_slot.width * scale);
             state.set_line_x(initial_slot.x * scale);
             state.set_line_y((initial_slot.y * scale) as f64);
+
+            if let Some(chars) = first_chars {
+                breaker.break_next_with_length(chars);
+                breaker.set_prior_line_width(initial_slot.width * scale);
+                let state = breaker.state_mut();
+                let next_slot = line_slot(&block_ctx, (state.line_y() / scale as f64) as f32);
+                has_active_floats = next_slot.segment_id.is_some();
+                state.set_line_max_advance(if has_active_floats {
+                    next_slot.width * scale
+                } else {
+                    width
+                });
+                state.set_line_x(next_slot.x * scale);
+                state.set_line_y((next_slot.y * scale) as f64);
+            }
 
             let place_float =
                 |ctx: &mut BlockContext<'_>, id, layout: &mut takia::Layout, y, side, clear| {
@@ -1209,7 +1265,7 @@ impl LayoutPassState<'_> {
                 inline_layout
                     .layout
                     .set_text_indent(resolved_text_indent * scale, indent_options);
-                break_balanced(
+                break_with_measure(
                     &mut inline_layout.layout,
                     width,
                     measure,
@@ -1334,6 +1390,7 @@ impl LayoutPassState<'_> {
                         alignment,
                         last_line_alignment,
                         marker.layout.full_width(),
+                        first_chars,
                     )
                 } else {
                     None

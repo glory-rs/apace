@@ -738,7 +738,7 @@ pub(crate) fn stroke_text<'a>(
                     continue;
                 }
                 let fill_color = brush_override
-                    .or(first_color)
+                    .or(first_color.filter(|_| style.brush.id == inline_root_id))
                     .unwrap_or_else(|| stack.last().map(|e| e.fill_color).unwrap_or(Color::BLACK));
 
                 let run_transform = transform.pre_translate((f64::from(dx), f64::from(dy)).into());
