@@ -100,9 +100,9 @@ const attributeData = new WeakMap();
         const existing = find(this, ns, local);
         write.call(this, ns, existing ? existing[1] || null : prefix, local, value);
     };
-    function detach(el, attr) {
+    function detach(el, attr, value = attr.value) {
         const data = attributeData.get(attr);
-        data.value = attr.value;
+        data.value = value;
         data.doc = el.ownerDocument;
         data.owner = null;
         byElement.get(el).delete(key(data.ns, data.name));
@@ -128,8 +128,29 @@ const attributeData = new WeakMap();
         detach(el, attr);
         write.call(el, attr.namespaceURI || "", attr.prefix, attr.localName, null);
     }
+    proto.removeAttributeNode = function (attr) {
+        const data = attributeData.get(attr);
+        if (!data) throw new TypeError("Expected an Attr");
+        if (data.owner !== this) throw new DOMException("Attribute not found", "NotFoundError");
+        remove(this, attr);
+        return attr;
+    };
     proto.removeAttribute = function (name) { remove(this, this.getAttributeNode(name)); };
     proto.removeAttributeNS = function (ns, name) { remove(this, this.getAttributeNodeNS(ns, name)); };
+
+    // Native boolean setters can remove attributes without calling removeAttribute.
+    // Snapshot only cached wrappers. A stylesheet's disabled property can change
+    // without removing an attribute, so verify the removal after the setter.
+    for (const name of ["disabled", "hidden", "autofocus"]) {
+        const desc = Object.getOwnPropertyDescriptor(proto, name);
+        Object.defineProperty(proto, name, {...desc, set(value) {
+            const attr = !value && byElement.get(this)?.get(key("", name));
+            const previous = attr && attr.value;
+            desc.set.call(this, value);
+            if (attr && !find(this, "", name)) detach(this, attr, previous);
+        }});
+    }
+
     Object.defineProperty(proto, "attributes", {
         configurable: true,
         get() {

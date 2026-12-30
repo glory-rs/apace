@@ -397,3 +397,50 @@ fn parsed_subtrees_keep_their_last_owner_after_detachment() {
         ]
     );
 }
+
+#[test]
+fn adopting_an_attached_attr_unlinks_the_original_element() {
+    assert_eq!(
+        select(
+            "<div id='original'></div>",
+            r#"
+        const el = document.getElementById("original");
+        const d = new Document();
+        const attr = el.getAttributeNode("id");
+        const r = document.createRange();
+        r.selectNodeContents(attr);
+        __apace_send_message(String(d.adoptNode(attr) === attr && attr.ownerDocument === d));
+        __apace_send_message(String(!el.hasAttribute("id") && attr.ownerElement === null));
+        __apace_send_message(String(r.startContainer === attr && attr.value === "original"));
+        el.id = "new";
+        attr.value = "elsewhere";
+        __apace_send_message(String(el.id === "new" && el.getAttributeNode("id") !== attr));
+    "#
+        ),
+        ["true", "true", "true", "true"]
+    );
+}
+
+#[test]
+fn reflected_removal_detaches_the_existing_attr_and_preserves_its_value() {
+    assert_eq!(
+        select(
+            "<input id='input'>",
+            r#"
+        const el = document.getElementById("input");
+        for (const name of ["disabled", "hidden", "autofocus"]) {
+            el.setAttribute(name, "initial");
+            const attr = el.getAttributeNode(name);
+            el.setAttribute(name, "latest");
+            el[name] = false;
+            const detached = attr.ownerElement === null && attr.value === "latest";
+            attr.value = "detached";
+            const absent = !el.hasAttribute(name) && !el[name];
+            el[name] = true;
+            __apace_send_message(String(detached && absent && el.getAttributeNode(name) !== attr));
+        }
+    "#
+        ),
+        ["true", "true", "true"]
+    );
+}

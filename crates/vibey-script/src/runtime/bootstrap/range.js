@@ -496,6 +496,7 @@
         if (checkNode(node).nodeType === 9) fail("NotSupportedError");
         const attr = attributeData.get(node);
         if (attr) {
+            attr.owner?.removeAttributeNode(node);
             attr.doc = this;
             return node;
         }
