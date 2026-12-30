@@ -96,6 +96,49 @@ fn subtract_margins(mut child_inputs: LayoutInput, margin: takia::Rect<f32>) -> 
     child_inputs
 }
 
+// A leading inline's start padding occupies space before the first glyph.
+// Use Parley's first-line inset so intrinsic sizes, line breaks, hit testing
+// and scrollable overflow all see the same advance without inserting text.
+fn leading_inline_padding(
+    nodes: &crate::NodeTree,
+    root: NodeId,
+    direction: Direction,
+    width: f32,
+) -> f32 {
+    use crate::layout::replaced::is_inline_box_element;
+
+    let mut node = &nodes[root];
+    let mut start = 0.;
+    while node.before().is_none() {
+        let Some(&id) = node.children.first() else {
+            break;
+        };
+        node = &nodes[id];
+        let Some(el) = node.element_data() else { break };
+        let Some(style) = node.primary_styles() else {
+            break;
+        };
+        let display = style.clone_display();
+        if display.outside() != DisplayOutside::Inline
+            || display.inside() != DisplayInside::Flow
+            || is_inline_box_element(&el.name.local)
+            || node.children.is_empty()
+        {
+            break;
+        }
+        let inline = node.layout_style();
+        let rtl = inline.direction().is_rtl();
+        if rtl != direction.is_rtl() {
+            break;
+        }
+        let padding = inline
+            .padding()
+            .resolve_or_zero(Some(width), resolve_calc_value);
+        start += if rtl { padding.right } else { padding.left };
+    }
+    start
+}
+
 /// Layout inputs for an atomic inline box, with any sizing keyword on its `width` style
 /// (`min-content`, `max-content`, `fit-content`, `fit-content(...)`, `stretch`) resolved
 /// into the available space or known width the box is measured with.
@@ -443,6 +486,7 @@ impl LayoutPassState<'_> {
             }
         };
 
+        let container_direction = style.direction();
         let suppresses_baseline = style.contain().suppresses_baseline();
         let overflow = style.overflow();
         let is_scroll_container =
@@ -610,9 +654,19 @@ impl LayoutPassState<'_> {
             each_line: text_indent.each_line,
             hanging: text_indent.hanging,
         };
+        // Hanging and each-line indents have a different repetition pattern.
+        let leading_padding = |nodes: &crate::NodeTree, width| {
+            if indent_options.hanging || indent_options.each_line {
+                0.
+            } else {
+                leading_inline_padding(nodes, node_id, container_direction, width)
+            }
+        };
         // Percentage indents do not contribute to intrinsic widths.
         inline_layout.layout.set_text_indent(
-            text_indent.length.resolve(CSSPixelLength::new(0.0)).px() * scale,
+            (text_indent.length.resolve(CSSPixelLength::new(0.0)).px()
+                + leading_padding(&self.doc.nodes, 0.))
+                * scale,
             indent_options,
         );
 
@@ -783,6 +837,8 @@ impl LayoutPassState<'_> {
             .length
             .resolve(CSSPixelLength::new((width / scale).max(0.0)))
             .px();
+        let resolved_text_indent =
+            resolved_text_indent + leading_padding(&self.doc.nodes, (width / scale).max(0.0));
         inline_layout
             .layout
             .set_text_indent(resolved_text_indent * scale, indent_options);
@@ -1115,8 +1171,6 @@ impl LayoutPassState<'_> {
             ),
         }
         .maybe_max(container_pb.sum_axes().map(Some));
-
-        let container_direction = self.nodes[node_id].layout_style().direction();
 
         // `align-content` aligns the line boxes (as a single unit) within the content box in
         // the block axis. Floats are positioned relative to the formatting context and are not
