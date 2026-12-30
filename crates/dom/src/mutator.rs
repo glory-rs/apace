@@ -32,6 +32,7 @@ fn layout_attribute(tag: &LocalName, attr: &LocalName) -> bool {
     match *attr {
         local_name!("start") | local_name!("reversed") => *tag == local_name!("ol"),
         local_name!("rows") | local_name!("cols") => *tag == local_name!("textarea"),
+        local_name!("size") => *tag == local_name!("input"),
         local_name!("srcdoc") => *tag == local_name!("iframe"),
         local_name!("type")
         | local_name!("value")
@@ -2921,6 +2922,7 @@ mod test {
             ("ol", "reversed"),
             ("textarea", "rows"),
             ("textarea", "cols"),
+            ("input", "size"),
             ("iframe", "srcdoc"),
         ] {
             assert!(super::layout_attribute(&tag.into(), &attribute.into()));

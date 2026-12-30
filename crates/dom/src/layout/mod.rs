@@ -236,7 +236,7 @@ impl LayoutPassState<'_> {
         block_ctx: Option<&mut BlockContext<'_>>,
     ) -> takia::tree::LayoutOutput {
         let orthogonal_percent_basis = self.orthogonal_percent_basis_of(dom_node_id(node_id));
-        let node = &mut self.nodes[dom_node_id(node_id)];
+        let node = &mut self.doc.nodes[dom_node_id(node_id)];
 
         let font_styles = node.primary_styles().map(|style| {
             use style::values::computed::font::LineHeight;
@@ -396,16 +396,30 @@ impl LayoutPassState<'_> {
                             );
                         }
                         None | Some("text" | "password" | "email" | "tel" | "url" | "search") => {
+                            let columns = element_data
+                                .attr(local_name!("size"))
+                                .and_then(|v| {
+                                    style::servo::attr::parse_unsigned_integer(v.chars()).ok()
+                                })
+                                .filter(|&n| n > 0)
+                                .unwrap_or(20);
+                            let intrinsic = || {
+                                node.primary_styles()
+                                    .and_then(|style| {
+                                        crate::font_metrics::text_input_width(
+                                            &mut self.doc.font_ctx.lock().unwrap(),
+                                            style.get_font(),
+                                            columns,
+                                        )
+                                    })
+                                    .unwrap_or(300.)
+                            };
                             let output = compute_leaf_layout(
                                 inputs,
                                 &node.layout_style(),
                                 resolve_calc_value,
-                                |_known_size, _available_space| takia::Size {
-                                    width: match inputs.available_space.width {
-                                        AvailableSpace::Definite(limit) => limit.min(300.0),
-                                        AvailableSpace::MinContent => 0.0,
-                                        AvailableSpace::MaxContent => 300.0,
-                                    },
+                                |known_size, _available_space| takia::Size {
+                                    width: known_size.width.unwrap_or_else(intrinsic),
                                     height: resolved_line_height.unwrap_or(16.0),
                                 },
                             );
