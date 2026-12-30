@@ -337,6 +337,23 @@ impl DocumentMutator<'_> {
         {
             self.doc.retire_top_layer(node_id);
         }
+        self.set_attribute_inner(node_id, name, value);
+    }
+
+    // The HTML attribute has already changed when beforetoggle runs, but
+    // :popover-open must stay true until the listener returns. The script
+    // caller finishes the close after releasing its mutable document borrow.
+    pub fn write_script_popover_attribute(&mut self, node_id: NodeId, value: Option<&str>) -> bool {
+        let name = QualName::new(None, markup5ever::ns!(), crate::LocalName::from("popover"));
+        match value {
+            Some(value) => self.set_attribute_inner(node_id, name, value),
+            None => self.clear_attribute_inner(node_id, name),
+        }
+        self.doc.nodes[node_id].flags.is_manual_popover()
+            && !value.is_some_and(crate::top_layer::is_manual_popover_value)
+    }
+
+    fn set_attribute_inner(&mut self, node_id: NodeId, name: QualName, value: &str) {
         // Inline declarations still invalidate selectors and inherited styles,
         // but their layout damage comes from the computed-style difference.
         // A top/height edit must not reconstruct all descendant text contexts.
@@ -528,6 +545,10 @@ impl DocumentMutator<'_> {
         {
             self.doc.retire_top_layer(node_id);
         }
+        self.clear_attribute_inner(node_id, name);
+    }
+
+    fn clear_attribute_inner(&mut self, node_id: NodeId, name: QualName) {
         // A class or inline style mutation only changes selector inputs.
         // Keep the existing boxes until Stylo classifies the actual change.
         let rounded = self.doc.nodes.rounded_root;

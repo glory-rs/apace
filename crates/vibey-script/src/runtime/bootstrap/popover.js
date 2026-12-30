@@ -1,5 +1,5 @@
 // Manual popovers do not run the auto/hint dismissal algorithms.
-let popoverAttributeChange;
+let closeChangedPopover;
 (() => {
     if (!globalThis.HTMLElement) return;
     const proto = HTMLElement.prototype;
@@ -26,7 +26,7 @@ let popoverAttributeChange;
         changing.add(el);
         try { canceled = send.call(el, true, wasOpen, open); } finally { changing.delete(el); }
         if (canceled) return state.call(el);
-        if (!el.isConnected || el.popover !== "manual" || state.call(el) !== wasOpen) {
+        if (!el.isConnected || (open && el.popover !== "manual") || state.call(el) !== wasOpen) {
             return state.call(el);
         }
         state.call(el, open);
@@ -45,26 +45,18 @@ let popoverAttributeChange;
         }, 0);
     }
 
-    // The document retires the top layer during the attribute mutation.
-    // Dispatch outside its mutable borrow so listeners can read the new
-    // attribute and reenter the DOM. Reuse the API's pending toggle task.
-    popoverAttributeChange = (el, mutate) => {
-        const wasOpen = state.call(el);
-        mutate();
-        if (!wasOpen || state.call(el)) return;
-        if (!changing.has(el)) {
-            changing.add(el);
-            try { send.call(el, true, true, false); } finally { changing.delete(el); }
+    // Mutating an open popover's mode hides it after the attribute
+    // change, with the same event ordering as hidePopover().
+    closeChangedPopover = el => {
+        if (changing.has(el)) return;
+        changing.add(el);
+        try {
+            send.call(el, true, true, false);
+        } finally {
+            changing.delete(el);
+            if (state.call(el)) state.call(el, false);
+            queueToggle(el, true);
         }
-        queueToggle(el, true);
-    };
-
-    const set = Element.prototype.setAttribute;
-    Element.prototype.setAttribute = function (name, value) {
-        name = String(name);
-        if (name.toLowerCase() !== "popover") return set.call(this, name, value);
-        value = String(value);
-        popoverAttributeChange(this, () => set.call(this, name, value));
     };
 
     Object.defineProperties(proto, {
