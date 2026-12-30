@@ -386,6 +386,7 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
             || old_box.float != new_box.float
             || old_box.position != new_box.position
             || old_box.contain != new_box.contain
+            || old_box.line_clamp != new_box.line_clamp
             || old.clone_visibility() != new.clone_visibility()
         {
             return true;

@@ -57,6 +57,21 @@ impl TextLayout {
         Default::default()
     }
 
+    pub(crate) fn content_lines(&self) -> usize {
+        let count = self.layout.len();
+        if count >= 2
+            && let (Some(prev), Some(last)) =
+                (self.layout.get(count - 2), self.layout.get(count - 1))
+            && prev.break_reason() == parley::BreakReason::Explicit
+            && last.text_range().is_empty()
+            && last.items().next().is_none()
+        {
+            count - 1
+        } else {
+            count
+        }
+    }
+
     pub fn visible_lines(&self) -> usize {
         self.clamped_lines.unwrap_or_else(|| self.layout.len())
     }

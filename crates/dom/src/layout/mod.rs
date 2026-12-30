@@ -26,6 +26,7 @@ use crate::document::BaseDocument;
 use crate::node::{ComputedStyleRef, ImageData, Node, NodeData, SpecialElementData};
 use crate::{dom_node_id, takia_node_id};
 
+mod clamp;
 pub(crate) mod construct;
 pub(crate) mod damage;
 pub(crate) mod inline;
@@ -91,6 +92,7 @@ pub(crate) fn resolve_calc_value(calc_ptr: *const (), parent_size: f32) -> f32 {
 /// paginated layout — and delegates everything else to Apace).
 pub struct LayoutPassState<'doc> {
     doc: &'doc mut BaseDocument,
+    clamp_target: Option<clamp::Target>,
     /// The writing mode of the box whose layout algorithm is currently running (see
     /// `layout::writing_mode`). Child styles read during that algorithm are expressed in its axes.
     #[cfg(feature = "writing-mode")]
@@ -134,6 +136,7 @@ impl<'doc> LayoutPassState<'doc> {
         #[cfg(feature = "writing-mode")]
         let root_id = doc.try_root_element().map(|root| root.id);
         Self {
+            clamp_target: None,
             #[cfg(feature = "writing-mode")]
             root_wm: root_id.map_or(apace_stylo_takia::WritingMode::empty(), |id| {
                 doc.root_layout_wm(id)
@@ -632,6 +635,11 @@ impl LayoutPassState<'_> {
 
                 // The default CSS file will set
                 match node.takia_display() {
+                    Display::Block | Display::FlowRoot
+                        if let Some(budget) = clamp::Budget::new(node) =>
+                    {
+                        self.layout_clamped_blocks(node_id, inputs, budget)
+                    }
                     Display::Block => compute_block_layout(self, node_id, inputs, block_ctx),
                     Display::FlowRoot => compute_block_layout(self, node_id, inputs, None),
                     Display::Flex => {

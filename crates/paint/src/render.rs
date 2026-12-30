@@ -525,7 +525,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             cache.visited();
         }
         // Early return if the element is hidden
-        if matches!(node.takia_display(), takia::Display::None) {
+        if node.layout_data().clamped_out || matches!(node.takia_display(), takia::Display::None) {
             return;
         }
 
