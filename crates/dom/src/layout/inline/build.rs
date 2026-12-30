@@ -37,11 +37,12 @@ fn bidi_pair(mode: UnicodeBidi, dir: Direction) -> (&'static str, &'static str) 
     }
 }
 
-fn push_controls(
-    builder: &mut TreeBuilder<TextBrush>,
-    controls: &mut Vec<(usize, usize)>,
-    text: &str,
-) {
+struct Controls<'a> {
+    positions: &'a mut Vec<(usize, usize)>,
+    plaintext: bool,
+}
+
+fn push_controls(builder: &mut TreeBuilder<TextBrush>, controls: &mut Controls<'_>, text: &str) {
     if text.is_empty() {
         return;
     }
@@ -51,7 +52,9 @@ fn push_controls(
     for (index, ch) in text.char_indices() {
         debug_assert_eq!(ch.len_utf8(), 3);
         let offset = start + index;
-        controls.push((offset - controls.len() * 3, offset));
+        controls
+            .positions
+            .push((offset - controls.positions.len() * 3, offset));
     }
 }
 
@@ -121,8 +124,13 @@ pub(crate) fn build_inline_layout_into(
         }
     };
     // The marker is a separate box, so words in the content don't continue from it.
-    let controls = &mut text_layout.bidi_controls;
-    controls.clear();
+    text_layout.bidi_controls.clear();
+    let controls = &mut Controls {
+        positions: &mut text_layout.bidi_controls,
+        plaintext: root_node_style
+            .as_ref()
+            .is_some_and(|s| s.clone_unicode_bidi() == UnicodeBidi::Plaintext),
+    };
     let mut text_transformer = TextTransformer::default();
     text_transformer.word_break(&builder);
 
@@ -159,6 +167,12 @@ pub(crate) fn build_inline_layout_into(
 
     let mut span = profile.map(|profile| profile.span(crate::profile::Phase::TextShape));
     text_layout.text = builder.build_into(&mut text_layout.layout);
+    if controls.plaintext {
+        text_layout.resolve_paragraphs();
+    } else {
+        text_layout.paragraphs.clear();
+    }
+    let controls = &text_layout.bidi_controls;
     if !controls.is_empty() {
         let mut generated = controls.iter().peekable();
         let mut cursor = 0;
@@ -176,7 +190,7 @@ pub(crate) fn build_inline_layout_into(
 
     fn build_inline_layout_recursive(
         builder: &mut TreeBuilder<TextBrush>,
-        controls: &mut Vec<(usize, usize)>,
+        controls: &mut Controls<'_>,
         text_transformer: &mut TextTransformer,
         nodes: &crate::NodeTree,
         node_id: NodeId,
@@ -223,7 +237,7 @@ pub(crate) fn build_inline_layout_into(
                 // boundary the parent's style without adding DOM text.
                 let prepare_box =
                     |builder: &mut TreeBuilder<TextBrush>,
-                     controls: &mut Vec<(usize, usize)>,
+                     controls: &mut Controls<'_>,
                      transformer: &mut TextTransformer| {
                         if box_kind != InlineBoxKind::InFlow {
                             return;
@@ -408,7 +422,40 @@ pub(crate) fn build_inline_layout_into(
 
                 let text =
                     text_transformer.transform(&data.content, parent_text_transform, builder);
-                builder.push_text(text);
+                if !controls.plaintext {
+                    builder.push_text(text);
+                    return;
+                }
+                // Parley has one base level per layout. Start a fresh first-strong
+                // isolate after forced breaks. A paragraph separator terminates
+                // the isolate. Keep generated controls out of DOM offsets.
+                let mode = node
+                    .parent
+                    .and_then(|id| nodes[id].primary_styles())
+                    .map(|s| {
+                        stylo_to_parley::white_space_collapse(
+                            s.get_inherited_text().white_space_collapse,
+                        )
+                    })
+                    .unwrap_or(WhiteSpaceCollapse::Collapse);
+                let preserve = !matches!(mode, WhiteSpaceCollapse::Collapse);
+                for part in text.split_inclusive(|ch| preserve && ch == '\n') {
+                    let mut part = part;
+                    if builder.text().ends_with('\n') {
+                        if matches!(
+                            mode,
+                            WhiteSpaceCollapse::Collapse | WhiteSpaceCollapse::PreserveBreaks
+                        ) {
+                            part = part.trim_start_matches(|ch| {
+                                matches!(ch, ' ' | '\t') || (!preserve && matches!(ch, '\n' | '\r'))
+                            });
+                        }
+                        if !part.is_empty() && !part.starts_with('\n') {
+                            push_controls(builder, controls, "\u{2068}");
+                        }
+                    }
+                    builder.push_text(part);
+                }
             }
             NodeData::Comment { .. }
             | NodeData::Doctype { .. }

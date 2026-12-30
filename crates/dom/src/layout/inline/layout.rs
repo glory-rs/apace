@@ -1358,7 +1358,7 @@ impl LayoutPassState<'_> {
                 );
             }
         }
-        let (alignment, last_line_alignment) = self.nodes[node_id]
+        let (mut alignment, last_line_alignment) = self.nodes[node_id]
             .primary_styles()
             .map(|s| {
                 (
@@ -1368,11 +1368,46 @@ impl LayoutPassState<'_> {
             })
             .unwrap_or((parley::layout::Alignment::Start, None));
 
+        // Resolve start/end independently for each plaintext paragraph. Use
+        // physical right alignment with a tight alignment box for left lines.
+        let plaintext = !inline_layout.paragraphs.is_empty()
+            && !balance
+            && !inline_layout.has_float_exclusions
+            && resolved_text_indent == 0.
+            && first_chars.is_none()
+            && width.is_finite()
+            && last_line_alignment.is_none()
+            && matches!(alignment, parley::Alignment::Start | parley::Alignment::End)
+            && inline_layout.layout.inline_boxes().len() == 0;
+        if plaintext {
+            let measures = inline_layout
+                .layout
+                .lines()
+                .map(|line| {
+                    if inline_layout.paragraph_rtl(line.text_range().start)
+                        == (alignment == parley::Alignment::Start)
+                    {
+                        width
+                    } else {
+                        line.metrics().advance - line.metrics().hanging_advance
+                    }
+                })
+                .collect::<Vec<_>>();
+            let mut breaker = inline_layout.layout.break_lines();
+            breaker.state_mut().set_layout_max_advance(width);
+            breaker.state_mut().set_line_max_advance(width);
+            for measure in measures {
+                breaker.break_next();
+                breaker.set_prior_line_width(measure);
+            }
+            breaker.finish();
+            alignment = parley::Alignment::Right;
+        }
         let align_span = self.profile_span(crate::profile::Phase::TextAlign);
         inline_layout.layout.align(
             alignment,
             AlignmentOptions {
-                align_when_overflowing: false,
+                align_when_overflowing: plaintext,
                 last_line_alignment,
             },
         );
@@ -1440,11 +1475,13 @@ impl LayoutPassState<'_> {
 
         let block_ellipsis = clamp.and_then(|n| {
             let index = n.checked_sub(1)?;
+            let rtl =
+                inline_layout.paragraph_rtl(inline_layout.layout.get(index)?.text_range().start);
             let mut shape = |hyphenated| {
                 self.doc.block_ellipsis(
                     target.map_or(node_id, |t| t.owner),
                     node_id,
-                    &inline_layout.layout,
+                    rtl,
                     width,
                     hyphenated,
                 )
@@ -1465,26 +1502,30 @@ impl LayoutPassState<'_> {
             } else {
                 None
             };
-            let aligned_end =
-                if !balance && !inline_layout.has_float_exclusions && resolved_text_indent == 0. {
-                    align_block_marker(
-                        &mut inline_layout.layout,
-                        index,
-                        width,
-                        alignment,
-                        last_line_alignment,
-                        marker.layout.full_width(),
-                        first_chars,
-                    )
-                } else {
-                    None
-                };
+            let aligned_end = if !plaintext
+                && !balance
+                && !inline_layout.has_float_exclusions
+                && resolved_text_indent == 0.
+            {
+                align_block_marker(
+                    &mut inline_layout.layout,
+                    index,
+                    width,
+                    alignment,
+                    last_line_alignment,
+                    marker.layout.full_width(),
+                    first_chars,
+                )
+            } else {
+                None
+            };
             let cut = inline_layout.fit_block_marker(
                 &self.doc.nodes,
                 index,
                 &mut marker,
                 hyphenated,
                 aligned_end,
+                plaintext,
             )?;
             if inputs.run_mode == RunMode::PerformLayout {
                 marker.inline_end = self.doc.block_marker_overflow(&marker, cut);

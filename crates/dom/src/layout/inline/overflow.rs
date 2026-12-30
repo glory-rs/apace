@@ -181,7 +181,7 @@ impl BaseDocument {
         &mut self,
         owner: NodeId,
         id: NodeId,
-        layout: &parley::Layout<TextBrush>,
+        rtl: bool,
         width: f32,
         hyphenated: bool,
     ) -> Option<Box<OverflowMarker>> {
@@ -205,7 +205,7 @@ impl BaseDocument {
         } else {
             text
         };
-        self.shape_marker(id, layout.is_rtl(), width, text, &styles, true)
+        self.shape_marker(id, rtl, width, text, &styles, true)
     }
 
     // Fit the block marker at its original width before applying text-overflow.

@@ -225,17 +225,44 @@ impl TextLayout {
         marker: &mut OverflowMarker,
         hyphenated: Option<Box<OverflowMarker>>,
         aligned_end: Option<f32>,
+        plaintext: bool,
     ) -> Option<TextCut> {
         let line = self.layout.get(index)?;
         let m = line.metrics();
         let start = m.inline_min_coord.max(0.);
-        let end = m.inline_max_coord.min(marker.width);
+        let end = if plaintext {
+            marker.width
+        } else {
+            m.inline_max_coord.min(marker.width)
+        };
         let width = marker.layout.full_width();
         if let Some(end) = aligned_end {
             return cut_edge(&line, false, start, end, width);
         }
-        let rtl = self.layout.is_rtl();
-        if m.advance - m.hanging_advance + width > end - start + EPSILON
+        let rtl = self.paragraph_rtl(line.text_range().start);
+        // Parley only hangs spaces at the layout base level. In an
+        // opposite-direction plaintext paragraph the trailing collapsible
+        // space belongs to the inner level, on the other visual edge.
+        let mut hanging = m.hanging_advance;
+        if rtl != self.layout.is_rtl()
+            && hanging == 0.
+            && line.break_reason() == parley::BreakReason::Regular
+        {
+            let range = line.text_range();
+            let from = self.text_offset(range.start);
+            let text = self.text.get(from..self.text_offset(range.end))?;
+            let trimmed = text.trim_end_matches(' ');
+            if trimmed.len() != text.len() {
+                let boundary = self.shaping_offset(from + trimmed.len());
+                hanging = line
+                    .runs()
+                    .flat_map(|r| r.clusters())
+                    .filter(|c| c.text_range().start >= boundary)
+                    .map(|c| c.advance())
+                    .sum();
+            }
+        }
+        if m.advance - hanging + width > end - start + EPSILON
             && let Some((mut cut, hyphen)) = self.wrap_cut(
                 tree,
                 &line,
@@ -279,9 +306,9 @@ impl TextLayout {
         // the balanced line has spare room in its alignment box.
         let left = m.inline_min_coord + m.offset;
         let (start, end) = if rtl {
-            (start.max(left + m.hanging_advance - width), end)
+            (start.max(left + hanging - width), end)
         } else {
-            (start, end.min(left + m.advance - m.hanging_advance + width))
+            (start, end.min(left + m.advance - hanging + width))
         };
         cut_edge(&line, rtl, start, end, width).or(Some(TextCut {
             edge: m.inline_min_coord + m.offset,
@@ -309,9 +336,9 @@ impl TextLayout {
         use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
         use style::values::computed::{LineBreak, WordBreak};
 
-        let rtl = self.layout.is_rtl();
+        let rtl = self.paragraph_rtl(line.text_range().start);
         // Keep the visual cut for interleaved bidi runs and atomic boxes.
-        if line.runs().any(|r| r.is_rtl() != rtl)
+        if line.runs().any(|r| r.is_rtl() != rtl && r.advance() > 0.)
             || (self.layout.inline_boxes().len() != 0
                 && line
                     .items()
