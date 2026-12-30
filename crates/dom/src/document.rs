@@ -3025,7 +3025,36 @@ impl BaseDocument {
     pub fn find_text_position(&self, x: f32, y: f32) -> Option<(NodeId, usize)> {
         let hit = self.hit(x, y)?;
         let hit_node = self.get_node(hit.node_id)?;
-        let inline_root = hit_node.inline_root_ancestor()?;
+        // CSS Overflow keeps the original pointer target under a marker.
+        // If that target is an atomic box (possibly hoisted) or its child,
+        // resolve selection against the outer line in its own coordinates.
+        // An out-of-flow box may have its own marker, but its contents
+        // cannot be elided by a line outside that box.
+        let mut roots = std::iter::successors(Some(hit_node), |node| {
+            if node.is_out_of_flow() {
+                return None;
+            }
+            self.get_node(node.layout_parent.get()?)
+        })
+        .filter(|node| node.flags.is_inline_root());
+        let inline_root = roots.next()?;
+        // Direct text hits already have coordinates in the innermost root.
+        let indirect = (!hit.is_text && hit_node.id != inline_root.id).then_some(inline_root);
+        for node in indirect.into_iter().chain(roots) {
+            if let Some(text) = node
+                .element_data()
+                .and_then(|el| el.inline_layout_data.as_deref())
+                && text.overflow_marker.is_some()
+            {
+                let local = node.content_to_page(self.viewport().scale_f64()).inverse()
+                    * kurbo::Point::new(x.into(), y.into());
+                if let Some(offset) =
+                    text.marker_offset(self.tree(), local.x as f32, local.y as f32)
+                {
+                    return Some((node.id, offset));
+                }
+            }
+        }
         let byte_offset = inline_root.text_offset_at_point(hit.x, hit.y)?;
         Some((inline_root.id, byte_offset))
     }

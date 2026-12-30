@@ -123,7 +123,7 @@ struct InlineFragment<'a> {
     id: NodeId,
     line: usize,
     bounds: Rect,
-    runs: smallvec::SmallVec<[parley::GlyphRun<'a, TextBrush>; 1]>,
+    runs: smallvec::SmallVec<[(parley::GlyphRun<'a, TextBrush>, std::ops::Range<usize>); 1]>,
 }
 
 /// The positioning area of a sliced inline is its fragments joined end to end.
@@ -149,10 +149,14 @@ impl ElementCx<'_, '_> {
         let mut fragments: Vec<InlineFragment<'a>> = Vec::new();
         let mut strips = std::collections::HashMap::<NodeId, InlineStrip>::new();
         for (line_index, line) in lines.enumerate() {
+            let cut = self.cuts.as_ref().and_then(|cuts| cuts.line(line_index));
+            let mut cursor = 0;
             for item in line.items() {
                 let parley::PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
                 };
+                let visible =
+                    cut.map_or(0..usize::MAX, |cut| cut.visible_glyphs(&run, &mut cursor));
                 let id = run.style().brush.id;
                 if id == self.node.id {
                     continue;
@@ -205,13 +209,13 @@ impl ElementCx<'_, '_> {
                     && (last.bounds.x1 - x).abs() < 0.01
                 {
                     last.bounds = last.bounds.union(bounds);
-                    last.runs.push(run);
+                    last.runs.push((run, visible));
                 } else {
                     fragments.push(InlineFragment {
                         id,
                         line: line_index,
                         bounds,
-                        runs: smallvec::smallvec![run],
+                        runs: smallvec::smallvec![(run, visible)],
                     });
                 }
             }
@@ -232,7 +236,7 @@ impl ElementCx<'_, '_> {
                 };
                 strip.consumed += bounds.width();
                 let x = bounds.x0 - offset;
-                let y = f64::from(fragment.runs[0].baseline()) - strip.ascent;
+                let y = f64::from(fragment.runs[0].0.baseline()) - strip.ascent;
                 area = Rect::new(x, y, x + strip.width, y + strip.ascent + strip.descent);
             }
 
@@ -251,8 +255,17 @@ impl ElementCx<'_, '_> {
                 scene.push_clip_layer(Fill::NonZero, transform, &bounds);
             }
             cx.draw_background_layers(scene, |scene| {
-                for run in &fragment.runs {
-                    crate::text::draw_glyph_run(scene, run, transform, self.scale, Color::BLACK);
+                for (run, visible) in &fragment.runs {
+                    if !visible.is_empty() {
+                        crate::text::draw_glyph_run(
+                            scene,
+                            run,
+                            transform,
+                            self.scale,
+                            Color::BLACK,
+                            visible.clone(),
+                        );
+                    }
                 }
             });
             if area != bounds {

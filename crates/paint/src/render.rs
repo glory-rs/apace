@@ -7,6 +7,7 @@ mod display_list;
 mod form_controls;
 mod fragment;
 mod mask;
+mod overflow;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -450,29 +451,28 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         if node.flags.is_inline_root() {
             if let Some(layout) = &cx.element.inline_layout_data {
                 let layout_box = node.final_layout();
-                let x = (layout_box.padding.left + layout_box.border.left) as f64
-                    - node.scroll_offset().x;
+                // The transform already includes the scroll offset.
+                let x = (layout_box.padding.left + layout_box.border.left) as f64;
                 let y = (layout_box.padding.top + layout_box.border.top) as f64
-                    - node.scroll_offset().y
                     + layout.block_offset as f64;
                 let text_transform =
                     transform * Affine::translate((x * self.scale, y * self.scale));
-                crate::text::stroke_text(
+                cx.paint_lines(
                     scene,
-                    layout.layout.lines(),
-                    self.dom,
+                    layout,
                     text_transform,
                     TextPaintOptions {
                         scale: self.scale,
                         brush_override: Some(Color::BLACK),
                     },
-                    node.id,
-                    &mut self.draw_text_context.borrow_mut(),
                 );
             }
         }
         if let Some(children) = &*node.layout_children.borrow() {
             for &child_id in children {
+                if overflow::is_hidden(cx.hidden_boxes(), child_id) {
+                    continue;
+                }
                 let child = &self.dom.as_ref().tree()[child_id];
                 self.draw_text_mask(
                     scene,
@@ -633,7 +633,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             && self.is_plain_container(node, &styles, border)
         {
             let child_tx = self.scrolled_transform(node, transform);
-            self.draw_children_of(node, scene, sink, child_tx, clip_rect);
+            self.draw_children_of(node, scene, sink, child_tx, clip_rect, &[]);
             return;
         }
 
@@ -795,7 +795,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                             |scene| {
                                 // Now that background has been drawn, offset pos and cx in order to
                                 // draw our contents scrolled
-                                let content_position = Point {
+                                let scrolled_position = Point {
                                     x: content_position.x - node.scroll_offset().x,
                                     y: content_position.y - node.scroll_offset().y,
                                 };
@@ -808,9 +808,10 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                                 cx.draw_custom_widget(scene);
                                 cx.draw_sub_document(scene);
                                 cx.draw_input(scene);
-                                cx.draw_text_input_text(scene, content_position);
+                                cx.draw_text_input_text(scene, scrolled_position);
+                                // Inline text already inherits the scrolled transform.
                                 cx.draw_inline_layout(scene, content_position);
-                                cx.draw_marker(scene, content_position);
+                                cx.draw_marker(scene, scrolled_position);
                                 cx.draw_children(scene, sink, cx.transform, child_clip_rect);
                             },
                         );
@@ -900,6 +901,10 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                 Some(apace_dom::node::ImageData::Svg(svg)) => Some(svg),
                 _ => None,
             },
+            cuts: element
+                .inline_layout_data
+                .as_deref()
+                .and_then(|text| overflow::Cuts::new(self.dom, text)),
             text_input: element.text_input_data(),
             list_item: element.list_item_data.as_deref(),
             devtools: self.dom.devtools(),
@@ -1001,9 +1006,14 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         sink: Option<crate::GroupSink<S>>,
         parent_style_transform: Affine,
         clip_rect: Rect,
+        hidden: &[NodeId],
     ) {
+        let mut hoisted_cuts = overflow::HoistedCuts::default();
         if let Some(hoisted) = &node.stacking_context {
             for hoisted_child in hoisted.neg_z_hoisted_children() {
+                if hoisted_cuts.hides(self.dom, node.id, hidden, hoisted_child.node_id) {
+                    continue;
+                }
                 let position = hoisted_child.position(node.tree(), node.id);
                 let pos = kurbo::Vec2 {
                     x: position.x as f64 * self.scale,
@@ -1021,7 +1031,8 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
 
         if let Some(children) = &*node.paint_children.borrow() {
             let devtools = self.dom.devtools();
-            let version = (children.len() >= 4
+            let version = (hidden.is_empty()
+                && children.len() >= 4
                 && self.cache.is_some_and(|c| c.lists.is_some())
                 && !devtools.show_layout
                 && self.selection_ranges.is_empty())
@@ -1048,6 +1059,9 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                     continue;
                 }
                 for child_id in group {
+                    if overflow::is_hidden(hidden, *child_id) {
+                        continue;
+                    }
                     let child = &self.dom.as_ref().tree()[*child_id];
                     let child_transform = if child.takia_position() == takia::Position::Fixed
                         && Some(node.id) == self.root_element_id
@@ -1067,6 +1081,9 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
 
         if let Some(hoisted) = &node.stacking_context {
             for hoisted_child in hoisted.pos_z_hoisted_children() {
+                if hoisted_cuts.hides(self.dom, node.id, hidden, hoisted_child.node_id) {
+                    continue;
+                }
                 let position = hoisted_child.position(node.tree(), node.id);
                 let pos = kurbo::Vec2 {
                     x: position.x as f64 * self.scale,
@@ -1129,6 +1146,7 @@ struct ElementCx<'dom, 'a> {
     transform: Affine,
     #[cfg(feature = "svg")]
     svg: Option<&'dom apace_dom::node::SvgImageData>,
+    cuts: Option<overflow::Cuts>,
     text_input: Option<&'dom TextInputData>,
     list_item: Option<&'dom ListItemLayout>,
     devtools: &'dom DevtoolSettings,
@@ -1267,6 +1285,10 @@ impl ElementCx<'_, '_> {
         }
     }
 
+    fn hidden_boxes(&self) -> &[NodeId] {
+        self.cuts.as_ref().map_or(&[], overflow::Cuts::hidden)
+    }
+
     fn draw_inline_layout(&self, scene: &mut impl PaintScene, pos: Point) {
         if self.node.flags.is_inline_root() {
             let text_layout = self.element
@@ -1289,28 +1311,17 @@ impl ElementCx<'_, '_> {
 
             // Render text selection highlight (if any) using cached selection ranges
             if let Some(&(sel_start, sel_end)) = self.context.selection_ranges.get(&self.node.id) {
-                crate::text::draw_text_selection(
-                    scene,
-                    &text_layout.layout,
-                    transform,
-                    sel_start,
-                    sel_end,
-                );
+                self.draw_text_selection(scene, text_layout, transform, sel_start, sel_end);
             }
 
-            // Render text
-            let mut draw_text_context = self.context.draw_text_context.borrow_mut();
-            crate::text::stroke_text(
+            self.paint_lines(
                 scene,
-                text_layout.layout.lines(),
-                self.context.dom,
+                text_layout,
                 transform,
                 TextPaintOptions {
                     scale: self.scale,
                     brush_override: None,
                 },
-                self.node.id,
-                &mut draw_text_context,
             );
         }
     }
@@ -1338,7 +1349,7 @@ impl ElementCx<'_, '_> {
                 );
                 crate::text::stroke_text(
                     scene,
-                    hint.lines(),
+                    hint.lines().map(|line| (line, None)),
                     self.context.dom,
                     base * Affine::translate((0.0, y * self.scale)),
                     TextPaintOptions {
@@ -1403,7 +1414,12 @@ impl ElementCx<'_, '_> {
             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
             crate::text::stroke_text(
                 scene,
-                input_data.display_editor().try_layout().unwrap().lines(),
+                input_data
+                    .display_editor()
+                    .try_layout()
+                    .unwrap()
+                    .lines()
+                    .map(|line| (line, None)),
                 self.context.dom,
                 transform,
                 TextPaintOptions {
@@ -1461,7 +1477,7 @@ impl ElementCx<'_, '_> {
             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
             crate::text::stroke_text(
                 scene,
-                layout.lines(),
+                layout.lines().map(|line| (line, None)),
                 self.context.dom,
                 transform,
                 TextPaintOptions {
@@ -1481,8 +1497,14 @@ impl ElementCx<'_, '_> {
         parent_style_transform: Affine,
         clip_rect: Rect,
     ) {
-        self.context
-            .draw_children_of(self.node, scene, sink, parent_style_transform, clip_rect);
+        self.context.draw_children_of(
+            self.node,
+            scene,
+            sink,
+            parent_style_transform,
+            clip_rect,
+            self.hidden_boxes(),
+        );
     }
 
     #[cfg(feature = "svg")]

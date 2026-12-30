@@ -335,6 +335,7 @@ impl LayoutPassState<'_> {
             && inline_layout.text.is_empty()
             && inline_layout.layout.inline_boxes().len() == 0
         {
+            inline_layout.overflow_marker = None;
             // Put layout back
             self.nodes[node_id]
                 .data
@@ -922,6 +923,11 @@ impl LayoutPassState<'_> {
             takia::compute_block_align_content_offset(align_content, free_space)
         };
         inline_layout.block_offset = block_offset;
+        if inputs.run_mode == RunMode::PerformLayout {
+            inline_layout.overflow_marker =
+                self.doc
+                    .overflow_marker(node_id, &inline_layout.layout, width);
+        }
         let line_box_top = container_pb.top + block_offset;
 
         // Store sizes and positions of inline boxes. Walking a line's items builds every

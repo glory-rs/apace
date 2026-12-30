@@ -5,6 +5,7 @@ mod attributes;
 mod custom_widget;
 mod element;
 mod node;
+mod overflow;
 mod password;
 mod placeholder;
 pub(crate) mod scrollbar;
@@ -26,8 +27,9 @@ pub use element::{
     SpecialElementType, Status,
 };
 pub use node::*;
+pub use overflow::{OverflowView, TextCut};
 pub use scrollbar::{ScrollbarColor, ScrollbarRef, ScrollbarWidth};
 pub use stylo_data::ComputedStyleRef;
 #[cfg(feature = "svg")]
 pub use svg::{SvgImageData, SvgIntrinsicDimensions};
-pub use text::{GeneratedTextInputEvent, TextBrush, TextInputData, TextLayout};
+pub use text::{GeneratedTextInputEvent, OverflowMarker, TextBrush, TextInputData, TextLayout};

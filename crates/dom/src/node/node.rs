@@ -1532,10 +1532,27 @@ impl Node {
         }
 
         let size = self.final_layout().size;
-        let matches_self = !(x < self.scroll_offset().x as f32
-            || x > size.width + self.scroll_offset().x as f32
-            || y < self.scroll_offset().y as f32
-            || y > size.height + self.scroll_offset().y as f32);
+        let outside_x =
+            x < self.scroll_offset().x as f32 || x > size.width + self.scroll_offset().x as f32;
+        let outside_y =
+            y < self.scroll_offset().y as f32 || y > size.height + self.scroll_offset().y as f32;
+        let matches_self = !outside_x && !outside_y;
+
+        // An ellipsis preserves the underlying event target inside the
+        // scrollport. Overflow beyond a clipped axis is not a hit, even
+        // when the text lives in an anonymous child of the clipping box.
+        if !matches_self
+            && self.containing_block().is_some()
+            && let Some(style) = self.primary_styles()
+        {
+            use style::values::computed::Overflow;
+            let bx = style.get_box();
+            if (outside_x && bx.overflow_x != Overflow::Visible)
+                || (outside_y && bx.overflow_y != Overflow::Visible)
+            {
+                return None;
+            }
+        }
 
         let layout = self.final_layout();
         let overflow_rect = layout.scrollable_overflow_rect;
@@ -1690,10 +1707,10 @@ impl Node {
             if let Some(ild) = element_data.inline_layout_data.as_ref() {
                 let layout = &ild.layout;
                 let scale = layout.scale();
-                let y = y - ild.block_offset;
+                let line_y = y - ild.block_offset;
 
                 if let Some((cluster, _side)) =
-                    Cluster::from_point_exact(layout, x * scale, y * scale)
+                    Cluster::from_point_exact(layout, x * scale, line_y * scale)
                 {
                     let node_id = cluster.style().brush.id;
                     if let Some(text_node) = self.tree().get(node_id)
@@ -1748,6 +1765,9 @@ impl Node {
 
         let element_data = self.element_data()?;
         let inline_layout = element_data.inline_layout_data.as_ref()?;
+        if let Some(offset) = inline_layout.marker_offset(self.tree(), x, y) {
+            return Some(offset);
+        }
         let layout = &inline_layout.layout;
         let scale = layout.scale();
         let y = y - inline_layout.block_offset;
@@ -1775,7 +1795,7 @@ impl Node {
             }
         };
 
-        Some(offset)
+        Some(inline_layout.text_offset(offset))
     }
 
     /// Whether this node is a non-atomic inline element: one that has no layout box of its
@@ -1808,8 +1828,8 @@ impl Node {
             .or_else(|| self.layout_parent.get())
     }
 
-    /// Map child viewport CSS pixels to parent page CSS pixels.
-    pub(crate) fn subdocument_to_page(&self, scale: f64) -> Affine {
+    /// Map content-box CSS pixels (including a child viewport) to page CSS pixels.
+    pub(crate) fn content_to_page(&self, scale: f64) -> Affine {
         let layout = self.final_layout();
         let mut matrix = Affine::translate((
             (layout.border.left + layout.padding.left) as f64,

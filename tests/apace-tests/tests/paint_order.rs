@@ -94,3 +94,33 @@ fn abspos_hoisted_from_inline_block_in_span_paints_in_tree_order() {
         "later positioned inline-block must paint above the earlier hoisted abspos"
     );
 }
+
+#[test]
+fn overflow_hides_atomic_boxes_across_stacking_contexts() {
+    // The leading character stays and the boxes overlap the marker. The block
+    // sibling puts the line inside an anonymous layout parent.
+    for (owner, atom) in [
+        (
+            "position:relative;z-index:0",
+            "position:relative;z-index:-1",
+        ),
+        ("", "position:relative;z-index:1"),
+        ("", "width:0;outline:5px solid red"),
+        ("", "margin-right:-16px"),
+    ] {
+        let page = |overflow| {
+            format!(
+                r#"<!doctype html><style>
+            body {{margin:0;background:blue}}
+            main {{width:60px;overflow:hidden;white-space:nowrap;
+                   color:transparent;font:20px monospace;text-overflow:{overflow};{owner}}}
+            i {{font-size:1px}}
+            span {{display:inline-block;width:47px;height:80px;vertical-align:top}}
+            .atom {{background:red;width:11px;{atom}}}
+            </style><main><i>A</i><span></span><span class="atom"></span>longtext<div></div></main>"#
+            )
+        };
+        assert_eq!(center_pixel(&page("clip")), [255, 0, 0], "{atom}");
+        assert_eq!(center_pixel(&page("'WWW'")), [0, 0, 255], "{atom}");
+    }
+}
