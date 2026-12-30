@@ -20,9 +20,10 @@ use crate::layout::{LayoutPassState, resolve_calc_value};
 use crate::stylo_to_parley;
 
 fn first_line_style(
-    nodes: &crate::NodeTree,
+    doc: &crate::BaseDocument,
     id: NodeId,
 ) -> Option<style::servo_arc::Arc<style::properties::ComputedValues>> {
+    let nodes = &doc.nodes;
     let root_node = &nodes[id];
     // A block's first line can be supplied by its first in-flow block
     // descendant. Nested styled runs need a separate first-line cascade.
@@ -39,7 +40,21 @@ fn first_line_style(
                     .cloned()
             })
         {
-            return Some(first);
+            if origin.id == root_node.id {
+                return Some(first);
+            }
+            // Reuse the matched pseudo rules, not the ancestor's inherited
+            // values. Unspecified properties must come from the block that
+            // actually supplies the line (including its font and line height).
+            let parent = root_node.primary_styles()?;
+            let guard = doc.guard.read();
+            return Some(doc.stylist.compute_pseudo_element_style_with_inputs(
+                style::context::CascadeInputs::new_from_style(&first),
+                &style::selector_parser::PseudoElement::FirstLine,
+                &style::shared_lock::StylesheetGuards::same(&guard),
+                Some(&parent),
+                Some(origin),
+            ));
         }
         let Some(id) = origin.layout_parent.get() else {
             break;
@@ -90,6 +105,7 @@ fn plain_first_line(nodes: &crate::NodeTree, id: NodeId) -> bool {
         && root_node.after().is_none()
         && root_node.children.iter().all(|&id| {
             nodes[id].is_text_node()
+                || nodes[id].data.kind() == crate::node::NodeKind::Comment
                 || nodes[id]
                     .element_data()
                     .is_some_and(|el| el.name.local == local_name!("br"))
@@ -804,7 +820,7 @@ impl LayoutPassState<'_> {
         // first forced break before the horizontal-only fast path, even
         // if a previous layout pass ended the styled range earlier.
         let had_first = inline_layout.first_line_style.is_some();
-        inline_layout.first_line_style = first_line_style(&self.doc.nodes, node_id);
+        inline_layout.first_line_style = first_line_style(self.doc, node_id);
         let can_reshape = (had_first || inline_layout.first_line_style.is_some())
             && inline_layout.layout.inline_boxes().len() == 0
             && plain_first_line(&self.doc.nodes, node_id);
