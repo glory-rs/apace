@@ -79,10 +79,12 @@ pub(crate) fn node_wrapper(ctx: &DomCtx, node_id: NodeId, context: &mut Context)
             Some(NodeData::Element(_)) | Some(NodeData::AnonymousBlock(_)) => {
                 protos.element.clone()
             }
-            Some(NodeData::Text(_)) | Some(NodeData::Comment { .. }) => {
-                protos.character_data.clone()
-            }
-            None => protos.node.clone(),
+            Some(
+                NodeData::Text(_)
+                | NodeData::Comment { .. }
+                | NodeData::ProcessingInstruction { .. },
+            ) => protos.character_data.clone(),
+            Some(NodeData::Doctype { .. }) | None => protos.node.clone(),
         };
         let is_body = matches!(
             node_data,
@@ -94,6 +96,23 @@ pub(crate) fn node_wrapper(ctx: &DomCtx, node_id: NodeId, context: &mut Context)
     };
 
     let wrapper = JsObject::from_proto_and_data(Some(proto), NodeRef { node_id });
+    if let Some(node) = ctx.doc.borrow().get_node(node_id) {
+        match &node.data {
+            NodeData::Doctype {
+                name,
+                public_id,
+                system_id,
+            } => {
+                define_value(&wrapper, "name", js_str(name), context);
+                define_value(&wrapper, "publicId", js_str(public_id), context);
+                define_value(&wrapper, "systemId", js_str(system_id), context);
+            }
+            NodeData::ProcessingInstruction { target, .. } => {
+                define_value(&wrapper, "target", js_str(target), context)
+            }
+            _ => {}
+        }
+    }
     if is_body {
         define_window_forwarding_handlers(&wrapper, context);
     }

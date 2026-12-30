@@ -70,6 +70,9 @@ pub(crate) struct RuntimeState {
     /// by the *same* JS object: scripts rely on object identity (`===`) and on
     /// expando properties persisting across accesses.
     pub node_wrappers: HashMap<NodeId, JsObject>,
+    /// Creator for detached nodes from documents without a browsing context.
+    /// Nodes in a document instead inherit their current tree root.
+    pub creation_documents: HashMap<NodeId, NodeId>,
     /// The document's single JS Selection wrapper.
     pub selection: Option<JsObject>,
     /// Event listeners registered on nodes, keyed by node id then event type.

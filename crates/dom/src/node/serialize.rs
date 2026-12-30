@@ -127,9 +127,11 @@ impl Node {
 
         match &self.data {
             NodeData::Document(_) => {}
-            NodeData::Comment { .. } => {}
+            NodeData::Comment { .. }
+            | NodeData::Doctype { .. }
+            | NodeData::ProcessingInstruction { .. } => {}
             NodeData::AnonymousBlock(_) => {}
-            // NodeData::Doctype { name, .. } => write!(s, "DOCTYPE {name}"),
+
             NodeData::Text(data) => {
                 if matches!(style, OutputStyle::Pretty) {
                     for _ in 0..nesting {

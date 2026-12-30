@@ -857,8 +857,11 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                 // unreachable!()
             }
             NodeData::Document(_) => {}
-            // NodeData::Doctype => {}
-            NodeData::Comment { .. } => {} // NodeData::ProcessingInstruction { .. } => {}
+
+            NodeData::Comment { .. }
+            | NodeData::Doctype { .. }
+            | NodeData::ProcessingInstruction { .. } => {} /* NodeData::ProcessingInstruction {
+                                                            * .. } => {} */
         }
     }
 

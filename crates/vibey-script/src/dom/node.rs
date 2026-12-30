@@ -91,6 +91,8 @@ fn node_type(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<J
         Some(NodeData::Element(_)) | Some(NodeData::AnonymousBlock(_)) => 1,
         Some(NodeData::Text(_)) => 3,
         Some(NodeData::Comment { .. }) => 8,
+        Some(NodeData::Doctype { .. }) => 10,
+        Some(NodeData::ProcessingInstruction { .. }) => 7,
         None => 0,
     };
     Ok(JsValue::from(node_type))
@@ -109,6 +111,8 @@ fn node_name(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<J
         }
         Some(NodeData::Text(_)) => "#text".to_string(),
         Some(NodeData::Comment { .. }) => "#comment".to_string(),
+        Some(NodeData::Doctype { name, .. }) => name.to_string(),
+        Some(NodeData::ProcessingInstruction { target, .. }) => target.to_string(),
         None => String::new(),
     };
     Ok(js_str(&name))
@@ -202,9 +206,29 @@ fn is_connected(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResul
 
 fn owner_document(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
-    let root_id = ctx.doc.borrow().root_node().id;
-    Ok(node_or_null(&ctx, Some(root_id), context))
+    let id = this_node_id(this)?;
+    let root = {
+        let doc = ctx.doc.borrow();
+        let mut node = doc.get_node(id);
+        if matches!(node.map(|n| &n.data), Some(NodeData::Document(_))) {
+            return Ok(JsValue::null());
+        }
+        while let Some(parent) = node.and_then(|n| n.parent) {
+            node = doc.get_node(parent);
+        }
+        match node {
+            Some(root) if matches!(root.data, NodeData::Document(_)) => root.id,
+            Some(root) => ctx
+                .state
+                .borrow()
+                .creation_documents
+                .get(&root.id)
+                .copied()
+                .unwrap_or(doc.root_node().id),
+            None => doc.root_node().id,
+        }
+    };
+    Ok(node_or_null(&ctx, Some(root), context))
 }
 
 // === Text content ===
@@ -217,11 +241,17 @@ pub(crate) fn text_content(
     let ctx = dom_ctx(context)?;
     let node_id = this_node_id(this)?;
     let doc = ctx.doc.borrow();
-    let text = doc
-        .get_node(node_id)
-        .map(|node| node.text_content())
-        .unwrap_or_default();
-    Ok(js_str(&text))
+    match doc.get_node(node_id).map(|node| &node.data) {
+        Some(NodeData::Comment { contents } | NodeData::ProcessingInstruction { contents, .. }) => {
+            Ok(js_str(contents))
+        }
+        Some(NodeData::Doctype { .. }) => Ok(JsValue::null()),
+        _ => Ok(js_str(
+            &doc.get_node(node_id)
+                .map(|node| node.text_content())
+                .unwrap_or_default(),
+        )),
+    }
 }
 
 pub(crate) fn set_text_content(
@@ -237,7 +267,11 @@ pub(crate) fn set_text_content(
         let doc = ctx.doc.borrow();
         matches!(
             doc.get_node(node_id).map(|node| &node.data),
-            Some(NodeData::Text(_)) | Some(NodeData::Comment { .. })
+            Some(
+                NodeData::Text(_)
+                    | NodeData::Comment { .. }
+                    | NodeData::ProcessingInstruction { .. }
+            )
         )
     };
 
@@ -265,7 +299,9 @@ fn node_value(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<
     let doc = ctx.doc.borrow();
     match doc.get_node(node_id).map(|node| &node.data) {
         Some(NodeData::Text(data)) => Ok(js_str(&data.content)),
-        Some(NodeData::Comment { .. }) => Ok(js_str("")),
+        Some(NodeData::Comment { contents } | NodeData::ProcessingInstruction { contents, .. }) => {
+            Ok(js_str(contents))
+        }
         _ => Ok(JsValue::null()),
     }
 }
@@ -576,7 +612,16 @@ fn clone_node(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResu
 
     let new_node_id = {
         let mut doc = ctx.doc.borrow_mut();
-        if deep {
+        if deep
+            || doc.get_node(node_id).is_some_and(|n| {
+                matches!(
+                    n.data,
+                    NodeData::Comment { .. }
+                        | NodeData::ProcessingInstruction { .. }
+                        | NodeData::Doctype { .. }
+                )
+            })
+        {
             doc.mutate().deep_clone_node(node_id)
         } else {
             let src = match doc.get_node(node_id).map(|node| &node.data) {

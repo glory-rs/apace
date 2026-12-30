@@ -318,7 +318,9 @@ pub(crate) fn build_inline_layout_into(
                     text_transformer.transform(&data.content, parent_text_transform, builder);
                 builder.push_text(text);
             }
-            NodeData::Comment { .. } => {
+            NodeData::Comment { .. }
+            | NodeData::Doctype { .. }
+            | NodeData::ProcessingInstruction { .. } => {
                 // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
             }
             NodeData::Document(_) => unreachable!(),

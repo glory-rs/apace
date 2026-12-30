@@ -223,14 +223,14 @@ fn preserves_pre_line_segment_breaks() {
 fn native_selection_changes_replace_script_selection() {
     let mut doc = ScriptDocument::from_html("<div id='test'>abc</div>", DocumentConfig::default());
     doc.eval(
-        "const s = getSelection(); s.setBaseAndExtent(test.firstChild, 1, test.firstChild, 3);",
+        "const s = getSelection(); s.setBaseAndExtent(test.firstChild, 1, test.firstChild, 3); const old = s.getRangeAt(0);",
     );
     {
         let mut inner = doc.inner_mut();
         let root = inner.query_selector("#test").unwrap().unwrap();
         inner.set_text_selection(root, 0, root, 1);
     }
-    doc.eval("__apace_send_message(String(s));");
+    doc.eval("old.selectNodeContents(test); __apace_send_message(String(s));");
     doc.inner_mut().clear_text_selection();
     doc.eval("__apace_send_message(String(s));");
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
@@ -263,4 +263,34 @@ fn retains_dom_endpoints_when_anonymous_inline_roots_are_rebuilt() {
     doc.eval("__apace_send_message(String(s));");
     assert_eq!(doc.take_js_errors(), Vec::<String>::new());
     assert_eq!(doc.take_messages(), ["ℎ"]);
+}
+
+#[test]
+fn live_range_uses_dom_offsets_and_selection_uses_rendered_offsets() {
+    assert_eq!(
+        select(
+            "<div id='test' style='text-transform:uppercase'>ab  <b>cd</b>ef</div>",
+            r#"
+        const s = getSelection(), r = new Range();
+        r.selectNodeContents(test);
+        s.addRange(r);
+        __apace_send_message(String(r));
+        __apace_send_message(String(s));
+        r.setStart(test.firstChild, 1);
+        r.setEnd(test.lastChild, 1);
+        __apace_send_message(String(s));
+        __apace_send_message(r.cloneContents().textContent);
+        const contents = r.extractContents();
+        __apace_send_message(contents.textContent);
+        __apace_send_message(test.textContent);
+        __apace_send_message(String(s));
+        r.insertNode(contents);
+        __apace_send_message(String(s));
+        __apace_send_message(String(s.getRangeAt(0) === r));
+    "#
+        ),
+        [
+            "ab  cdef", "AB CDEF", "B CDE", "b  cde", "b  cde", "af", "", "B CDE", "true"
+        ]
+    );
 }

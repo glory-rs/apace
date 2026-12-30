@@ -250,6 +250,13 @@ impl DocumentMutator<'_> {
 
         let text = match node.data {
             NodeData::Text(ref mut text) => text,
+            NodeData::Comment { ref mut contents }
+            | NodeData::ProcessingInstruction {
+                ref mut contents, ..
+            } => {
+                value.clone_into(contents);
+                return;
+            }
             // TODO: otherwise this is basically element.textContent which is a bit different - need
             // to parse as html
             _ => return,

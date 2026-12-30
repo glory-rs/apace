@@ -104,7 +104,7 @@ impl<'m, 'doc> DocumentHtmlParser<'m, 'doc> {
                     exact_errors: false,
                     scripting_enabled: false, // Enables parsing of <noscript> tags
                     iframe_srcdoc: false,
-                    drop_doctype: true,
+                    drop_doctype: false,
                     quirks_mode: QuirksMode::NoQuirks,
                 },
             };
@@ -211,8 +211,13 @@ impl<'m, 'doc> TreeSink for DocumentHtmlParser<'m, 'doc> {
         self.mutr().create_comment_node(&text)
     }
 
-    fn create_pi(&self, _target: StrTendril, _data: StrTendril) -> Self::Handle {
-        self.mutr().create_comment_node("")
+    fn create_pi(&self, target: StrTendril, data: StrTendril) -> Self::Handle {
+        self.mutr()
+            .doc
+            .create_node(apace_dom::NodeData::ProcessingInstruction {
+                target: target.as_ref().into(),
+                contents: data.to_string(),
+            })
     }
 
     fn append(&self, parent_id: &Self::Handle, child: NodeOrText<Self::Handle>) {
@@ -273,11 +278,18 @@ impl<'m, 'doc> TreeSink for DocumentHtmlParser<'m, 'doc> {
 
     fn append_doctype_to_document(
         &self,
-        _name: StrTendril,
-        _public_id: StrTendril,
-        _system_id: StrTendril,
+        name: StrTendril,
+        public_id: StrTendril,
+        system_id: StrTendril,
     ) {
-        // Ignore. We don't care about the DOCTYPE for now.
+        let parent = self.get_document();
+        let mut mutr = self.mutr();
+        let id = mutr.doc.create_node(apace_dom::NodeData::Doctype {
+            name: name.as_ref().into(),
+            public_id: public_id.as_ref().into(),
+            system_id: system_id.as_ref().into(),
+        });
+        mutr.append_children(parent, &[id]);
     }
 
     fn get_template_contents(&self, target: &Self::Handle) -> Self::Handle {

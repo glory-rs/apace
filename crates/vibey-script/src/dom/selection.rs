@@ -49,7 +49,7 @@ pub(crate) fn get_selection(
     );
     define_method(&selection, "toString", 0, to_string, context);
     define_method(&selection, "removeAllRanges", 0, remove_all_ranges, context);
-    define_method(&selection, "empty", 0, remove_all_ranges, context);
+    define_method(&selection, "hasScriptRange", 0, has_script_range, context);
     ctx.state.borrow_mut().selection = Some(selection.clone());
     Ok(selection.into())
 }
@@ -91,7 +91,9 @@ fn set_base_and_extent(
         };
         let length = match &node.data {
             NodeData::Text(text) => text.content.encode_utf16().count(),
-            NodeData::Comment { contents } => contents.encode_utf16().count(),
+            NodeData::Comment { contents } | NodeData::ProcessingInstruction { contents, .. } => {
+                contents.encode_utf16().count()
+            }
             _ => node.children.len(),
         };
         if offset > length {
@@ -123,6 +125,16 @@ fn remove_all_ranges(this: &JsValue, _: &[JsValue], context: &mut Context) -> Js
     data.rendered_range.set(None);
     dom_ctx(context)?.doc.borrow_mut().clear_text_selection();
     Ok(JsValue::undefined())
+}
+
+fn has_script_range(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let object = selection_object(this)?;
+    let data = object.downcast_ref::<Selection>().unwrap();
+    let ctx = dom_ctx(context)?;
+    Ok(JsValue::from(
+        data.points.get().is_some()
+            && range_endpoints(&ctx.doc.borrow()) == data.rendered_range.get(),
+    ))
 }
 
 fn to_string(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {

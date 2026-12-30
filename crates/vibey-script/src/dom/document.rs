@@ -1,6 +1,6 @@
 //! The `Document` prototype: node creation and lookup.
 
-use apace_dom::NodeId;
+use apace_dom::{NodeData, NodeId};
 use boa_engine::object::JsObject;
 use boa_engine::object::builtins::JsArray;
 use boa_engine::value::JsValue;
@@ -77,6 +77,27 @@ pub(crate) fn init_document_proto(proto: &JsObject, context: &mut Context) {
         "getSelection",
         0,
         super::selection::get_selection,
+        context,
+    );
+    define_method(
+        proto,
+        "createDetachedDocument",
+        0,
+        create_detached_document,
+        context,
+    );
+    define_method(
+        proto,
+        "createDocumentType",
+        3,
+        create_document_type,
+        context,
+    );
+    define_method(
+        proto,
+        "createProcessingInstruction",
+        2,
+        create_processing_instruction,
         context,
     );
     define_method(proto, "createComment", 1, create_comment, context);
@@ -179,6 +200,66 @@ fn ready_state(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult
 
 // === Node creation ===
 
+fn create_detached_document(
+    _: &JsValue,
+    _: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let id = ctx
+        .doc
+        .borrow_mut()
+        .create_node(NodeData::Document(Box::default()));
+    Ok(node_wrapper(&ctx, id, context).into())
+}
+
+fn create_document_type(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let mut string = |i: usize| {
+        to_rust_string(args.get(i).unwrap_or(&JsValue::undefined()), context)
+            .map(String::into_boxed_str)
+    };
+    let data = NodeData::Doctype {
+        name: string(0)?,
+        public_id: string(1)?,
+        system_id: string(2)?,
+    };
+    let id = ctx.doc.borrow_mut().create_node(data);
+    Ok(node_wrapper(&ctx, id, context).into())
+}
+
+fn created_node(
+    this: &JsValue,
+    ctx: &crate::state::DomCtx,
+    node: NodeId,
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let owner = this_node_id(this)?;
+    if owner != ctx.doc.borrow().root_node().id {
+        ctx.state
+            .borrow_mut()
+            .creation_documents
+            .insert(node, owner);
+    }
+    Ok(node_wrapper(ctx, node, context).into())
+}
+
+fn create_processing_instruction(
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let target =
+        to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?.into_boxed_str();
+    let contents = to_rust_string(args.get(1).unwrap_or(&JsValue::undefined()), context)?;
+    let id = ctx
+        .doc
+        .borrow_mut()
+        .create_node(NodeData::ProcessingInstruction { target, contents });
+    created_node(this, &ctx, id, context)
+}
+
 fn create_element(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
     let _ = this_node_id(this)?;
@@ -188,7 +269,7 @@ fn create_element(this: &JsValue, args: &[JsValue], context: &mut Context) -> Js
         let mut doc = ctx.doc.borrow_mut();
         doc.mutate().create_element(qual_name(&tag), Vec::new())
     };
-    Ok(node_wrapper(&ctx, node_id, context).into())
+    created_node(this, &ctx, node_id, context)
 }
 
 fn create_element_ns(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
@@ -201,7 +282,7 @@ fn create_element_ns(this: &JsValue, args: &[JsValue], context: &mut Context) ->
         doc.mutate()
             .create_element(qual_name_ns(&tag, &ns), Vec::new())
     };
-    Ok(node_wrapper(&ctx, node_id, context).into())
+    created_node(this, &ctx, node_id, context)
 }
 
 fn create_text_node(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
@@ -212,7 +293,7 @@ fn create_text_node(this: &JsValue, args: &[JsValue], context: &mut Context) -> 
         let mut doc = ctx.doc.borrow_mut();
         doc.mutate().create_text_node(&text)
     };
-    Ok(node_wrapper(&ctx, node_id, context).into())
+    created_node(this, &ctx, node_id, context)
 }
 
 fn create_comment(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
@@ -223,7 +304,7 @@ fn create_comment(this: &JsValue, args: &[JsValue], context: &mut Context) -> Js
         let mut doc = ctx.doc.borrow_mut();
         doc.mutate().create_comment_node(&text)
     };
-    Ok(node_wrapper(&ctx, node_id, context).into())
+    created_node(this, &ctx, node_id, context)
 }
 
 fn create_document_fragment(
@@ -238,16 +319,27 @@ fn create_document_fragment(
         doc.mutate()
             .create_element(qual_name("#document-fragment"), Vec::new())
     };
-    Ok(node_wrapper(&ctx, node_id, context).into())
+    created_node(this, &ctx, node_id, context)
 }
 
 // === Lookup ===
 
 fn get_element_by_id(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let root = this_node_id(this)?;
     let id = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
-    let node_id = ctx.doc.borrow().get_element_by_id(&id);
+    let node_id = {
+        let doc = ctx.doc.borrow();
+        if root == doc.root_node().id {
+            doc.get_element_by_id(&id)
+        } else {
+            super::collect_matching_descendants(&doc, root, |el| {
+                el.attr(apace_dom::local_name!("id")) == Some(id.as_str())
+            })
+            .first()
+            .copied()
+        }
+    };
     Ok(node_or_null(&ctx, node_id, context))
 }
 
@@ -257,12 +349,11 @@ fn get_elements_by_tag_name(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
     let tag = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
         .to_ascii_lowercase();
     let match_all = tag == "*";
 
-    let root_id = ctx.doc.borrow().root_node().id;
+    let root_id = this_node_id(this)?;
     let matches = super::collect_matching_descendants(&ctx.doc.borrow(), root_id, |element| {
         match_all || &*element.name.local == tag.as_str()
     });
@@ -280,14 +371,13 @@ fn get_elements_by_class_name(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
     let class_arg = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
     let class_names: Vec<&str> = class_arg.split_whitespace().collect();
 
     let matches = if class_names.is_empty() {
         Vec::new()
     } else {
-        let root_id = ctx.doc.borrow().root_node().id;
+        let root_id = this_node_id(this)?;
         super::collect_matching_descendants(&ctx.doc.borrow(), root_id, |element| {
             super::matches_class_names(element, &class_names)
         })
@@ -366,9 +456,9 @@ fn invalid_selector_error(context: &mut Context, selector: &str) -> boa_engine::
 
 fn query_selector(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let root_id = this_node_id(this)?;
     let selector = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
-    let node_id = match ctx.doc.borrow().query_selector(&selector) {
+    let node_id = match ctx.doc.borrow().query_selector_in(root_id, &selector) {
         Ok(node_id) => node_id,
         Err(_) => return Err(invalid_selector_error(context, &selector)),
     };
@@ -381,9 +471,9 @@ fn query_selector_all(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let ctx = dom_ctx(context)?;
-    let _ = this_node_id(this)?;
+    let root_id = this_node_id(this)?;
     let selector = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?;
-    let matches = match ctx.doc.borrow().query_selector_all(&selector) {
+    let matches = match ctx.doc.borrow().query_selector_all_in(root_id, &selector) {
         Ok(matches) => matches,
         Err(_) => return Err(invalid_selector_error(context, &selector)),
     };
