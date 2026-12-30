@@ -36,6 +36,40 @@ fn query_for_font_styles<'a>(
     query
 }
 
+/// Convert the character count of a text input to a CSS pixel width.
+/// https://html.spec.whatwg.org/multipage/rendering.html#converting-a-character-width-to-pixels
+pub(crate) fn text_input_width(
+    ctx: &mut FontContext,
+    font: &FontStyles,
+    columns: u32,
+) -> Option<f32> {
+    use parley::fontique::QueryStatus;
+    use skrifa::instance::Size;
+
+    let mut query = query_for_font_styles(ctx, font);
+    let mut width = None;
+    query.matches_with(|matched| {
+        let Ok(face) = skrifa::FontRef::from_index(matched.blob.as_ref(), matched.index) else {
+            return QueryStatus::Continue;
+        };
+        let variations = stylo_to_parley::font_variations(&font.font_variation_settings);
+        let location = face.axes().location(
+            variations
+                .iter()
+                .map(|v| (skrifa::Tag::from_be_bytes(v.tag.to_bytes()), v.value)),
+        );
+        let metrics = face.metrics(Size::new(font.font_size.used_size().px()), &location);
+        if let (Some(avg), Some(max)) = (metrics.average_width, metrics.max_width)
+            && avg > 0.
+            && max > 0.
+        {
+            width = Some(columns.saturating_sub(1) as f32 * avg + max);
+        }
+        QueryStatus::Stop
+    });
+    width
+}
+
 #[derive(Clone)]
 pub(crate) struct ApaceFontMetricsProvider {
     pub(crate) font_ctx: Arc<Mutex<FontContext>>,
