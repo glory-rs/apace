@@ -336,6 +336,8 @@ impl LayoutPassState<'_> {
             && inline_layout.layout.inline_boxes().len() == 0
         {
             inline_layout.overflow_marker = None;
+            inline_layout.clamped_lines = None;
+            inline_layout.block_ellipsis = None;
             // Put layout back
             self.nodes[node_id]
                 .data
@@ -872,6 +874,24 @@ impl LayoutPassState<'_> {
             trailing_empty_line = Some(line_count - 1);
         }
 
+        let count = trailing_empty_line.unwrap_or(line_count);
+        let height_limit = node_size
+            .height
+            .or(node_max_size.height)
+            .map(|h| (h - content_box_inset.vertical_axis_sum()).max(0.) * scale);
+        let clamp = self
+            .doc
+            .clamped_lines(node_id, &inline_layout.layout, count, height_limit);
+        let visible = clamp.unwrap_or(count);
+        if let Some(n) = clamp {
+            height = inline_layout
+                .layout
+                .get(n - 1)
+                .unwrap()
+                .metrics()
+                .block_max_coord;
+        }
+
         #[cfg(feature = "floats")]
         {
             if is_bfc_root {
@@ -891,7 +911,16 @@ impl LayoutPassState<'_> {
         // Unbreakable content (e.g. `white-space: pre` text) may overflow the max advance the
         // lines were broken at. `width` is the advance the lines were broken at, so the actual
         // extent of the line boxes must be taken from the laid-out lines for `content_size`.
-        let content_width = f32_max(width, inline_layout.layout.width()) / scale;
+        let content_width = if clamp.is_some() {
+            inline_layout
+                .layout
+                .lines()
+                .take(visible)
+                .fold(width, |w, line| w.max(line.metrics().advance))
+                / scale
+        } else {
+            f32_max(width, inline_layout.layout.width()) / scale
+        };
 
         let clamped_size = inputs
             .known_dimensions
@@ -924,6 +953,11 @@ impl LayoutPassState<'_> {
         };
         inline_layout.block_offset = block_offset;
         if inputs.run_mode == RunMode::PerformLayout {
+            inline_layout.clamped_lines = clamp;
+            inline_layout.block_ellipsis = clamp.and_then(|_| {
+                self.doc
+                    .block_ellipsis(node_id, &inline_layout.layout, width)
+            });
             inline_layout.overflow_marker =
                 self.doc
                     .overflow_marker(node_id, &inline_layout.layout, width);
@@ -936,7 +970,7 @@ impl LayoutPassState<'_> {
         let mut span_cb_flags = StyleFlags::empty();
         let has_inline_boxes = inline_layout.layout.inline_boxes().len() > 0;
         let lines = has_inline_boxes.then(|| inline_layout.layout.lines());
-        for line in lines.into_iter().flatten() {
+        for (index, line) in lines.into_iter().flatten().enumerate() {
             for item in line.items() {
                 if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
                     let order = ibox_order;
@@ -1060,7 +1094,11 @@ impl LayoutPassState<'_> {
                             },
                         });
                     } else if is_floated {
-                        let layout = self.nodes[NodeId::from_u64(ibox.id)].unrounded_layout_mut();
+                        let data = self.nodes[NodeId::from_u64(ibox.id)].layout_data_mut();
+                        if inputs.run_mode == RunMode::PerformLayout {
+                            data.clamped_out = clamp.is_some_and(|n| index >= n);
+                        }
+                        let layout = &mut data.unrounded_layout;
                         layout.padding = padding; //.map(|p| p / scale);
                         layout.border = border; //.map(|p| p / scale);
                         layout.margin = margin;
@@ -1073,6 +1111,9 @@ impl LayoutPassState<'_> {
                         let size = output.size;
                         let node = &mut self.nodes[NodeId::from_u64(ibox.id)];
 
+                        if inputs.run_mode == RunMode::PerformLayout {
+                            node.layout_data_mut().clamped_out = clamp.is_some_and(|n| index >= n);
+                        }
                         let is_relative = position == takia::Position::Relative;
                         let inset_offset = if is_relative {
                             takia::Point {
@@ -1124,7 +1165,7 @@ impl LayoutPassState<'_> {
         let first_baseline = exports_baseline
             .then(|| inline_layout.layout.lines().next().map(line_baseline))
             .flatten();
-        let last_line_index = trailing_empty_line.unwrap_or(line_count).checked_sub(1);
+        let last_line_index = visible.checked_sub(1);
         let last_baseline = exports_baseline
             .then(|| last_line_index.and_then(|i| inline_layout.layout.get(i)))
             .flatten()

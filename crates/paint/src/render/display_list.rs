@@ -208,7 +208,7 @@ impl ApaceDomPainter<'_, '_> {
             // A marker may depend on the scroll and focus of an owner
             // outside this group, which the inline root's stamp cannot see.
             && !node.element_data().is_some_and(|el| {
-                el.inline_layout_data.as_deref().is_some_and(|text| text.overflow_marker.is_some())
+                el.inline_layout_data.as_deref().is_some_and(|text| text.overflow_marker.is_some() || text.clamped_lines.is_some())
             })
             && node.before().is_none()
             && node.after().is_none()

@@ -1514,6 +1514,10 @@ impl Node {
         use style::computed_values::pointer_events::T as PointerEvents;
         use style::computed_values::visibility::T as Visibility;
 
+        if self.layout_data().clamped_out {
+            return None;
+        }
+
         // Don't hit on visibility:hidden elements
         if let Some(style) = self.primary_styles() {
             if matches!(
@@ -1719,6 +1723,7 @@ impl Node {
 
                 if let Some((cluster, _side)) =
                     Cluster::from_point_exact(layout, x * scale, line_y * scale)
+                    && cluster.path().line_index() < ild.visible_lines()
                 {
                     let node_id = cluster.style().brush.id;
                     if let Some(text_node) = self.tree().get(node_id)
@@ -1782,6 +1787,9 @@ impl Node {
 
         // Use Parley's cluster hit testing (from_point is more forgiving than from_point_exact)
         let (cluster, side) = Cluster::from_point(layout, x * scale, y * scale)?;
+        if cluster.path().line_index() >= inline_layout.visible_lines() {
+            return None;
+        }
 
         // Determine byte offset based on which side of the cluster was clicked
         // For LTR text: left side = start of cluster, right side = end of cluster
@@ -1976,7 +1984,8 @@ impl Node {
         }
 
         // One rect per line box: the union of all of the target's fragments on that line
-        Some(layout.lines().filter_map(move |line| {
+        let lines = layout.lines().take(inline_layout.visible_lines());
+        Some(lines.filter_map(move |line| {
             let line_metrics = line.metrics();
             let mut line_rect: Option<takia::Rect<f32>> = None;
 

@@ -48,7 +48,7 @@ impl HoistedCuts {
             if let Some(text) = doc.tree()[parent]
                 .element_data()
                 .and_then(|el| el.inline_layout_data.as_deref())
-                && text.overflow_marker.is_some()
+                && (text.overflow_marker.is_some() || text.clamped_lines.is_some())
             {
                 let ids = self
                     .0
@@ -71,10 +71,28 @@ impl HoistedCuts {
 
 impl Cuts {
     pub(super) fn new(doc: &BaseDocument, text: &TextLayout) -> Option<Self> {
-        let overflow = text.overflow_view(doc.tree())?;
+        let overflow = text.overflow_view(doc.tree());
+        if overflow.is_none() && text.clamped_lines.is_none() {
+            return None;
+        }
         let mut cuts = Self::default();
         for (index, line) in text.layout.lines().enumerate() {
-            let Some(cut) = overflow.cut(&line) else {
+            if index >= text.visible_lines() {
+                if text.layout.inline_boxes().len() != 0 {
+                    for item in line.items() {
+                        if let PositionedLayoutItem::InlineBox(b) = item
+                            && b.kind == InlineBoxKind::InFlow
+                        {
+                            cuts.hidden.push(NodeId::from_u64(b.id));
+                        }
+                    }
+                }
+                continue;
+            }
+            let Some(cut) = text
+                .block_cut(index, &line)
+                .or_else(|| overflow.as_ref()?.cut(&line))
+            else {
                 continue;
             };
             let edge = cut.edge;
@@ -96,7 +114,7 @@ impl Cuts {
         }
         // A single unwrapped line can contain thousands of inline boxes.
         cuts.hidden.sort_unstable_by_key(|id| id.as_u64());
-        (!cuts.lines.is_empty()).then_some(cuts)
+        (!cuts.lines.is_empty() || !cuts.hidden.is_empty()).then_some(cuts)
     }
 
     pub(super) fn line(&self, index: usize) -> Option<&TextCut> {
@@ -131,6 +149,9 @@ impl ElementCx<'_, '_> {
             }
         };
         Selection::new(anchor, focus).geometry_with(layout, |rect, index| {
+            if index >= text.visible_lines() {
+                return;
+            }
             let mut rect = Rect::new(rect.x0, rect.y0, rect.x1, rect.y1);
             if let Some(cut) = self.cuts.as_ref().and_then(|cuts| cuts.line(index)) {
                 let edge = f64::from(cut.edge);
@@ -191,10 +212,20 @@ impl ElementCx<'_, '_> {
         options: TextPaintOptions,
     ) {
         let marker = text.overflow_marker.as_deref();
-        let lines = text.layout.lines().enumerate().map(|(index, line)| {
-            let cut = self.cuts.as_ref().and_then(|cuts| cuts.line(index));
-            (line, cut.zip(marker))
-        });
+        let lines = text
+            .layout
+            .lines()
+            .take(text.visible_lines())
+            .enumerate()
+            .map(|(index, line)| {
+                let marker = if text.clamped_lines == Some(index + 1) {
+                    text.block_ellipsis.as_deref().or(marker)
+                } else {
+                    marker
+                };
+                let cut = self.cuts.as_ref().and_then(|cuts| cuts.line(index));
+                (line, cut.zip(marker))
+            });
         stroke_text(
             scene,
             lines,

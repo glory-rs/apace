@@ -192,18 +192,49 @@ pub struct OverflowView<'a> {
 }
 
 impl TextLayout {
+    /// Unlike inline overflow, a block marker is shown on the last retained
+    /// line even when the line itself fits.
+    pub fn block_cut(&self, index: usize, line: &Line<'_, TextBrush>) -> Option<TextCut> {
+        if self.clamped_lines != Some(index + 1) {
+            return None;
+        }
+        let marker = self.block_ellipsis.as_deref()?;
+        let m = line.metrics();
+        let start = m.inline_min_coord.max(0.);
+        let end = m.inline_max_coord.min(marker.width);
+        let width = marker.layout.full_width();
+        let rtl = self.layout.is_rtl();
+        cut_edge(line, rtl, start, end, width).or(Some(TextCut {
+            edge: m.inline_min_coord + m.offset,
+            glyph_index: 0,
+            cluster_index: 0,
+            marker_width: width,
+            rtl,
+        }))
+    }
+
     /// Return a byte offset in the source text, excluding generated bidi controls.
     /// Selection treats the marker as one selectable unit. Use its *visible*
     /// midpoint even when the marker is wider than the remaining space.
     pub(crate) fn marker_offset(&self, tree: &NodeTree, x: f32, y: f32) -> Option<usize> {
-        let overflow = self.overflow_view(tree)?;
+        let overflow = self.overflow_view(tree);
+        if overflow.is_none() && self.block_ellipsis.is_none() {
+            return None;
+        }
         let x = x * self.layout.scale();
         let y = (y - self.block_offset) * self.layout.scale();
-        let line = self.layout.lines().find(|line| {
-            let m = line.metrics();
-            y >= m.block_min_coord && y < m.block_max_coord
-        })?;
-        let cut = overflow.cut(&line)?;
+        let (index, line) = self
+            .layout
+            .lines()
+            .take(self.visible_lines())
+            .enumerate()
+            .find(|(_, line)| {
+                let m = line.metrics();
+                y >= m.block_min_coord && y < m.block_max_coord
+            })?;
+        let cut = self
+            .block_cut(index, &line)
+            .or_else(|| overflow?.cut(&line))?;
         if cut.marker_width <= 0.0 || (cut.rtl && x > cut.edge) || (!cut.rtl && x < cut.edge) {
             return None;
         }
