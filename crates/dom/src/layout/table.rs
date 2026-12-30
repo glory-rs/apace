@@ -40,6 +40,7 @@ pub struct TableTreeWrapper<'a, 'doc> {
 pub struct TableContext {
     pub style: takia::Style<Atom>,
     pub cells: Vec<TableCell>,
+    pub(super) captions_only: bool,
     /// Absolutely positioned descendants of the table's row groups and rows (and of the
     /// table itself). They take no part in the table grid.
     pub oof_children: Vec<(NodeId, takia::Position)>,
@@ -251,6 +252,10 @@ pub(crate) fn build_table_context(
             }
         }
     }
+    // Captions are independent block boxes of the table wrapper. When
+    // there is no grid, keep them out of the cell collector so they retain
+    // their layout damage and contribute their own intrinsic size.
+    let mut captions = Vec::new();
     let mut first_cell_border: Option<ServoArc<Border>> = None;
     // Percentage widths set on first-row cells: (column index, percentage, padding + border)
     let mut percent_columns: Vec<(u16, f32, f32)> = Vec::new();
@@ -269,6 +274,14 @@ pub(crate) fn build_table_context(
     for order in 0..3 {
         for child_id in children.iter().copied() {
             if row_group_order(doc, child_id) != order {
+                continue;
+            }
+            if doc.nodes[child_id]
+                .display_style()
+                .is_some_and(|d| d.outside() == DisplayOutside::TableCaption)
+                && !doc.nodes[child_id].is_out_of_flow()
+            {
+                captions.push(child_id);
                 continue;
             }
             collect_table_cells(
@@ -405,9 +418,25 @@ pub(crate) fn build_table_context(
         };
     }
 
+    let captions_only =
+        !captions.is_empty() && rows.is_empty() && num_columns == 0 && cells.is_empty();
+    if captions_only {
+        captions.sort_by_key(|&id| {
+            doc.nodes[id].primary_styles().is_some_and(|s| {
+                s.slow_clone_caption_side() == style::values::computed::table::CaptionSide::Bottom
+            })
+        });
+    } else {
+        // Captions around a populated grid still need a separate wrapper.
+        // Preserve the existing damage handling for unconstructed boxes.
+        for id in captions.drain(..) {
+            doc.nodes[id].remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+        }
+    }
     let layout_children = cells
         .iter()
         .map(|cell| cell.node_id)
+        .chain(captions)
         .chain(oof_children.iter().map(|(node_id, _)| *node_id))
         .collect();
     let root_node = &mut doc.nodes[table_root_node_id];
@@ -417,6 +446,7 @@ pub(crate) fn build_table_context(
         TableContext {
             style,
             cells,
+            captions_only,
             oof_children,
             rows,
             columns,

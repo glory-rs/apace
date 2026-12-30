@@ -1070,6 +1070,11 @@ impl LayoutPassState<'_> {
         );
 
         let pbw = container_pb.horizontal_components().sum() * scale;
+        // The wrapper shrink-wraps its captions. Preserve the fractional
+        // advance in both measurement passes to avoid shifting centered text.
+        let is_caption = self.nodes[node_id]
+            .display_style()
+            .is_some_and(|d| d.outside() == DisplayOutside::TableCaption);
         let width = known_dimensions
             .width
             .map(|w| (w * scale) - pbw)
@@ -1180,8 +1185,9 @@ impl LayoutPassState<'_> {
                 let computed_width = if computed_width == max_content_width
                     && float_width == 0.
                     && inline_layout.layout.inline_boxes().len() == 0
-                    && self.nodes[node_id].display_style()
-                        == Some(style::values::computed::Display::InlineBlock)
+                    && (is_caption
+                        || self.nodes[node_id].display_style()
+                            == Some(style::values::computed::Display::InlineBlock))
                 {
                     computed_width
                 } else {
@@ -1229,7 +1235,7 @@ impl LayoutPassState<'_> {
                 .inline_layout_data = Some(inline_layout);
 
             let measured_size = inputs.known_dimensions.unwrap_or(takia::Size {
-                width: width.ceil() / scale,
+                width: if is_caption { width } else { width.ceil() } / scale,
                 // Height is ignored if RequestedAxis if Horizontal
                 height: 0.0,
             });
