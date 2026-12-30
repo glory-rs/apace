@@ -3060,6 +3060,7 @@ impl BaseDocument {
             {
                 let local = node.content_to_page(self.viewport().scale_f64()).inverse()
                     * kurbo::Point::new(x.into(), y.into());
+                let local = node.text_to_content(text, 1.).inverse() * local;
                 if let Some(offset) =
                     text.marker_offset(self.tree(), local.x as f32, local.y as f32)
                 {

@@ -1365,6 +1365,7 @@ impl ElementCx<'_, '_> {
         };
         if !self.element.is_static_container_tag()
             || !self.node.flags.is_plain_text_leaf()
+            || self.node.vertical_inline_text(text)
             || self.cuts.is_some()
             || self.list_item.is_some()
             || self.custom_widget_scene.is_some()
@@ -1441,12 +1442,9 @@ impl ElementCx<'_, '_> {
                     panic!("Tried to render node marked as inline root that does not have an inline layout: {:?}", self.node);
                 });
 
-            let pos = Point {
-                x: pos.x,
-                y: pos.y + text_layout.block_offset as f64,
-            };
-            let transform =
-                self.transform * Affine::translate((pos.x * self.scale, pos.y * self.scale));
+            let transform = self.transform
+                * Affine::translate((pos.x * self.scale, pos.y * self.scale))
+                * self.node.text_to_content(text_layout, self.scale);
 
             // Render inline element backgrounds (e.g. `<span style="background: ...">`)
             // behind the text and selection highlight.

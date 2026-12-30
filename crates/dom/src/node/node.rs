@@ -1739,10 +1739,12 @@ impl Node {
             if let Some(ild) = element_data.inline_layout_data.as_ref() {
                 let layout = &ild.layout;
                 let scale = layout.scale();
-                let line_y = y - ild.block_offset;
+                let point =
+                    self.text_to_content(ild, 1.).inverse() * kurbo::Point::new(x.into(), y.into());
+                let line_y = point.y as f32;
 
                 if let Some((cluster, _side)) =
-                    Cluster::from_point_exact(layout, x * scale, line_y * scale)
+                    Cluster::from_point_exact(layout, point.x as f32 * scale, line_y * scale)
                     && cluster.path().line_index() < ild.visible_lines()
                     && ild
                         .replacement_line_bounds(cluster.path().line_index())
@@ -1792,6 +1794,37 @@ impl Node {
         }
     }
 
+    // Parley shapes in inline/block coordinates. A sideways line rotates
+    // clockwise into the physical content box. In vertical-lr each column
+    // has a separate origin, so only a single column shares one transform.
+    pub fn vertical_inline_text(&self, text: &super::TextLayout) -> bool {
+        self.primary_styles().is_some_and(|style| {
+            let wm = style.writing_mode;
+            wm.swaps_axes()
+                && !wm.line_left_is_bottom()
+                && (wm.block_left_is_end() || text.layout.len() == 1)
+                && text.layout.inline_boxes().len() == 0
+        })
+    }
+
+    pub fn text_to_content(&self, text: &super::TextLayout, scale: f64) -> Affine {
+        let block = f64::from(text.block_offset);
+        if !self.vertical_inline_text(text) {
+            return Affine::translate((0., block * scale));
+        }
+        let origin = if self
+            .primary_styles()
+            .unwrap()
+            .writing_mode
+            .block_left_is_end()
+        {
+            f64::from(self.final_layout().content_box_width()) - block
+        } else {
+            f64::from(text.layout.height() / text.layout.scale()) + block
+        };
+        Affine::new([0., 1., -1., 0., origin * scale, 0.])
+    }
+
     /// Get the text byte offset at a given point, using coordinates already transformed
     /// to be relative to this inline root's content box.
     /// Returns Some(byte_offset) if the point hits text, None otherwise.
@@ -1802,12 +1835,14 @@ impl Node {
 
         let element_data = self.element_data()?;
         let inline_layout = element_data.inline_layout_data.as_ref()?;
+        let point = self.text_to_content(inline_layout, 1.).inverse()
+            * kurbo::Point::new(x.into(), y.into());
+        let (x, y) = (point.x as f32, point.y as f32);
         if let Some(offset) = inline_layout.marker_offset(self.tree(), x, y) {
             return Some(offset);
         }
         let layout = &inline_layout.layout;
         let scale = layout.scale();
-        let y = y - inline_layout.block_offset;
 
         // Use Parley's cluster hit testing (from_point is more forgiving than from_point_exact)
         let (cluster, side) = Cluster::from_point(layout, x * scale, y * scale)?;
@@ -1988,7 +2023,8 @@ impl Node {
         let root_layout = inline_root.unrounded_layout();
         let content_box_inset = root_layout.padding + root_layout.border;
         let origin_x = content_box_inset.left;
-        let origin_y = content_box_inset.top + inline_layout.block_offset;
+        let origin_y = content_box_inset.top;
+        let to_content = inline_root.text_to_content(inline_layout, 1.);
 
         fn union(acc: &mut Option<takia::Rect<f32>>, left: f32, top: f32, right: f32, bottom: f32) {
             *acc = Some(match *acc {
@@ -2047,11 +2083,19 @@ impl Node {
                 }
             }
 
-            line_rect.map(|rect| takia::Rect {
-                left: origin_x + rect.left / scale,
-                top: origin_y + rect.top / scale,
-                right: origin_x + rect.right / scale,
-                bottom: origin_y + rect.bottom / scale,
+            line_rect.map(|rect| {
+                let rect = to_content.transform_rect_bbox(KurboRect::new(
+                    (rect.left / scale).into(),
+                    (rect.top / scale).into(),
+                    (rect.right / scale).into(),
+                    (rect.bottom / scale).into(),
+                ));
+                takia::Rect {
+                    left: origin_x + rect.x0 as f32,
+                    top: origin_y + rect.y0 as f32,
+                    right: origin_x + rect.x1 as f32,
+                    bottom: origin_y + rect.y1 as f32,
+                }
             })
         }))
     }

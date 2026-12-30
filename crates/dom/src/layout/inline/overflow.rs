@@ -1,5 +1,5 @@
 //! Resolve the inline-end marker after line breaking and alignment.
-use apace_stylo_takia::CopyStyleGetters;
+use apace_stylo_takia::{CopyStyleGetters, WritingModeExt};
 use apace_traits::node_id::NodeId;
 use style::values::computed::Overflow;
 use style::values::generics::box_::{BlockEllipsis, MaxLinesKeyword};
@@ -120,7 +120,12 @@ impl BaseDocument {
         let owner = self.overflow_owner(id)?;
         let styles = self.nodes[owner].primary_styles()?.clone();
         // Text in an anonymous flex/grid item is not a line of its parent.
-        if styles.get_box().overflow_x == Overflow::Visible
+        let overflow = if styles.writing_mode.swaps_axes() {
+            styles.get_box().overflow_y
+        } else {
+            styles.get_box().overflow_x
+        };
+        if overflow == Overflow::Visible
             || !matches!(
                 styles.clone_display().inside(),
                 DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell

@@ -451,7 +451,7 @@ impl TextLayout {
             return None;
         }
         let x = x * self.layout.scale();
-        let y = (y - self.block_offset) * self.layout.scale();
+        let y = y * self.layout.scale();
         let (index, line) = self
             .layout
             .lines()
@@ -496,7 +496,13 @@ impl TextLayout {
         {
             return None;
         }
-        let scroll = owner.scroll_offset().x as f32 * self.layout.scale();
+        let offset = owner.scroll_offset();
+        let scroll = if owner.vertical_inline_text(self) {
+            offset.y
+        } else {
+            offset.x
+        } as f32
+            * self.layout.scale();
         let rtl = self.layout.is_rtl();
         Some(marker.view(rtl, scroll))
     }
