@@ -478,8 +478,15 @@ impl TextLayout {
                 best_hyphen = hyphen;
             }
         }
-        if mixed && best.uses_root_metrics {
-            return None;
+        // If even the first word would displace the marker, use whole
+        // typographic units, including preserved spaces, even under nowrap.
+        // Unlike text-overflow the block marker takes precedence over the
+        // first character when they cannot both fit.
+        if best.uses_root_metrics
+            && let Some(fit) = cut_edge(line, rtl, start, end, width)
+            && fit.marker_width + EPSILON >= width
+        {
+            best = fit;
         }
         Some((best, best_hyphen))
     }
