@@ -328,6 +328,36 @@ fn leading_inline_padding(
     start
 }
 
+// A relative inline surrounding all the text can move the entire line
+// without changing its measure. Mixed runs need per-fragment offsets.
+fn relative_line_offset(nodes: &crate::NodeTree, id: NodeId, width: f32, rtl: bool) -> f32 {
+    let root = &nodes[id];
+    let [child] = root.children.as_slice() else {
+        return 0.;
+    };
+    let span = &nodes[*child];
+    if !span.is_non_atomic_inline()
+        || root.before().is_some()
+        || root.after().is_some()
+        || root
+            .element_data()
+            .is_some_and(|e| e.list_item_data.is_some())
+    {
+        return 0.;
+    }
+    let style = span.layout_style();
+    if style.position() != takia::Position::Relative {
+        return 0.;
+    }
+    let inset = style.inset();
+    let left = inset.left.maybe_resolve(width, resolve_calc_value);
+    let right = inset
+        .right
+        .maybe_resolve(width, resolve_calc_value)
+        .map(|v| -v);
+    if rtl { right.or(left) } else { left.or(right) }.unwrap_or(0.)
+}
+
 /// Layout inputs for an atomic inline box, with any sizing keyword on its `width` style
 /// (`min-content`, `max-content`, `fit-content`, `fit-content(...)`, `stretch`) resolved
 /// into the available space or known width the box is measured with.
@@ -1358,6 +1388,38 @@ impl LayoutPassState<'_> {
                 );
             }
         }
+        // Move the shaped lines before computing ellipses. Keep the line
+        // measure fixed so wrapping is unchanged. Parley then supplies the
+        // translated positions to painting, caret and selection geometry.
+        let relative_x = if !balance
+            && !inline_layout.has_float_exclusions
+            && inline_layout.layout.inline_boxes().len() == 0
+            && self.nodes[node_id]
+                .primary_styles()
+                .is_some_and(|s| s.get_box().line_clamp.max_lines.is_none())
+            && self.clamp_target.is_none()
+        {
+            relative_line_offset(
+                &self.doc.nodes,
+                node_id,
+                width / scale,
+                container_direction.is_rtl(),
+            ) * scale
+        } else {
+            0.
+        };
+        if relative_x != 0. {
+            let mut breaker = inline_layout.layout.break_lines();
+            breaker.state_mut().set_layout_max_advance(width);
+            loop {
+                breaker.state_mut().set_line_max_advance(width);
+                breaker.state_mut().set_line_x(relative_x);
+                if breaker.break_next().is_none() {
+                    break;
+                }
+            }
+            breaker.finish();
+        }
         let (alignment, last_line_alignment) = self.nodes[node_id]
             .primary_styles()
             .map(|s| {
@@ -1531,7 +1593,17 @@ impl LayoutPassState<'_> {
         // Unbreakable content (e.g. `white-space: pre` text) may overflow the max advance the
         // lines were broken at. `width` is the advance the lines were broken at, so the actual
         // extent of the line boxes must be taken from the laid-out lines for `content_size`.
-        let content_width = if clamp.is_some() {
+        let content_width = if relative_x != 0. {
+            let extra = if container_direction.is_rtl() {
+                -relative_x
+            } else {
+                relative_x
+            };
+            inline_layout.layout.lines().fold(width, |w, line| {
+                let m = line.metrics();
+                w.max(m.advance - m.hanging_advance + m.indent.max(0.) + extra.max(0.))
+            }) / scale
+        } else if clamp.is_some() {
             inline_layout
                 .layout
                 .lines()
