@@ -808,7 +808,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                                 cx.draw_custom_widget(scene);
                                 cx.draw_sub_document(scene);
                                 cx.draw_input(scene);
-                                cx.draw_text_input_text(scene, scrolled_position);
+                                cx.draw_text_input_text(scene, content_position);
                                 // Inline text already inherits the scrolled transform.
                                 cx.draw_inline_layout(scene, content_position);
                                 cx.draw_marker(scene, scrolled_position);
@@ -1413,16 +1413,31 @@ impl ElementCx<'_, '_> {
                 };
             }
 
-            // Render text
+            // Use the display editor (masked for passwords). A focused
+            // control must show the actual scrollable caret and selection.
+            let layout = input_data.display_editor().try_layout().unwrap();
+            let marker = input_data
+                .overflow_marker
+                .as_deref()
+                .filter(|_| !self.node.is_focussed() && scroll_x == 0.);
+            let cuts = marker.map(|marker| {
+                let view = marker.view(
+                    layout.is_rtl(),
+                    (self.node.scroll_offset().x * self.scale) as f32,
+                );
+                layout
+                    .lines()
+                    .map(|line| view.cut(&line))
+                    .collect::<Vec<_>>()
+            });
+            let lines = layout.lines().enumerate().map(|(i, line)| {
+                let cut = cuts.as_ref().and_then(|cuts| cuts[i].as_ref());
+                (line, cut.zip(marker))
+            });
             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
             crate::text::stroke_text(
                 scene,
-                input_data
-                    .display_editor()
-                    .try_layout()
-                    .unwrap()
-                    .lines()
-                    .map(|line| (line, None)),
+                lines,
                 self.context.dom,
                 transform,
                 TextPaintOptions {

@@ -119,6 +119,9 @@ pub enum GeneratedTextInputEvent {
 }
 
 pub struct TextInputData {
+    /// The editor keeps the full value, even while the unfocused control
+    /// paints a clipped presentation of it.
+    pub overflow_marker: Option<Box<OverflowMarker>>,
     /// A parley TextEditor instance
     pub editor: Box<parley::PlainEditor<TextBrush>>,
     password: Option<Password>,
@@ -179,6 +182,7 @@ impl TextInputData {
         let editor = Box::new(parley::PlainEditor::new(16.0));
         Self {
             editor,
+            overflow_marker: None,
             password: None,
             placeholder: None,
             placeholder_width: None,

@@ -268,11 +268,17 @@ impl TextLayout {
         }
         let scroll = owner.scroll_offset().x as f32 * self.layout.scale();
         let rtl = self.layout.is_rtl();
-        Some(OverflowView {
-            marker,
+        Some(marker.view(rtl, scroll))
+    }
+}
+
+impl OverflowMarker {
+    pub fn view(&self, rtl: bool, scroll: f32) -> OverflowView<'_> {
+        OverflowView {
+            marker: self,
             scroll,
             rtl,
-        })
+        }
     }
 }
 
