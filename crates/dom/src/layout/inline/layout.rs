@@ -1358,7 +1358,7 @@ impl LayoutPassState<'_> {
                 );
             }
         }
-        let (mut alignment, last_line_alignment) = self.nodes[node_id]
+        let (alignment, last_line_alignment) = self.nodes[node_id]
             .primary_styles()
             .map(|s| {
                 (
@@ -1368,11 +1368,14 @@ impl LayoutPassState<'_> {
             })
             .unwrap_or((parley::layout::Alignment::Start, None));
 
+        let mut alignment = alignment;
         // Resolve start/end independently for each plaintext paragraph. Use
         // physical right alignment with a tight alignment box for left lines.
         let plaintext = !inline_layout.paragraphs.is_empty()
             && !balance
             && !inline_layout.has_float_exclusions
+            // Keep origins supplied by a positioned inline or a custom slot.
+            && inline_layout.layout.get(0).is_some_and(|line| line.metrics().inline_min_coord == 0.)
             && resolved_text_indent == 0.
             && first_chars.is_none()
             && width.is_finite()
