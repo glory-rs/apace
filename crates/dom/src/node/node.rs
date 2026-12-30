@@ -1773,7 +1773,7 @@ impl Node {
         let element_data = self.element_data()?;
         let inline_layout = element_data.inline_layout_data.as_ref()?;
         if let Some(offset) = inline_layout.marker_offset(self.tree(), x, y) {
-            return Some(inline_layout.text_offset(offset));
+            return Some(offset);
         }
         let layout = &inline_layout.layout;
         let scale = layout.scale();

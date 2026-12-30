@@ -3028,14 +3028,19 @@ impl BaseDocument {
         // CSS Overflow keeps the original pointer target under a marker.
         // If that target is an atomic box (possibly hoisted) or its child,
         // resolve selection against the outer line in its own coordinates.
-        let inline_root = hit_node.inline_root_ancestor()?;
-        let mut ancestor = if hit.is_text || hit_node.id == inline_root.id {
-            inline_root.layout_parent.get()
-        } else {
-            Some(inline_root.id)
-        };
-        while let Some(id) = ancestor {
-            let node = self.get_node(id)?;
+        // An out-of-flow box may have its own marker, but its contents
+        // cannot be elided by a line outside that box.
+        let mut roots = std::iter::successors(Some(hit_node), |node| {
+            if node.is_out_of_flow() {
+                return None;
+            }
+            self.get_node(node.layout_parent.get()?)
+        })
+        .filter(|node| node.flags.is_inline_root());
+        let inline_root = roots.next()?;
+        // Direct text hits already have coordinates in the innermost root.
+        let indirect = (!hit.is_text && hit_node.id != inline_root.id).then_some(inline_root);
+        for node in indirect.into_iter().chain(roots) {
             if let Some(text) = node
                 .element_data()
                 .and_then(|el| el.inline_layout_data.as_deref())
@@ -3046,10 +3051,9 @@ impl BaseDocument {
                 if let Some(offset) =
                     text.marker_offset(self.tree(), local.x as f32, local.y as f32)
                 {
-                    return Some((id, offset));
+                    return Some((node.id, offset));
                 }
             }
-            ancestor = node.layout_parent.get();
         }
         let byte_offset = inline_root.text_offset_at_point(hit.x, hit.y)?;
         Some((inline_root.id, byte_offset))

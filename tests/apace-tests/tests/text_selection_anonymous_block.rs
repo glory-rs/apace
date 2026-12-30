@@ -321,3 +321,40 @@ fn bidi_override_marker_and_visible_hits_use_logical_offsets() {
     doc.set_text_selection(id, 0, id, 13);
     assert_eq!(doc.get_selected_text().as_deref(), Some("ABCDEF 123456"));
 }
+
+#[test]
+fn positioned_text_over_the_marker_keeps_its_own_selection() {
+    for overlay in [
+        "<span id='label' style='position:absolute;left:6ch;top:0'>XY</span>",
+        "<span style='position:fixed;left:6ch;top:0;z-index:1'><span id='label' style='display:block'>XY</span></span>",
+    ] {
+        let mut doc = overflow_doc("position:relative", &format!("0123456789abcdef{overlay}"));
+        let id = doc.get_element_by_id("label").unwrap();
+        let ch = doc.get_node(id).unwrap().final_layout().size.width / 2.;
+        let near = (6.25 * ch, 15.);
+        let far = (7.75 * ch, 15.);
+        assert_eq!(doc.element_from_point(near.0, near.1), Some(id));
+        assert_eq!(doc.find_text_position(near.0, near.1), Some((id, 0)));
+        assert_eq!(doc.find_text_position(far.0, far.1), Some((id, 2)));
+        drag(&mut doc, near, far);
+        assert_eq!(doc.get_selected_text().as_deref(), Some("XY"));
+    }
+}
+
+#[test]
+fn marker_over_an_inline_box_uses_the_outer_logical_offsets() {
+    let mut doc = overflow_doc(
+        "",
+        "<bdo dir='rtl'>ABCDEF</bdo><span id='atom' style='display:inline-block;width:3ch'>XYZ</span>hidden",
+    );
+    let id = doc.get_element_by_id("box").unwrap();
+    let atom = doc.get_element_by_id("atom").unwrap();
+    let ch = doc.get_node(id).unwrap().final_layout().size.width / 8.5;
+    let near = (6.25 * ch, 15.);
+    let far = (7.75 * ch, 15.);
+    assert_eq!(doc.element_from_point(far.0, far.1), Some(atom));
+    assert_eq!(doc.find_text_position(near.0, near.1), Some((id, 6)));
+    assert_eq!(doc.find_text_position(far.0, far.1), Some((id, 12)));
+    drag(&mut doc, near, far);
+    assert_eq!(doc.get_selected_text().as_deref(), Some("hidden"));
+}

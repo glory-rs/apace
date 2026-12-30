@@ -192,6 +192,7 @@ pub struct OverflowView<'a> {
 }
 
 impl TextLayout {
+    /// Return a byte offset in the source text, excluding generated bidi controls.
     /// Selection treats the marker as one selectable unit. Use its *visible*
     /// midpoint even when the marker is wider than the remaining space.
     pub(crate) fn marker_offset(&self, tree: &NodeTree, x: f32, y: f32) -> Option<usize> {
@@ -212,11 +213,12 @@ impl TextLayout {
         // byte offset may be on the far side of the marker.
         let rtl = parley::Cluster::from_byte_index(&self.layout, hidden.start)?.is_rtl();
         let left_half = x < (bounds.start + bounds.end) * 0.5;
-        Some(if left_half == rtl {
+        let offset = if left_half == rtl {
             hidden.end
         } else {
             hidden.start
-        })
+        };
+        Some(self.text_offset(offset))
     }
 
     pub fn overflow_view(&self, tree: &NodeTree) -> Option<OverflowView<'_>> {
