@@ -441,7 +441,16 @@ impl LayoutPassState<'_> {
             builder.push_text(&inline.text[..end]);
             builder.pop_style_span();
         }
-        builder.push_text(&inline.text[end..]);
+        // A plain first-line reshape can only contain controls inserted
+        // at plaintext paragraph boundaries. Replay them at their original
+        // byte positions so subsequent run ranges still map to DOM text.
+        let mut cursor = end;
+        for &(offset, _) in &inline.bidi_controls {
+            builder.push_text(&inline.text[cursor..offset]);
+            builder.push_text("\u{2068}");
+            cursor = offset;
+        }
+        builder.push_text(&inline.text[cursor..]);
         builder.build_into(&mut inline.layout);
     }
 
@@ -1514,7 +1523,6 @@ impl LayoutPassState<'_> {
             // Keep origins supplied by a positioned inline or a custom slot.
             && inline_layout.layout.get(0).is_some_and(|line| line.metrics().inline_min_coord == 0.)
             && resolved_text_indent == 0.
-            && first_chars.is_none()
             && width.is_finite()
             && last_line_alignment.is_none()
             && matches!(alignment, parley::Alignment::Start | parley::Alignment::End)
@@ -1536,8 +1544,14 @@ impl LayoutPassState<'_> {
             let mut breaker = inline_layout.layout.break_lines();
             breaker.state_mut().set_layout_max_advance(width);
             breaker.state_mut().set_line_max_advance(width);
-            for measure in measures {
-                breaker.break_next();
+            for (index, measure) in measures.into_iter().enumerate() {
+                if index == 0
+                    && let Some(chars) = first_chars
+                {
+                    breaker.break_next_with_length(chars);
+                } else {
+                    breaker.break_next();
+                }
                 breaker.set_prior_line_width(measure);
             }
             breaker.finish();
