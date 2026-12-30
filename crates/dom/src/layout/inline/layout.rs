@@ -1020,8 +1020,20 @@ impl LayoutPassState<'_> {
                     AvailableSpace::Definite(limit) => (limit * scale)
                         .min(max_content_width + float_width)
                         .max(min_content_width),
-                }
-                .ceil();
+                };
+                // An auto-sized atomic text box contributes its advance to
+                // the next inline's origin. Rounding every max-content box
+                // separately accumulates extra space across adjacent spans.
+                let computed_width = if computed_width == max_content_width
+                    && float_width == 0.
+                    && inline_layout.layout.inline_boxes().len() == 0
+                    && self.nodes[node_id].display_style()
+                        == Some(style::values::computed::Display::InlineBlock)
+                {
+                    computed_width
+                } else {
+                    computed_width.ceil()
+                };
 
                 let style_width = node_size.width.map(|w| w * scale);
                 let min_width = node_min_size.width.map(|w| w * scale);
