@@ -11,7 +11,7 @@ use crate::{BaseDocument, stylo_to_parley};
 
 impl BaseDocument {
     /// Intersect a line count with the lines fitting the definite content
-    /// height for auto clamping. Keep at least the first line.
+    /// height for auto clamping. A short container can suppress all lines.
     pub(super) fn clamped_lines(
         &self,
         id: NodeId,
@@ -43,7 +43,7 @@ impl BaseDocument {
                 .take(limit)
                 .take_while(|line| line.metrics().block_max_coord <= height + 0.01)
                 .count();
-            limit = limit.min(fit.max(1));
+            limit = limit.min(fit);
         }
         (limit < count).then_some(limit)
     }

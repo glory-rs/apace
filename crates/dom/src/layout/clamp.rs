@@ -9,11 +9,12 @@ use takia::{
 use super::{LayoutPassState, resolve_calc_value};
 use crate::{NodeId, dom_node_id};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Target {
     pub owner: NodeId,
     pub id: NodeId,
-    pub lines: usize,
+    /// None denotes a break between boxes, with no inline marker.
+    pub lines: Option<usize>,
 }
 
 pub(super) struct Budget {
@@ -70,9 +71,8 @@ impl LayoutPassState<'_> {
             let scale = text.layout.scale();
             for (index, line) in text.layout.lines().take(text.content_lines()).enumerate() {
                 if budget.remaining == 0
-                    || (budget.last.is_some()
-                        && top + line.metrics().block_max_coord / scale + bottom + margin.resolve()
-                            > budget.height + 0.01)
+                    || top + line.metrics().block_max_coord / scale + bottom + margin.resolve()
+                        > budget.height + 0.01
                 {
                     return true;
                 }
@@ -80,7 +80,7 @@ impl LayoutPassState<'_> {
                 budget.last = Some(Target {
                     owner,
                     id,
-                    lines: index + 1,
+                    lines: Some(index + 1),
                 });
             }
             return false;
@@ -102,13 +102,27 @@ impl LayoutPassState<'_> {
                 || style.style.clone_float().is_floating();
             let offset = top + layout.location.y;
             let margin = margin.collapse_with_margin(layout.margin.bottom);
-            if budget.last.is_some()
-                && (independent || !style.size().height.is_auto())
-                && offset + layout.size.height + bottom + margin.resolve() > budget.height + 0.01
+            let available = budget.height - offset - bottom - margin.resolve();
+            let fits = layout.size.height <= available + 0.01;
+            // Descendants overflowing a height-constrained box cannot
+            // increase its contribution to the ancestor's auto height.
+            let min_height = style
+                .min_size()
+                .height
+                .resolve_or_zero(None, resolve_calc_value);
+            if !fits
+                && (independent || !style.size().height.is_auto() || min_height > available + 0.01)
             {
                 return true;
             }
             if independent {
+                if budget.height.is_finite() {
+                    budget.last = Some(Target {
+                        owner,
+                        id: child,
+                        lines: None,
+                    });
+                }
                 continue;
             }
 
@@ -123,8 +137,24 @@ impl LayoutPassState<'_> {
             } else {
                 (bottom, margin)
             };
-            if self.scan_lines(owner, child, offset, bottom, margin, budget) {
+            let previous = budget.last;
+            let height = budget.height;
+            // A fitting child can still supply the final line and its
+            // ellipsis. Only its external size contributes to the limit.
+            if fits {
+                budget.height = f32::INFINITY;
+            }
+            let exceeded = self.scan_lines(owner, child, offset, bottom, margin, budget);
+            budget.height = height;
+            if exceeded {
                 return true;
+            }
+            if budget.height.is_finite() && previous == budget.last && fits {
+                budget.last = Some(Target {
+                    owner,
+                    id: child,
+                    lines: None,
+                });
             }
         }
         false
@@ -164,20 +194,31 @@ impl LayoutPassState<'_> {
         ) {
             return full;
         }
-        let Some(target) = budget.last else {
-            return full;
-        };
+        // A limit shorter than the first box leaves an empty container.
+        let target = budget.last.unwrap_or(Target {
+            id: owner,
+            owner,
+            lines: None,
+        });
 
         // Lay out the retained prefix again. Only the path to the last line
         // changes. Keep these shortened results out of the normal child caches.
         let mut restore = Vec::new();
         let mut child = target.id;
-        while child != owner {
-            let parent = self.nodes[child].layout_parent.get().unwrap();
+        loop {
+            let parent = if child == owner {
+                owner
+            } else {
+                self.nodes[child].layout_parent.get().unwrap()
+            };
             self.nodes[child].clear_layout_cache();
             let children = self.nodes[parent].layout_children.borrow();
             let ids = children.as_ref().unwrap();
-            let end = ids.iter().position(|id| *id == child).unwrap() + 1;
+            let end = if child == owner {
+                0
+            } else {
+                ids.iter().position(|id| *id == child).unwrap() + 1
+            };
             let mut kept = ids.clone();
             kept.truncate(end);
             for &sibling in &ids[end..] {
@@ -188,6 +229,9 @@ impl LayoutPassState<'_> {
             drop(children);
             let old = self.nodes[parent].layout_children.replace(Some(kept));
             restore.push((parent, child, old, end));
+            if parent == owner {
+                break;
+            }
             child = parent;
         }
         let previous = self.clamp_target.replace(target);
