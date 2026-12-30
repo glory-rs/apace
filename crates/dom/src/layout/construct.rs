@@ -697,7 +697,7 @@ fn pe_content_text(style: &style::properties::ComputedValues) -> Option<String> 
     }
 }
 
-fn flush_pseudo_elements(doc: &mut BaseDocument, node_id: NodeId) {
+pub(super) fn flush_pseudo_elements(doc: &mut BaseDocument, node_id: NodeId) {
     let (before_style, after_style, before_node_id, after_node_id) = {
         let node = &doc.nodes[node_id];
 

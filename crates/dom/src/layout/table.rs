@@ -521,7 +521,8 @@ fn collect_table_cells(
 ) {
     let node = &mut doc.nodes[node_id];
 
-    if !node.is_element() {
+    // Generated cells are anonymous boxes with their own computed styles.
+    if node.element_data().is_none() {
         return;
     }
 
@@ -594,8 +595,18 @@ fn collect_table_cells(
                 is_constrained: height.is_some(),
             });
 
-            let children = std::mem::take(&mut doc.nodes[node_id].children);
-            for child_id in children.iter().copied() {
+            // Row boxes are flattened into the table grid, so they do not
+            // go through normal child construction. Include generated cells
+            // in tree order without changing the row's DOM children.
+            super::construct::flush_pseudo_elements(doc, node_id);
+            let row = &mut doc.nodes[node_id];
+            let children = std::mem::take(&mut row.children);
+            let cells_in_order = row
+                .before()
+                .into_iter()
+                .chain(children.iter().copied())
+                .chain(row.after());
+            for child_id in cells_in_order {
                 collect_table_cells(
                     doc,
                     child_id,
