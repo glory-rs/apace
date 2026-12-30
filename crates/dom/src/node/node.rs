@@ -1773,7 +1773,7 @@ impl Node {
         let element_data = self.element_data()?;
         let inline_layout = element_data.inline_layout_data.as_ref()?;
         if let Some(offset) = inline_layout.marker_offset(self.tree(), x, y) {
-            return Some(offset);
+            return Some(inline_layout.text_offset(offset));
         }
         let layout = &inline_layout.layout;
         let scale = layout.scale();
@@ -1802,7 +1802,7 @@ impl Node {
             }
         };
 
-        Some(offset)
+        Some(inline_layout.text_offset(offset))
     }
 
     /// Whether this node is a non-atomic inline element: one that has no layout box of its

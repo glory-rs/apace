@@ -282,3 +282,42 @@ fn highlight_covers_the_marker_only_when_its_whole_source_is_selected() {
     assert_eq!(render(6, 16), [white, blue, blue, white]);
     assert_eq!(render(16, 0), [blue, blue, blue, white]);
 }
+
+#[test]
+fn bidi_override_marker_and_visible_hits_use_logical_offsets() {
+    let mut doc = overflow_doc(
+        "direction:rtl; width:10ch; text-overflow:ellipsis",
+        "<bdo dir=rtl>ABCDEF</bdo> 123456",
+    );
+    let id = doc.get_element_by_id("box").unwrap();
+    let layout = doc
+        .get_node(id)
+        .unwrap()
+        .element_data()
+        .unwrap()
+        .inline_layout_data
+        .as_ref()
+        .unwrap();
+    assert_eq!(layout.text, "ABCDEF 123456");
+    let line = layout.layout.get(0).unwrap();
+    let cut = layout
+        .overflow_view(doc.tree())
+        .unwrap()
+        .cut(&line)
+        .unwrap();
+    let marker = cut.marker_bounds();
+    let scale = layout.layout.scale();
+    let left = (marker.start + 1.0) / scale;
+    let right = (marker.end - 1.0) / scale;
+    // The left-hand marker replaces the beginning of the LTR number.
+    assert_eq!(doc.find_text_position(left, 15.), Some((id, 7)));
+    let (root, end) = doc.find_text_position(right, 15.).unwrap();
+    assert_eq!(root, id);
+    assert!((8..13).contains(&end));
+    let width = doc.get_node(id).unwrap().final_layout().size.width;
+    assert_eq!(doc.find_text_position(width - 1., 15.), Some((id, 0)));
+    drag(&mut doc, (left, 15.), (right, 15.));
+    assert_eq!(doc.get_selected_text().unwrap(), &"ABCDEF 123456"[7..end]);
+    doc.set_text_selection(id, 0, id, 13);
+    assert_eq!(doc.get_selected_text().as_deref(), Some("ABCDEF 123456"));
+}

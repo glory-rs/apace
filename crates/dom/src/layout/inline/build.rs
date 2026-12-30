@@ -4,7 +4,9 @@ use markup5ever::local_name;
 use parley::{
     FontContext, InlineBox, InlineBoxKind, LayoutContext, TreeBuilder, WhiteSpaceCollapse,
 };
+use style::computed_values::direction::T as Direction;
 use style::computed_values::position::T as PositionProperty;
+use style::computed_values::unicode_bidi::T as UnicodeBidi;
 use style::values::computed::{Display, Float};
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 
@@ -13,6 +15,45 @@ use crate::layout::replaced::is_inline_box_element;
 use crate::layout::text_transform::{CaseTransform, TextTransformer};
 use crate::node::{ListItemLayout, ListItemLayoutPosition, Marker, TextBrush, TextLayout};
 use crate::{NodeData, stylo_to_parley};
+
+// CSS Writing Modes 3, section 2.2. Use the Unicode bidi algorithm for
+// visual order. Reversing the string would lose cluster and caret positions.
+fn bidi_pair(mode: UnicodeBidi, dir: Direction) -> (&'static str, &'static str) {
+    let rtl = dir == Direction::Rtl;
+    match mode {
+        UnicodeBidi::BidiOverride => (if rtl { "\u{202e}" } else { "\u{202d}" }, "\u{202c}"),
+        UnicodeBidi::IsolateOverride => (
+            if rtl {
+                "\u{2068}\u{202e}"
+            } else {
+                "\u{2068}\u{202d}"
+            },
+            "\u{202c}\u{2069}",
+        ),
+        UnicodeBidi::Embed => (if rtl { "\u{202b}" } else { "\u{202a}" }, "\u{202c}"),
+        UnicodeBidi::Isolate => (if rtl { "\u{2067}" } else { "\u{2066}" }, "\u{2069}"),
+        UnicodeBidi::Plaintext => ("\u{2068}", "\u{2069}"),
+        UnicodeBidi::Normal => ("", ""),
+    }
+}
+
+fn push_controls(
+    builder: &mut TreeBuilder<TextBrush>,
+    controls: &mut Vec<(usize, usize)>,
+    text: &str,
+) {
+    if text.is_empty() {
+        return;
+    }
+    builder.push_text(text);
+    // Pushing a control can flush pending collapsible whitespace.
+    let start = builder.text().len() - text.len();
+    for (index, ch) in text.char_indices() {
+        debug_assert_eq!(ch.len_utf8(), 3);
+        let offset = start + index;
+        controls.push((offset - controls.len() * 3, offset));
+    }
+}
 
 pub(crate) fn build_inline_layout_into(
     nodes: &crate::NodeTree,
@@ -77,12 +118,15 @@ pub(crate) fn build_inline_layout_into(
         }
     };
     // The marker is a separate box, so words in the content don't continue from it.
+    let controls = &mut text_layout.bidi_controls;
+    controls.clear();
     let mut text_transformer = TextTransformer::default();
     text_transformer.word_break(&builder);
 
     if let Some(before_id) = root_node.before() {
         build_inline_layout_recursive(
             &mut builder,
+            controls,
             &mut text_transformer,
             nodes,
             before_id,
@@ -92,6 +136,7 @@ pub(crate) fn build_inline_layout_into(
     for child_id in root_node.children.iter().copied() {
         build_inline_layout_recursive(
             &mut builder,
+            controls,
             &mut text_transformer,
             nodes,
             child_id,
@@ -101,6 +146,7 @@ pub(crate) fn build_inline_layout_into(
     if let Some(after_id) = root_node.after() {
         build_inline_layout_recursive(
             &mut builder,
+            controls,
             &mut text_transformer,
             nodes,
             after_id,
@@ -110,6 +156,15 @@ pub(crate) fn build_inline_layout_into(
 
     let mut span = profile.map(|profile| profile.span(crate::profile::Phase::TextShape));
     text_layout.text = builder.build_into(&mut text_layout.layout);
+    if !controls.is_empty() {
+        let mut generated = controls.iter().peekable();
+        let mut cursor = 0;
+        text_layout.text.retain(|ch| {
+            let keep = generated.next_if(|&&(_, index)| index == cursor).is_none();
+            cursor += ch.len_utf8();
+            keep
+        });
+    }
     if let Some(span) = &mut span {
         span.set_work(text_layout.text.len() as u64);
     }
@@ -118,6 +173,7 @@ pub(crate) fn build_inline_layout_into(
 
     fn build_inline_layout_recursive(
         builder: &mut TreeBuilder<TextBrush>,
+        controls: &mut Vec<(usize, usize)>,
         text_transformer: &mut TextTransformer,
         nodes: &crate::NodeTree,
         node_id: NodeId,
@@ -183,6 +239,7 @@ pub(crate) fn build_inline_layout_into(
                         if let Some(before_id) = node.before() {
                             build_inline_layout_recursive(
                                 builder,
+                                controls,
                                 text_transformer,
                                 nodes,
                                 before_id,
@@ -194,6 +251,7 @@ pub(crate) fn build_inline_layout_into(
                             // CONSTRUCT_BOX);
                             build_inline_layout_recursive(
                                 builder,
+                                controls,
                                 text_transformer,
                                 nodes,
                                 child_id,
@@ -203,6 +261,7 @@ pub(crate) fn build_inline_layout_into(
                         if let Some(after_id) = node.after() {
                             build_inline_layout_recursive(
                                 builder,
+                                controls,
                                 text_transformer,
                                 nodes,
                                 after_id,
@@ -246,19 +305,23 @@ pub(crate) fn build_inline_layout_into(
                         } else {
                             // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC |
                             // CONSTRUCT_BOX);
-                            let style = node
-                                .primary_styles()
-                                .map(|s| stylo_to_parley::style(node.id, &s))
+                            let (open, close) = style
+                                .map(|s| bidi_pair(s.clone_unicode_bidi(), s.clone_direction()))
+                                .unwrap_or_default();
+                            let style = style
+                                .map(|s| stylo_to_parley::style(node.id, s))
                                 .unwrap_or_else(|| parley::TextStyle {
                                     white_space_collapse: WhiteSpaceCollapse::Collapse,
                                     ..Default::default()
                                 });
 
                             builder.push_style_span(style);
+                            push_controls(builder, controls, open);
 
                             if let Some(before_id) = node.before() {
                                 build_inline_layout_recursive(
                                     builder,
+                                    controls,
                                     text_transformer,
                                     nodes,
                                     before_id,
@@ -269,6 +332,7 @@ pub(crate) fn build_inline_layout_into(
                             for child_id in node.children.iter().copied() {
                                 build_inline_layout_recursive(
                                     builder,
+                                    controls,
                                     text_transformer,
                                     nodes,
                                     child_id,
@@ -278,6 +342,7 @@ pub(crate) fn build_inline_layout_into(
                             if let Some(after_id) = node.after() {
                                 build_inline_layout_recursive(
                                     builder,
+                                    controls,
                                     text_transformer,
                                     nodes,
                                     after_id,
@@ -285,6 +350,7 @@ pub(crate) fn build_inline_layout_into(
                                 );
                             }
 
+                            push_controls(builder, controls, close);
                             builder.pop_style_span();
                         }
                     }

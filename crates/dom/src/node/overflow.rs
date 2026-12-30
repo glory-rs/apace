@@ -31,10 +31,14 @@ impl TextCut {
         }
     }
 
-    /// Smallest source selection containing all elided clusters. Bidi runs
+    /// Smallest shaping range containing all elided source clusters. Bidi runs
     /// can place logically disjoint text on the same side of the visual cut.
     /// Only scan the hidden text for selection, never on a normal paint.
-    pub fn elided_range(&self, line: &Line<'_, TextBrush>) -> Option<Range<usize>> {
+    pub fn elided_range(
+        &self,
+        line: &Line<'_, TextBrush>,
+        text: &TextLayout,
+    ) -> Option<Range<usize>> {
         let mut range = Range {
             start: usize::MAX,
             end: 0,
@@ -51,6 +55,13 @@ impl TextCut {
                 continue;
             }
             let bytes = cluster.text_range();
+            // Generated controls have no source text. In particular they must
+            // not determine the direction of a hit on the marker.
+            if cluster.advance() == 0.0
+                && text.text_offset(bytes.start) == text.text_offset(bytes.end)
+            {
+                continue;
+            }
             range.start = range.start.min(bytes.start);
             range.end = range.end.max(bytes.end);
         }
@@ -195,7 +206,7 @@ impl TextLayout {
         if cut.marker_width <= 0.0 || (cut.rtl && x > cut.edge) || (!cut.rtl && x < cut.edge) {
             return None;
         }
-        let hidden = cut.elided_range(&line)?;
+        let hidden = cut.elided_range(&line, self)?;
         let bounds = cut.marker_bounds();
         // With an opposite-direction run at the visual end, the lower
         // byte offset may be on the far side of the marker.

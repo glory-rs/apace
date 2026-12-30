@@ -2,10 +2,10 @@
 use std::collections::HashMap;
 
 use anyrender::PaintScene;
-use apace_dom::node::{TextBrush, TextCut, TextLayout};
+use apace_dom::node::{TextCut, TextLayout};
 use apace_dom::{BaseDocument, NodeId};
 use kurbo::{Affine, Rect};
-use parley::{Affinity, Cursor, InlineBoxKind, Layout, PositionedLayoutItem, Selection};
+use parley::{Affinity, Cursor, InlineBoxKind, PositionedLayoutItem, Selection};
 use peniko::Fill;
 use smallvec::SmallVec;
 
@@ -115,11 +115,14 @@ impl ElementCx<'_, '_> {
     pub(super) fn draw_text_selection(
         &self,
         scene: &mut impl PaintScene,
-        layout: &Layout<TextBrush>,
+        text: &TextLayout,
         transform: Affine,
         start: usize,
         end: usize,
     ) {
+        let layout = &text.layout;
+        let start = text.shaping_offset(start);
+        let end = text.shaping_offset(end);
         let anchor = Cursor::from_byte_index(layout, start, Affinity::Downstream);
         let focus = Cursor::from_byte_index(layout, end, Affinity::Downstream);
         let mut highlight = |rect: Rect| {
@@ -150,10 +153,22 @@ impl ElementCx<'_, '_> {
                 if end <= line.text_range().start || start >= line.text_range().end {
                     continue;
                 }
-                if let Some(hidden) = cut.elided_range(&line)
+                if let Some(hidden) = cut.elided_range(&line, text)
                     && start <= hidden.start
                     && end >= hidden.end
                 {
+                    // At a bidi cut the marker can replace an interior prefix
+                    // of a run whose logical end is still visible. A selection
+                    // continuing on both sides highlights the visible runs,
+                    // while dragging to a marker boundary selects the marker.
+                    if start < hidden.start
+                        && hidden.end < end
+                        && hidden.end < line.text_range().end
+                        && parley::Cluster::from_byte_index(layout, hidden.start)
+                            .is_some_and(|cluster| cluster.is_rtl() != cut.rtl)
+                    {
+                        continue;
+                    }
                     let bounds = cut.marker_bounds();
                     let m = line.metrics();
                     highlight(Rect::new(
