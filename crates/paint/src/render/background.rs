@@ -175,15 +175,20 @@ impl ElementCx<'_, '_> {
                 let Some(styles) = node.primary_styles() else {
                     continue;
                 };
-                if styles.get_inherited_box().visibility != super::StyloVisibility::Visible {
-                    continue;
-                }
+                // A hidden descendant suppresses its own paint, but a
+                // visible ancestor still paints behind its fragment.
+                let visible_box =
+                    styles.get_inherited_box().visibility == super::StyloVisibility::Visible;
                 let bg = styles.get_background();
-                let clip_text = bg.background_clip.0.contains(&StyloBackgroundClip::Text);
-                let color = bg
-                    .background_color
-                    .resolve_to_absolute(&styles.clone_color())
-                    .as_srgb_color();
+                let clip_text =
+                    visible_box && bg.background_clip.0.contains(&StyloBackgroundClip::Text);
+                let color = if visible_box {
+                    bg.background_color
+                        .resolve_to_absolute(&styles.clone_color())
+                        .as_srgb_color()
+                } else {
+                    Color::TRANSPARENT
+                };
                 // The run's brush identifies the innermost span. Ancestor
                 // inline backgrounds also extend through this fragment.
                 ancestors.clear();
