@@ -53,6 +53,8 @@ bitflags! {
     pub struct NodeFlags: u32 {
         /// Whether the node is the root node of an Inline Formatting Context
         const IS_INLINE_ROOT = 0b00000001;
+        /// Inline root with one text child and no generated content.
+        const PLAIN_TEXT_LEAF = 0b10000000;
         /// Whether the node is the root node of an Table formatting context
         const IS_TABLE_ROOT = 0b00000010;
         /// Whether the node is "in the document" (~= has a parent and isn't a template node)
@@ -75,6 +77,11 @@ impl NodeFlags {
     }
 
     #[inline(always)]
+    pub fn is_plain_text_leaf(&self) -> bool {
+        self.contains(Self::PLAIN_TEXT_LEAF)
+    }
+
+    #[inline(always)]
     pub fn is_table_root(&self) -> bool {
         self.contains(Self::IS_TABLE_ROOT)
     }
@@ -86,7 +93,7 @@ impl NodeFlags {
 
     #[inline(always)]
     pub fn reset_construction_flags(&mut self) {
-        self.remove(Self::IS_INLINE_ROOT);
+        self.remove(Self::IS_INLINE_ROOT | Self::PLAIN_TEXT_LEAF);
         self.remove(Self::IS_TABLE_ROOT);
         self.remove(Self::IS_INLINE_WITH_ONLY_BLOCK_CHILDREN);
     }

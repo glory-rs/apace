@@ -1345,7 +1345,7 @@ impl ElementCx<'_, '_> {
             return false;
         };
         if !self.element.is_static_container_tag()
-            || !self.node.flags.is_inline_root()
+            || !self.node.flags.is_plain_text_leaf()
             || self.cuts.is_some()
             || self.list_item.is_some()
             || self.custom_widget_scene.is_some()
@@ -1362,17 +1362,6 @@ impl ElementCx<'_, '_> {
             return false;
         }
 
-        // Children and generated boxes can paint independently of the
-        // line. Only elide a clip for a leaf with plain text content.
-        let [child] = self.node.children.as_slice() else {
-            return false;
-        };
-        if !self.node.tree()[*child].is_text_node()
-            || self.node.before().is_some()
-            || self.node.after().is_some()
-        {
-            return false;
-        }
         let [a, b, c, d, tx, ty] = self.transform.as_coeffs();
         if [a, b, c, d] != [1., 0., 0., 1.] || tx.fract() != 0. || ty.fract() != 0. {
             return false;
