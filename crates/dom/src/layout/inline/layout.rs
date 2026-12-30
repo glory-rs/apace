@@ -1661,6 +1661,7 @@ impl LayoutPassState<'_> {
         let mut retained_spans = None;
         let has_inline_boxes = inline_layout.layout.inline_boxes().len() > 0;
         let lines = has_inline_boxes.then(|| inline_layout.layout.lines());
+        let mut leading_blocks = None;
         for (index, line) in lines.into_iter().flatten().enumerate() {
             for item in line.items() {
                 if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
@@ -1758,7 +1759,9 @@ impl LayoutPassState<'_> {
                         //   the line (`ibox.y` is the baseline as out-of-flow boxes are zero-sized)
                         //   and spans the line box in the block axis.
                         // - A block-level box's rectangle spans the containing block's content box
-                        //   in the inline axis and is zero-height below the line box.
+                        //   in the inline axis. Before any in-flow content after a forced break it
+                        //   starts at the top of the new line, otherwise it follows the preceding
+                        //   line content.
                         let line_metrics = line.metrics();
                         let line_top = (line_metrics.block_min_coord / scale) + line_box_top;
                         let line_bottom = (line_metrics.block_max_coord / scale) + line_box_top;
@@ -1772,14 +1775,39 @@ impl LayoutPassState<'_> {
                                 },
                             )
                         } else {
+                            // Positioned items are visited in visual order. Check the
+                            // logical insertion point, including zero-width in-flow
+                            // boxes, once per context with block-level abspos items.
+                            let leading = leading_blocks.get_or_insert_with(|| {
+                                let mut result = std::collections::HashSet::new();
+                                let mut prior = None;
+                                for b in inline_layout.layout.inline_boxes() {
+                                    let offset = inline_layout.text_offset(b.index);
+                                    if b.kind == parley::InlineBoxKind::InFlow {
+                                        prior = Some(offset);
+                                    } else if prior != Some(offset)
+                                        && (offset == 0
+                                            || inline_layout.text.as_bytes().get(offset - 1)
+                                                == Some(&b'\n'))
+                                    {
+                                        result.insert(b.id);
+                                    }
+                                }
+                                result
+                            });
+                            let block_start = if leading.contains(&ibox.id) {
+                                line_top
+                            } else {
+                                line_bottom
+                            };
                             (
                                 takia::Line {
                                     start: container_pb.left,
                                     end: final_size.width - container_pb.right,
                                 },
                                 takia::Line {
-                                    start: line_bottom,
-                                    end: line_bottom,
+                                    start: block_start,
+                                    end: block_start,
                                 },
                             )
                         };
