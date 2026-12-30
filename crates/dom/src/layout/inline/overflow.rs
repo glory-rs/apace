@@ -171,6 +171,7 @@ impl BaseDocument {
         id: NodeId,
         layout: &parley::Layout<TextBrush>,
         width: f32,
+        hyphenated: bool,
     ) -> Option<Box<OverflowMarker>> {
         let styles = self.nodes[id].primary_styles()?.clone();
         let clamp_style = self.nodes[owner].primary_styles()?.clone();
@@ -179,6 +180,18 @@ impl BaseDocument {
             BlockEllipsis::Ellipsis => "…",
             BlockEllipsis::String(value) if value.as_ref().is_empty() => return None,
             BlockEllipsis::String(value) => value.as_ref(),
+        };
+        let combined;
+        let text = if hyphenated {
+            use style::values::computed::HyphenateCharacter;
+            let hyphen = match &styles.get_inherited_text().hyphenate_character {
+                HyphenateCharacter::Auto => "\u{2010}",
+                HyphenateCharacter::String(s) => s.as_ref(),
+            };
+            combined = format!("{hyphen}{text}");
+            combined.as_str()
+        } else {
+            text
         };
         self.shape_marker(id, layout.is_rtl(), width, text, &styles, true)
     }
