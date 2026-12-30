@@ -1514,6 +1514,10 @@ impl Node {
         use style::computed_values::pointer_events::T as PointerEvents;
         use style::computed_values::visibility::T as Visibility;
 
+        if self.layout_data().clamped_out {
+            return None;
+        }
+
         // Don't hit on visibility:hidden elements
         if let Some(style) = self.primary_styles() {
             if matches!(

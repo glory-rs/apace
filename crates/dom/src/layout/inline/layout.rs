@@ -970,7 +970,7 @@ impl LayoutPassState<'_> {
         let mut span_cb_flags = StyleFlags::empty();
         let has_inline_boxes = inline_layout.layout.inline_boxes().len() > 0;
         let lines = has_inline_boxes.then(|| inline_layout.layout.lines());
-        for line in lines.into_iter().flatten() {
+        for (index, line) in lines.into_iter().flatten().enumerate() {
             for item in line.items() {
                 if let parley::layout::PositionedLayoutItem::InlineBox(ibox) = item {
                     let order = ibox_order;
@@ -1094,7 +1094,11 @@ impl LayoutPassState<'_> {
                             },
                         });
                     } else if is_floated {
-                        let layout = self.nodes[NodeId::from_u64(ibox.id)].unrounded_layout_mut();
+                        let data = self.nodes[NodeId::from_u64(ibox.id)].layout_data_mut();
+                        if inputs.run_mode == RunMode::PerformLayout {
+                            data.clamped_out = clamp.is_some_and(|n| index >= n);
+                        }
+                        let layout = &mut data.unrounded_layout;
                         layout.padding = padding; //.map(|p| p / scale);
                         layout.border = border; //.map(|p| p / scale);
                         layout.margin = margin;
@@ -1107,6 +1111,9 @@ impl LayoutPassState<'_> {
                         let size = output.size;
                         let node = &mut self.nodes[NodeId::from_u64(ibox.id)];
 
+                        if inputs.run_mode == RunMode::PerformLayout {
+                            node.layout_data_mut().clamped_out = clamp.is_some_and(|n| index >= n);
+                        }
                         let is_relative = position == takia::Position::Relative;
                         let inset_offset = if is_relative {
                             takia::Point {

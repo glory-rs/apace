@@ -164,7 +164,9 @@ impl NodeTree {
         if self.rounded_root != Some(id) || *self[id].unrounded_layout() != layout {
             self.rounded_root = None;
         }
-        *self.map[to_key(id)].unrounded_layout_mut() = layout;
+        let data = self.map[to_key(id)].layout_data_mut();
+        data.unrounded_layout = layout;
+        data.clamped_out = false;
     }
 
     // Only invalidate the regular paint chain. The host color has no

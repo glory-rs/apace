@@ -525,7 +525,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             cache.visited();
         }
         // Early return if the element is hidden
-        if matches!(node.takia_display(), takia::Display::None) {
+        if node.layout_data().clamped_out || matches!(node.takia_display(), takia::Display::None) {
             return;
         }
 
@@ -1310,7 +1310,11 @@ impl ElementCx<'_, '_> {
 
             // Render inline element backgrounds (e.g. `<span style="background: ...">`)
             // behind the text and selection highlight.
-            self.draw_inline_backgrounds(scene, text_layout.layout.lines(), transform);
+            self.draw_inline_backgrounds(
+                scene,
+                text_layout.layout.lines().take(text_layout.visible_lines()),
+                transform,
+            );
 
             // Render text selection highlight (if any) using cached selection ranges
             if let Some(&(sel_start, sel_end)) = self.context.selection_ranges.get(&self.node.id) {
