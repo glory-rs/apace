@@ -1688,11 +1688,12 @@ impl ElementCx<'_, '_> {
         }
         // The child paints in its own device pixels. Keep its culling and
         // scrolling local and compose the parent transform only on replay.
+        let (width, height) = sub_doc.viewport().window_size;
         let painter = ApaceDomPainter::new(
             &sub_doc,
             self.scale,
-            bounds.width().ceil() as u32,
-            bounds.height().ceil() as u32,
+            width,
+            height,
             0.0,
             0.0,
             self.custom_widget_scenes,
