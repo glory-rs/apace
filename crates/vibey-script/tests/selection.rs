@@ -320,3 +320,67 @@ fn parsed_documents_and_attribute_roots_do_not_replace_the_native_selection() {
         ["other", "true", "true", "live", "live"]
     );
 }
+
+#[test]
+fn sibling_replacement_keeps_live_boundaries_in_order() {
+    assert_eq!(
+        select(
+            "<div id='p'><b>a</b><b>b</b><b>c</b></div>",
+            r#"
+            function move(from, to) {
+                const children = p.childNodes;
+                const points = [0, 1, 2, 3].map(i => {
+                    const r = new Range();
+                    r.setStart(p, i);
+                    return r;
+                });
+                const inside = document.createRange();
+                inside.selectNodeContents(children[from].firstChild);
+                getSelection().addRange(points[3]);
+                p.replaceChild(children[from], children[to]);
+                __apace_send_message(points.map(r => r.startOffset).join(","));
+                __apace_send_message([inside.startContainer === p, inside.startOffset,
+                    inside.collapsed, getSelection().anchorOffset].join(","));
+                getSelection().removeAllRanges();
+            }
+            move(2, 0);
+            p.appendChild(document.createElement("b"));
+            move(0, 2);
+        "#
+        ),
+        ["0,0,2,2", "true,2,true,2", "0,0,1,1", "true,0,true,1"]
+    );
+}
+
+#[test]
+fn parsed_subtrees_keep_their_last_owner_after_detachment() {
+    assert_eq!(
+        select(
+            "<div id='target'></div>",
+            r#"
+            const d = new DOMParser().parseFromString("<root><child><leaf/></child></root>", "application/xml");
+            const child = d.documentElement.firstChild, leaf = child.firstChild;
+            child.remove();
+            __apace_send_message(String(child.ownerDocument === d && leaf.ownerDocument === d));
+            d.documentElement.appendChild(child);
+            const r = d.createRange();
+            r.selectNodeContents(d.documentElement);
+            const fragment = r.extractContents();
+            child.remove();
+            __apace_send_message(String(child.ownerDocument === d && fragment.ownerDocument === d));
+            target.appendChild(child);
+            child.remove();
+            leaf.remove();
+            __apace_send_message(String(child.ownerDocument === document && leaf.ownerDocument === document));
+            d.documentElement.appendChild(leaf);
+            d.documentElement.removeChild(leaf);
+            __apace_send_message(String(leaf.ownerDocument === d && leaf.cloneNode().ownerDocument === d));
+            d.documentElement.appendChild(leaf);
+            r.selectNode(leaf);
+            document.adoptNode(leaf);
+            __apace_send_message(String(r.collapsed && r.startOffset === 0 && leaf.ownerDocument === document));
+        "#
+        ),
+        ["true", "true", "true", "true", "true"]
+    );
+}

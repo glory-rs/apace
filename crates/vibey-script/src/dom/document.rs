@@ -69,6 +69,7 @@ pub(crate) fn init_document_proto(proto: &JsObject, context: &mut Context) {
         context,
     );
 
+    define_method(proto, "adoptNode", 1, adopt_node, context);
     define_method(proto, "createElement", 1, create_element, context);
     define_method(proto, "createElementNS", 2, create_element_ns, context);
     define_method(proto, "createTextNode", 1, create_text_node, context);
@@ -238,6 +239,13 @@ fn create_document_type(_: &JsValue, args: &[JsValue], context: &mut Context) ->
     Ok(node_wrapper(&ctx, id, context).into())
 }
 
+// The JS wrapper removes the node first so live ranges observe the removal.
+fn adopt_node(this: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let node = this_node_id(args.first().unwrap_or(&JsValue::undefined()))?;
+    created_node(this, &ctx, node, context)
+}
+
 fn created_node(
     this: &JsValue,
     ctx: &crate::state::DomCtx,
@@ -245,12 +253,7 @@ fn created_node(
     context: &mut Context,
 ) -> JsResult<JsValue> {
     let owner = this_node_id(this)?;
-    if owner != ctx.doc.borrow().root_node().id {
-        ctx.state
-            .borrow_mut()
-            .creation_documents
-            .insert(node, owner);
-    }
+    super::node::inherit_document(ctx, owner, &[node]);
     Ok(node_wrapper(ctx, node, context).into())
 }
 

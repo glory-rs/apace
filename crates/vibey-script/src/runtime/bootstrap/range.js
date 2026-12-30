@@ -466,14 +466,19 @@
             const nodes = [parent], removed = [];
             for (const node of new Set([...incoming, old])) {
                 if (!node?.parentNode) continue;
-                const [owner, index] = before(node);
+                // Fragment children leave from the front. For replaceChild,
+                // moving an earlier sibling shifts the old child's index.
+                const owner = node.parentNode;
+                let index = owner === add ? 0 : before(node)[1];
+                if (node === old && removed[0]?.owner === owner && removed[0].index < index) {
+                    index--;
+                }
                 nodes.push(owner);
                 subtree(node, nodes);
                 removed.push({node, owner, index});
             }
             return edit(nodes, () => original.apply(this, arguments), p => {
-                for (let i = removed.length - 1; i >= 0; i--) {
-                    const {node, owner, index} = removed[i];
+                for (const {node, owner, index} of removed) {
                     if (node.contains(p[0])) p = [owner, index];
                     else if (p[0] === owner && p[1] > index) p = [owner, p[1] - 1];
                 }
@@ -484,6 +489,19 @@
             });
         };
     }
+
+    const adopt = documentProto.adoptNode;
+    documentProto.adoptNode = function (node) {
+        if (!(this instanceof Document)) throw new TypeError("Expected a Document");
+        if (checkNode(node).nodeType === 9) fail("NotSupportedError");
+        const attr = attributeData.get(node);
+        if (attr) {
+            attr.doc = this;
+            return node;
+        }
+        if (node.parentNode) node.parentNode.removeChild(node);
+        return adopt.call(this, node);
+    };
 
     // Route the variadic ParentNode and ChildNode operations through the
     // same removal and insertion steps once a live range has been created.

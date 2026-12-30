@@ -67,6 +67,7 @@ const attributeData = new WeakMap();
         if (attr) {
             const data = attributeData.get(attr);
             data.value = attr.value;
+            data.doc = this.ownerDocument;
             data.owner = null;
             nodes.delete(name);
         }
