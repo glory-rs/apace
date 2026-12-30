@@ -1,4 +1,5 @@
 // Manual popovers do not run the auto/hint dismissal algorithms.
+let popoverAttributeChange;
 (() => {
     if (!globalThis.HTMLElement) return;
     const proto = HTMLElement.prototype;
@@ -30,16 +31,41 @@
         }
         state.call(el, open);
 
-        if (!pending.has(el)) {
-            pending.set(el, wasOpen);
-            setTimeout(() => {
-                const initial = pending.get(el);
-                pending.delete(el);
-                send.call(el, false, initial, state.call(el));
-            }, 0);
-        }
+        queueToggle(el, wasOpen);
         return open;
     }
+
+    function queueToggle(el, wasOpen) {
+        if (pending.has(el)) return;
+        pending.set(el, wasOpen);
+        setTimeout(() => {
+            const initial = pending.get(el);
+            pending.delete(el);
+            send.call(el, false, initial, state.call(el));
+        }, 0);
+    }
+
+    // The document retires the top layer during the attribute mutation.
+    // Dispatch outside its mutable borrow so listeners can read the new
+    // attribute and reenter the DOM. Reuse the API's pending toggle task.
+    popoverAttributeChange = (el, mutate) => {
+        const wasOpen = state.call(el);
+        mutate();
+        if (!wasOpen || state.call(el)) return;
+        if (!changing.has(el)) {
+            changing.add(el);
+            try { send.call(el, true, true, false); } finally { changing.delete(el); }
+        }
+        queueToggle(el, true);
+    };
+
+    const set = Element.prototype.setAttribute;
+    Element.prototype.setAttribute = function (name, value) {
+        name = String(name);
+        if (name.toLowerCase() !== "popover") return set.call(this, name, value);
+        value = String(value);
+        popoverAttributeChange(this, () => set.call(this, name, value));
+    };
 
     Object.defineProperties(proto, {
         popover: {

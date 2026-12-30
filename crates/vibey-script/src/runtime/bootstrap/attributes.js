@@ -55,7 +55,13 @@ const attributeData = new WeakMap();
     };
     if (!globalThis.Element) return;
     const proto = Element.prototype;
-    const entries = proto.attributeEntries, write = proto.writeAttributeNS;
+    const entries = proto.attributeEntries, writeNS = proto.writeAttributeNS;
+    function write(ns, prefix, local, value) {
+        if (!ns && local === "popover" && popoverAttributeChange) {
+            return popoverAttributeChange(this, () => writeNS.call(this, ns, prefix, local, value));
+        }
+        return writeNS.call(this, ns, prefix, local, value);
+    }
     delete proto.attributeEntries;
     delete proto.writeAttributeNS;
 
