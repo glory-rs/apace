@@ -20,6 +20,13 @@ apace = "=0.6.1"
 
 The 0.6 release family includes `apace`, `apace-dom`, `apace-traits`, `apace-paint`, `apace-html`, `apace-net`, `apace-shell`, `apace-stylo-takia` and the namespaced support crates. The WPT runner and test harness are development tools. The [desktop browser](https://github.com/glory-rs/glory/tree/main/apps/browser) and [Seven GUIs demo](https://github.com/glory-rs/glory/tree/main/examples/counter#seven-guis-on-apace) now live in Glory.
 
+## Local development
+
+Keep `apace`, `stylot`, `takia` and `wingy` in the same parent directory.
+This development branch uses the local Stylot 0.26 workspace. The published
+Apace 0.6.1 package predates that change. Run `cargo test --workspace` from
+the Apace checkout.
+
 ## Branches and releases
 
 - `main` contains this project's maintained implementation, namespace and release tooling.
