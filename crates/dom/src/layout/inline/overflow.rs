@@ -9,6 +9,52 @@ use style::values::specified::text::TextOverflowSide;
 use crate::node::{OverflowMarker, TextBrush};
 use crate::{BaseDocument, stylo_to_parley};
 
+const BREAKS: [char; 5] = ['\u{000b}', '\u{0085}', '\u{2028}', '\u{2029}', '\u{000c}'];
+
+// A segment break in a custom text-overflow marker collapses to a
+// space, except between East Asian characters which need no separator.
+// Korean syllables and pictographs are wide too but keep the separator.
+fn collapse_marker_breaks(text: &str) -> String {
+    use icu_properties::props::{EastAsianWidth, ExtendedPictographic, Script};
+    use icu_properties::{CodePointMapData, CodePointSetData};
+
+    let width = CodePointMapData::<EastAsianWidth>::new();
+    let script = CodePointMapData::<Script>::new();
+    let pictographs = CodePointSetData::new::<ExtendedPictographic>();
+    let joins = |ch| {
+        matches!(
+            width.get(ch),
+            EastAsianWidth::Fullwidth | EastAsianWidth::Wide | EastAsianWidth::Halfwidth
+        ) && script.get(ch) != Script::Hangul
+            && !pictographs.contains(ch)
+    };
+
+    let mut result = String::with_capacity(text.len());
+    let mut pending = false;
+    for ch in text.chars() {
+        if matches!(ch, '\r' | '\n') || BREAKS.contains(&ch) {
+            pending = true;
+            continue;
+        }
+        if pending {
+            if ch == ' ' || ch == '\t' {
+                continue;
+            }
+            let left = result.trim_end_matches([' ', '\t']).len();
+            result.truncate(left);
+            if let Some(prev) = result.chars().next_back() {
+                let omit = prev == '\u{200b}' || ch == '\u{200b}' || (joins(prev) && joins(ch));
+                if !omit {
+                    result.push(' ');
+                }
+            }
+            pending = false;
+        }
+        result.push(ch);
+    }
+    result
+}
+
 impl BaseDocument {
     /// Intersect a line count with the lines fitting the definite content
     /// height for auto clamping. A short container can suppress all lines.
@@ -163,7 +209,6 @@ impl BaseDocument {
         } else {
             parley::BaseDirection::Ltr
         });
-        const BREAKS: [char; 5] = ['\u{000b}', '\u{0085}', '\u{2028}', '\u{2029}', '\u{000c}'];
         if block && (text.contains(BREAKS) || text.contains(['\r', '\n'])) {
             builder.push_text(
                 &text
@@ -171,8 +216,8 @@ impl BaseDocument {
                     .replace(['\r', '\n'], " ")
                     .replace(BREAKS, " "),
             );
-        } else if text.contains(BREAKS) {
-            builder.push_text(&text.replace(BREAKS, "\n"));
+        } else if text.contains(BREAKS) || text.contains(['\r', '\n']) {
+            builder.push_text(&collapse_marker_breaks(text));
         } else {
             builder.push_text(text);
         }
