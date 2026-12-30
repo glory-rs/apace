@@ -23,9 +23,10 @@ The 0.6 release family includes `apace`, `apace-dom`, `apace-traits`, `apace-pai
 ## Local development
 
 Keep `apace`, `stylot`, `takia` and `wingy` in the same parent directory.
-This development branch uses the local Stylot 0.26 workspace. The published
-Apace 0.6.1 package predates that change. Run `cargo test --workspace` from
-the Apace checkout.
+This branch requires Rust 1.100 or newer. It uses the local packages under
+`../stylot/crates/` and shares `selectors` and `stylo_traits` from crates.io with Stylot.
+The published Apace 0.6.1 package predates that change. Run
+`cargo test --workspace` from the Apace checkout.
 
 ## Branches and releases
 

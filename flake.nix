@@ -28,7 +28,7 @@
           };
           lib = pkgs.lib;
           # Keep in sync with `rust-version` in Cargo.toml.
-          rustToolchain = pkgs.rust-bin.stable."1.99.0".default.override {
+          rustToolchain = pkgs.rust-bin.stable."1.100.0".default.override {
             extensions = [
               "rust-src"
               "rust-analyzer"
@@ -66,7 +66,7 @@
             pkgs.libiconv
           ];
 
-          # `python3` is required at build time to generate code for `stylo`.
+          # `python3` is required at build time to generate code for `stylot`.
           rustNativeBuildInputs = [
             pkgs.pkg-config
             pkgs.python3

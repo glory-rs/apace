@@ -27,7 +27,7 @@ homepage = "https://github.com/glory-rs/apace"
 repository = "https://github.com/glory-rs/apace"
 categories = ["gui"]
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 
 [workspace.dependencies]
 # Apace dependencies(in-repo)
@@ -45,12 +45,12 @@ apace-accesskit-adapter = { version = "=0.2.6", path = "./crates/accesskit-adapt
 apace-test-harness = { path = "./crates/test-harness" }
 
 # Local Stylot engine and shared types
-style = { version = "=0.26.0", path = "../stylot/style", package = "stylot" }
-style_traits = { version = "=0.26.0", path = "../stylot/style_traits", package = "stylot-traits" }
-style_atoms = { version = "=0.26.0", path = "../stylot/stylo_atoms", package = "stylot-atoms" }
-style_config = { version = "=0.26.0", path = "../stylot/stylo_static_prefs", package = "stylot-static-prefs" }
-style_dom = { version = "=0.26.0", path = "../stylot/stylo_dom", package = "stylot-dom" }
-selectors = { version = "=0.44.0", path = "../stylot/selectors", package = "stylot-selectors" }
+style = { version = "=0.26.0", path = "../stylot/crates/stylot", package = "stylot" }
+style_traits = { version = "=0.26.0", package = "stylo_traits" }
+style_atoms = { version = "=0.26.0", path = "../stylot/crates/atoms", package = "stylot-atoms" }
+style_config = { version = "=0.26.0", path = "../stylot/crates/static-refs", package = "stylot-static-refs" }
+style_dom = { version = "=0.26.0", path = "../stylot/crates/dom", package = "stylot-dom" }
+selectors = "=0.44.0"
 cssparser = { version = "0.38.0" }
 
 # HTML5ever dependencies
@@ -217,7 +217,7 @@ edition = "2024"
 description = "Top level crate for Apace"
 license = "MIT OR Apache-2.0"
 keywords = ["dom", "ui", "gui", "react", "wasm"]
-rust-version = "1.99"
+rust-version = "1.100"
 publish = false
 
 [dev-dependencies]

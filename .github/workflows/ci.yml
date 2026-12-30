@@ -50,7 +50,7 @@ jobs:
           if [ ! -d ../stylot/.git ]; then
             git init --quiet ../stylot
             git -C ../stylot remote add origin https://github.com/glory-rs/stylot
-            git -C ../stylot fetch --depth 1 origin f6cd868cf18f29f5bf5e151210d120f05d0057b7
+            git -C ../stylot fetch --depth 1 origin 04b8855f1c1a7f21335c4a474ea8d966ba3ae743
             git -C ../stylot checkout --detach FETCH_HEAD
           fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
@@ -58,11 +58,11 @@ jobs:
           python-version: '3.13'
       - name: Prepare compiler and storage
         run: |
-          rustup toolchain install 1.99.0 --profile minimal --component clippy
+          rustup toolchain install 1.100.0 --profile minimal --component clippy
           if ($LASTEXITCODE) { throw 'Toolchain installation failed' }
           rustup toolchain install nightly --profile minimal --component rustfmt
           if ($LASTEXITCODE) { throw 'Nightly rustfmt installation failed' }
-          rustup default 1.99.0
+          rustup default 1.100.0
           python scripts/library_lockfiles.py
           if ($LASTEXITCODE) { throw 'Library dependency resolution failed' }
       - name: Validate source
