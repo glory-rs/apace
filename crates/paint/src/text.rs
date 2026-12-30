@@ -146,6 +146,7 @@ struct ResolvedDecoration {
 /// consecutive runs doesn't re-resolve them.
 struct DecorationStackEntry {
     node_id: NodeId,
+    visible: bool,
     /// This node's (inherited) text fill colour, used for the glyphs of runs whose
     /// innermost node is this one.
     fill_color: Color,
@@ -158,6 +159,7 @@ fn resolve_decoration_entry(doc: &BaseDocument, node_id: NodeId) -> DecorationSt
     let Some(styles) = doc.get_node(node_id).and_then(|node| node.primary_styles()) else {
         return DecorationStackEntry {
             node_id,
+            visible: true,
             fill_color: Color::BLACK,
             decoration: None,
         };
@@ -177,8 +179,10 @@ fn resolve_decoration_entry(doc: &BaseDocument, node_id: NodeId) -> DecorationSt
     let line = text.text_decoration_line;
     // Decorations propagate through the box tree, and a `display: contents` element
     // generates no box, so its decorations have no effect on descendants.
+    let visible =
+        styles.get_inherited_box().visibility == style::computed_values::visibility::T::Visible;
     let is_contents = styles.clone_display().is_contents();
-    let decoration = (!is_contents && line.intersects(drawn_lines)).then(|| {
+    let decoration = (visible && !is_contents && line.intersects(drawn_lines)).then(|| {
         // `text-decoration-color: currentColor` (the initial value) resolves against
         // the decorating box's own colour, not the descendant run's.
         let color = text
@@ -205,6 +209,7 @@ fn resolve_decoration_entry(doc: &BaseDocument, node_id: NodeId) -> DecorationSt
 
     DecorationStackEntry {
         node_id,
+        visible,
         fill_color,
         decoration,
     }
@@ -700,6 +705,11 @@ pub(crate) fn stroke_text<'a>(
                     stack.push(entry);
                 }
 
+                // Consume the glyph cut even for hidden runs. The marker
+                // inherits visibility from its owner, independently of the text.
+                if stack.last().is_some_and(|entry| !entry.visible) {
+                    continue;
+                }
                 let fill_color = brush_override
                     .unwrap_or_else(|| stack.last().map(|e| e.fill_color).unwrap_or(Color::BLACK));
 

@@ -425,7 +425,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         let Some(styles) = node.primary_styles() else {
             return;
         };
-        if styles.get_inherited_box().visibility != StyloVisibility::Visible
+        if styles.get_inherited_box().visibility == StyloVisibility::Collapse
             || node.element_data().is_none()
         {
             return;
@@ -540,10 +540,13 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             return;
         }
 
-        // Hide elements with a visibility style other than visible
-        if styles.get_inherited_box().visibility != StyloVisibility::Visible {
-            return;
-        }
+        // Descendants can restore visibility. Keep the ancestor's clips,
+        // transforms and compositing layers while skipping its own paint.
+        let visible = match styles.get_inherited_box().visibility {
+            StyloVisibility::Visible => true,
+            StyloVisibility::Hidden => false,
+            StyloVisibility::Collapse => return,
+        };
 
         let effects = styles.get_effects();
         let opacity = effects.opacity;
@@ -704,9 +707,11 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             None,
         );
 
-        let paints_own_box = !node.is_inline_with_only_block_children();
+        let paints_own_box = visible && !node.is_inline_with_only_block_children();
 
-        cx.draw_outline(scene);
+        if visible {
+            cx.draw_outline(scene);
+        }
         if paints_own_box {
             cx.draw_outset_box_shadow(scene);
         }
@@ -768,7 +773,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                     filter,
                     backdrop_filter,
                     |scene| {
-                        if !paints_own_box || !cx.replay_decoration(scene) {
+                        if visible && (!paints_own_box || !cx.replay_decoration(scene)) {
                             if paints_own_box {
                                 cx.draw_background(scene);
                                 cx.draw_inset_box_shadow(scene);
@@ -801,17 +806,21 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                                 };
 
                                 cx.transform = self.scrolled_transform(node, cx.transform);
-                                cx.draw_image(scene);
-                                #[cfg(feature = "svg")]
-                                cx.draw_svg(scene);
-                                #[cfg(feature = "custom-widget")]
-                                cx.draw_custom_widget(scene);
-                                cx.draw_sub_document(scene);
-                                cx.draw_input(scene);
-                                cx.draw_text_input_text(scene, content_position);
-                                // Inline text already inherits the scrolled transform.
+                                if visible {
+                                    cx.draw_image(scene);
+                                    #[cfg(feature = "svg")]
+                                    cx.draw_svg(scene);
+                                    #[cfg(feature = "custom-widget")]
+                                    cx.draw_custom_widget(scene);
+                                    cx.draw_sub_document(scene);
+                                    cx.draw_input(scene);
+                                    cx.draw_text_input_text(scene, content_position);
+                                }
+                                // Inline descendants can override visibility per run.
                                 cx.draw_inline_layout(scene, content_position);
-                                cx.draw_marker(scene, scrolled_position);
+                                if visible {
+                                    cx.draw_marker(scene, scrolled_position);
+                                }
                                 cx.draw_children(scene, sink, cx.transform, child_clip_rect);
                             },
                         );
@@ -821,7 +830,9 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                         #[cfg(feature = "scrollbars")]
                         {
                             cx.transform = unscrolled_transform;
-                            cx.draw_scrollbars(scene);
+                            if visible {
+                                cx.draw_scrollbars(scene);
+                            }
                         }
                     },
                 );

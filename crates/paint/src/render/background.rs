@@ -167,6 +167,9 @@ impl ElementCx<'_, '_> {
                 let Some(styles) = node.primary_styles() else {
                     continue;
                 };
+                if styles.get_inherited_box().visibility != super::StyloVisibility::Visible {
+                    continue;
+                }
                 let bg = styles.get_background();
                 let clip_text = bg.background_clip.0.contains(&StyloBackgroundClip::Text);
                 let color = bg
