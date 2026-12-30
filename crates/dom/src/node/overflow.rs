@@ -310,14 +310,21 @@ impl TextLayout {
         } else {
             (start, end.min(left + m.advance - hanging + width))
         };
-        cut_edge(&line, rtl, start, end, width).or(Some(TextCut {
+        if let Some(cut) = cut_edge(&line, rtl, start, end, width) {
+            return Some(cut);
+        }
+        // A forced break alone leaves no inline strut beside the marker.
+        let range = line.text_range();
+        let source = self.text_offset(range.start)..self.text_offset(range.end);
+        Some(TextCut {
             edge: m.inline_min_coord + m.offset,
             glyph_index: 0,
             cluster_index: 0,
             marker_width: width,
             rtl,
-            uses_root_metrics: false,
-        }))
+            uses_root_metrics: line.break_reason() == parley::BreakReason::Explicit
+                && self.text.get(source) == Some("\n"),
+        })
     }
 
     // The block marker replaces whole words at soft wrap opportunities.
