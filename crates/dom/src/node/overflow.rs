@@ -519,7 +519,9 @@ impl OverflowView<'_> {
         let mut start = self.scroll;
         let mut end = self.scroll + self.marker.width;
         // Floats can make the line narrower than the container.
-        if m.inline_min_coord > EPSILON || m.inline_max_coord < self.marker.width - EPSILON {
+        // Relative positioning translates a full-width line without
+        // moving its scrollport. Only exclusions narrow the clip.
+        if m.inline_max_coord - m.inline_min_coord < self.marker.width - EPSILON {
             start = start.max(m.inline_min_coord);
             end = end.min(m.inline_max_coord);
         }
