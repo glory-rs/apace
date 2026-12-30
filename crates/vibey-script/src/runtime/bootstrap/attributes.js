@@ -6,17 +6,19 @@ const attributeData = new WeakMap();
     const Attr = makeInterface("Attr", Object.create(nodeProto));
     globalThis.Attr = Attr;
 
-    function createAttr(doc, name, owner, value) {
+    function createAttr(doc, name, owner, value, ns = "", prefix = "") {
         const node = Object.create(Attr.prototype);
-        attributeData.set(node, {doc, name, owner, value});
+        attributeData.set(node, {doc, name, owner, value, ns, prefix});
         return node;
     }
 
     Object.defineProperties(Attr.prototype, {
         nodeType: {value: Node.ATTRIBUTE_NODE},
         nodeName: {get() { return this.name; }},
-        name: {get() { return attributeData.get(this).name; }},
-        localName: {get() { return this.name; }},
+        name: {get() { return this.prefix ? this.prefix + ":" + this.localName : this.localName; }},
+        localName: {get() { return attributeData.get(this).name; }},
+        namespaceURI: {get() { return attributeData.get(this).ns || null; }},
+        prefix: {get() { return attributeData.get(this).prefix || null; }},
         specified: {value: true},
         ownerElement: {get() { return attributeData.get(this).owner; }},
         ownerDocument: {get() { return this.ownerElement?.ownerDocument || attributeData.get(this).doc; }},
@@ -30,18 +32,21 @@ const attributeData = new WeakMap();
         isConnected: {value: false},
         contains: {value(other) { return other === this; }},
         hasChildNodes: {value() { return false; }},
-        cloneNode: {value() { return createAttr(this.ownerDocument, this.name, null, this.value); }},
+        cloneNode: {value() {
+            const {name, ns, prefix} = attributeData.get(this);
+            return createAttr(this.ownerDocument, name, null, this.value, ns, prefix);
+        }},
     });
     for (const key of ["value", "nodeValue", "textContent"]) {
         Object.defineProperty(Attr.prototype, key, {
             get() {
-                const {name, owner, value} = attributeData.get(this);
-                return owner?.getAttribute(name) ?? value;
+                const {name, owner, value, ns} = attributeData.get(this);
+                return owner?.getAttributeNS(ns, name) ?? value;
             },
             set(input) {
                 const data = attributeData.get(this);
                 data.value = String(key !== "value" && input == null ? "" : input);
-                data.owner?.setAttribute(data.name, data.value);
+                if (data.owner) write.call(data.owner, data.ns, data.prefix || null, data.name, data.value);
             },
         });
     }
@@ -50,33 +55,85 @@ const attributeData = new WeakMap();
     };
     if (!globalThis.Element) return;
     const proto = Element.prototype;
-    proto.getAttributeNode = function getAttributeNode(name) {
-        name = String(name).toLowerCase();
-        const value = this.getAttribute(name);
-        if (value === null) return null;
-        if (!byElement.has(this)) byElement.set(this, new Map());
-        const nodes = byElement.get(this);
-        if (!nodes.has(name)) nodes.set(name, createAttr(this.ownerDocument, name, this, value));
-        return nodes.get(name);
+    const entries = proto.attributeEntries, write = proto.writeAttributeNS;
+    delete proto.attributeEntries;
+    delete proto.writeAttributeNS;
+
+    // Keep identity across adoption and both qualified and namespace lookups.
+    const key = (ns, name) => ns.length + ":" + ns + name;
+    const qualified = ([, prefix, local]) => prefix ? prefix + ":" + local : local;
+    function find(el, ns, name) {
+        ns = ns == null ? "" : String(ns);
+        name = String(name);
+        return entries.call(el).find(([uri, , local]) => uri === ns && local === name);
+    }
+    function wrap(el, entry) {
+        if (!entry) return null;
+        const [ns, prefix, name, value] = entry;
+        if (!byElement.has(el)) byElement.set(el, new Map());
+        const nodes = byElement.get(el), id = key(ns, name);
+        if (!nodes.has(id)) nodes.set(id, createAttr(el.ownerDocument, name, el, value, ns, prefix));
+        return nodes.get(id);
+    }
+    proto.getAttributeNames = function () { return entries.call(this).map(qualified); };
+    proto.getAttributeNode = function (name) {
+        name = String(name);
+        const attrs = entries.call(this);
+        return wrap(this, attrs.find(e => qualified(e) === name) ||
+            attrs.find(e => !e[0] && qualified(e) === name.toLowerCase()));
     };
-    const remove = proto.removeAttribute;
-    proto.removeAttribute = function removeAttribute(name) {
-        name = String(name).toLowerCase();
-        const nodes = byElement.get(this);
-        const attr = nodes?.get(name);
-        if (attr) {
-            const data = attributeData.get(attr);
-            data.value = attr.value;
-            data.doc = this.ownerDocument;
-            data.owner = null;
-            nodes.delete(name);
+    proto.getAttributeNodeNS = function (ns, name) { return wrap(this, find(this, ns, name)); };
+    proto.getAttributeNS = function (ns, name) { return find(this, ns, name)?.[3] ?? null; };
+    proto.setAttributeNS = function (ns, qualifiedName, value) {
+        ns = ns == null ? "" : String(ns);
+        qualifiedName = String(qualifiedName);
+        const parts = qualifiedName.split(":");
+        const local = parts.pop(), prefix = parts[0] ?? null;
+        if (!local || prefix === "" || parts.length > 1 || /[\s/>=]/.test(qualifiedName)) {
+            throw new DOMException("Invalid attribute name", "InvalidCharacterError");
         }
-        remove.call(this, name);
+        if ((prefix && !ns) || (prefix === "xml" && ns !== "http://www.w3.org/XML/1998/namespace") ||
+            ((prefix === "xmlns" || qualifiedName === "xmlns") !== (ns === "http://www.w3.org/2000/xmlns/"))) {
+            throw new DOMException("Invalid attribute namespace", "NamespaceError");
+        }
+        value = String(value);
+        const existing = find(this, ns, local);
+        write.call(this, ns, existing ? existing[1] || null : prefix, local, value);
     };
+    function detach(el, attr) {
+        const data = attributeData.get(attr);
+        data.value = attr.value;
+        data.doc = el.ownerDocument;
+        data.owner = null;
+        byElement.get(el).delete(key(data.ns, data.name));
+    }
+    proto.setAttributeNode = proto.setAttributeNodeNS = function (attr) {
+        const data = attributeData.get(attr);
+        if (!data) throw new TypeError("Expected an Attr");
+        if (data.owner && data.owner !== this) throw new DOMException("Attribute in use", "InUseAttributeError");
+        const old = this.getAttributeNodeNS(data.ns, data.name);
+        if (old === attr) return old;
+        if (old) {
+            detach(this, old);
+            if (old.prefix !== attr.prefix) write.call(this, data.ns, old.prefix, data.name, null);
+        }
+        write.call(this, data.ns, attr.prefix, data.name, data.value);
+        data.owner = this;
+        if (!byElement.has(this)) byElement.set(this, new Map());
+        byElement.get(this).set(key(data.ns, data.name), attr);
+        return old;
+    };
+    function remove(el, attr) {
+        if (!attr) return;
+        detach(el, attr);
+        write.call(el, attr.namespaceURI || "", attr.prefix, attr.localName, null);
+    }
+    proto.removeAttribute = function (name) { remove(this, this.getAttributeNode(name)); };
+    proto.removeAttributeNS = function (ns, name) { remove(this, this.getAttributeNodeNS(ns, name)); };
     Object.defineProperty(proto, "attributes", {
         configurable: true,
         get() {
-            const nodes = this.getAttributeNames().map(name => this.getAttributeNode(name));
+            const nodes = entries.call(this).map(entry => wrap(this, entry));
             Object.defineProperties(nodes, {
                 item: {value(index) { return this[index >>> 0] ?? null; }},
                 getNamedItem: {value: name => this.getAttributeNode(name)},

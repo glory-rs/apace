@@ -377,10 +377,23 @@ fn parsed_subtrees_keep_their_last_owner_after_detachment() {
             __apace_send_message(String(leaf.ownerDocument === d && leaf.cloneNode().ownerDocument === d));
             d.documentElement.appendChild(leaf);
             r.selectNode(leaf);
+            leaf.setAttributeNS("urn:test", "p:key", "original");
+            leaf.setAttribute("key", "plain");
+            const attr = leaf.getAttributeNodeNS("urn:test", "key");
             document.adoptNode(leaf);
             __apace_send_message(String(r.collapsed && r.startOffset === 0 && leaf.ownerDocument === document));
+            leaf.removeAttributeNS("urn:test", "key");
+            __apace_send_message([attr.ownerDocument === document, attr.ownerElement === null,
+                attr.name, attr.value, leaf.getAttribute("key")].join(","));
         "#
         ),
-        ["true", "true", "true", "true", "true"]
+        [
+            "true",
+            "true",
+            "true",
+            "true",
+            "true",
+            "true,true,p:key,original,plain"
+        ]
     );
 }

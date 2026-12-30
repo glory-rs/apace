@@ -70,33 +70,66 @@ pub(super) fn get_attribute(
     }
 }
 
-/// All attributes of the element as `(name, value)` pairs, in order.
-fn read_attrs(ctx: &DomCtx, node_id: NodeId) -> Vec<(String, String)> {
-    let doc = ctx.doc.borrow();
-    doc.get_node(node_id)
-        .and_then(|node| node.element_data())
-        .map(|element| {
-            element
-                .attrs()
-                .iter()
-                .map(|attr| (attr.name.local.to_string(), attr.value.clone()))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-pub(super) fn get_attribute_names(
+/// Snapshot qualified names as well as values so JS can keep a single Attr
+/// wrapper per namespace and local name, including for parsed attributes.
+pub(super) fn attribute_entries(
     this: &JsValue,
     _: &[JsValue],
     context: &mut Context,
 ) -> JsResult<JsValue> {
+    use boa_engine::object::builtins::JsArray;
     let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
-    let names: Vec<JsValue> = read_attrs(&ctx, node_id)
-        .into_iter()
-        .map(|(name, _)| js_str(&name))
-        .collect();
-    Ok(boa_engine::object::builtins::JsArray::from_iter(names, context).into())
+    let doc = ctx.doc.borrow();
+    let mut entries = Vec::new();
+    if let Some(el) = doc
+        .get_node(this_node_id(this)?)
+        .and_then(|node| node.element_data())
+    {
+        for attr in el.attrs() {
+            let name = &attr.name;
+            let prefix = name.prefix.as_deref().unwrap_or_default();
+            entries.push(JsValue::from(JsArray::from_iter(
+                [
+                    js_str(&name.ns),
+                    js_str(prefix),
+                    js_str(&name.local),
+                    js_str(&attr.value),
+                ],
+                context,
+            )));
+        }
+    }
+    Ok(JsArray::from_iter(entries, context).into())
+}
+
+// Called only by the attribute bootstrap after namespace validation.
+pub(super) fn write_attribute_ns(
+    this: &JsValue,
+    args: &[JsValue],
+    context: &mut Context,
+) -> JsResult<JsValue> {
+    let ctx = dom_ctx(context)?;
+    let id = this_node_id(this)?;
+    let [ns, prefix, local, value] = args else {
+        return Ok(JsValue::undefined());
+    };
+    let mut name = crate::dom::qual_name_ns(
+        &to_rust_string(local, context)?,
+        &to_rust_string(ns, context)?,
+    );
+    if !prefix.is_null() {
+        name.prefix = Some(markup5ever::Prefix::from(to_rust_string(prefix, context)?));
+    }
+    if value.is_null() {
+        ctx.doc.borrow_mut().mutate().clear_attribute(id, name);
+    } else {
+        let value = to_rust_string(value, context)?;
+        ctx.doc
+            .borrow_mut()
+            .mutate()
+            .set_attribute(id, name, &value);
+    }
+    Ok(JsValue::undefined())
 }
 
 pub(super) fn set_attribute(
@@ -110,19 +143,6 @@ pub(super) fn set_attribute(
         .to_ascii_lowercase();
     let value = to_rust_string(args.get(1).unwrap_or(&JsValue::undefined()), context)?;
     write_attr(&ctx, node_id, &name, &value);
-    Ok(JsValue::undefined())
-}
-
-pub(super) fn remove_attribute(
-    this: &JsValue,
-    args: &[JsValue],
-    context: &mut Context,
-) -> JsResult<JsValue> {
-    let ctx = dom_ctx(context)?;
-    let node_id = this_node_id(this)?;
-    let name = to_rust_string(args.first().unwrap_or(&JsValue::undefined()), context)?
-        .to_ascii_lowercase();
-    clear_attr(&ctx, node_id, &name);
     Ok(JsValue::undefined())
 }
 
