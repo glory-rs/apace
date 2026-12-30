@@ -299,7 +299,7 @@ impl LayoutPassState<'_> {
                         .attr(local_name!("cols"))
                         .and_then(|val| val.parse::<f32>().ok());
 
-                    let output = compute_leaf_layout(
+                    let mut output = compute_leaf_layout(
                         inputs,
                         &node.layout_style(),
                         resolve_calc_value,
@@ -321,14 +321,20 @@ impl LayoutPassState<'_> {
                                     .resolve_or_zero(inputs.parent_size.width, resolve_calc_value)
                         };
                         let content_width = (output.size.width - pb.horizontal_axis_sum()).max(0.0);
+                        let padding = node
+                            .layout_style()
+                            .padding()
+                            .resolve_or_zero(inputs.parent_size.width, resolve_calc_value);
                         let doc = &mut *self.doc;
                         let scale = doc.viewport.scale();
+                        let marker = doc.editor_marker(dom_node_id(node_id), content_width * scale);
                         let node = &mut doc.nodes[dom_node_id(node_id)];
                         if let Some(input) = node
                             .data
                             .downcast_element_mut()
                             .and_then(|el| el.text_input_data_mut())
                         {
+                            input.overflow_marker = marker;
                             input.set_width(Some(content_width * scale));
                             input.editor.refresh_layout(
                                 &mut doc.font_ctx.lock().unwrap(),
@@ -338,6 +344,23 @@ impl LayoutPassState<'_> {
                                 &mut doc.font_ctx.lock().unwrap(),
                                 &mut doc.layout_ctx,
                             );
+                            // The leaf's intrinsic width is based on cols. Its
+                            // scrollable width comes from the full editor text.
+                            if let Some(layout) = input.display_editor().try_layout() {
+                                let extra = (layout.full_width() / scale - content_width).max(0.);
+                                let rtl = layout.is_rtl();
+                                let overflow = output.scrollable_overflow_rect;
+                                let client = content_width + padding.horizontal_axis_sum();
+                                output.scrollable_overflow_rect = takia::ScrollableOverflow::new(
+                                    takia::Rect {
+                                        left: if rtl { -extra } else { 0. },
+                                        right: if rtl { client } else { client + extra },
+                                        top: overflow.top(),
+                                        bottom: overflow.bottom(),
+                                    },
+                                    takia::Point { x: rtl, y: false },
+                                );
+                            }
                         }
                     }
                     return output;
@@ -401,6 +424,8 @@ impl LayoutPassState<'_> {
                                     (output.size.width - pb.horizontal_axis_sum()).max(0.0);
                                 let doc = &mut *self.doc;
                                 let scale = doc.viewport.scale();
+                                let marker =
+                                    doc.editor_marker(dom_node_id(node_id), content_width * scale);
                                 if let Some(input) = doc.nodes[dom_node_id(node_id)]
                                     .element_data_mut()
                                     .and_then(|e| e.text_input_data_mut())
@@ -408,6 +433,7 @@ impl LayoutPassState<'_> {
                                     // Only the hint uses the viewport width. The editable
                                     // single-line layout must keep its intrinsic width for caret
                                     // scrolling.
+                                    input.overflow_marker = marker;
                                     input.set_placeholder_width(Some(content_width * scale));
                                     input.refresh_display(
                                         &mut doc.font_ctx.lock().unwrap(),

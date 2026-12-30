@@ -87,7 +87,14 @@ button {
 }
 
 textarea {
+    /* Native editor scrolling handles user input. Keep CSSOM scrolling
+       available on the control without a second set of scrollbars. */
+    overflow: hidden;
     font-family: monospace;
+}
+
+textarea[wrap="off" i] {
+    white-space: pre;
 }
 
 input:focus,

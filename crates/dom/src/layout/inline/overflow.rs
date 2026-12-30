@@ -71,17 +71,7 @@ impl BaseDocument {
             return None;
         }
 
-        let overflow = &styles.get_text().text_overflow;
-        let side = if layout.is_rtl() && !overflow.sides_are_logical {
-            &overflow.first
-        } else {
-            &overflow.second
-        };
-        let text = match side {
-            TextOverflowSide::Clip => return None,
-            TextOverflowSide::Ellipsis => "…",
-            TextOverflowSide::String(value) => value.as_ref(),
-        };
+        let text = Self::marker_text(&styles, layout.is_rtl())?;
         if !layout.lines().any(|line| {
             let m = line.metrics();
             let left = m.inline_min_coord + m.offset;
@@ -94,7 +84,39 @@ impl BaseDocument {
             return None;
         }
 
-        self.shape_marker(owner, layout, width, text, &styles, false)
+        self.shape_marker(owner, layout.is_rtl(), width, text, &styles, false)
+    }
+
+    fn marker_text(styles: &style::properties::ComputedValues, rtl: bool) -> Option<&str> {
+        let overflow = &styles.get_text().text_overflow;
+        let side = if rtl && !overflow.sides_are_logical {
+            &overflow.first
+        } else {
+            &overflow.second
+        };
+        match side {
+            TextOverflowSide::Clip => None,
+            TextOverflowSide::Ellipsis => Some("…"),
+            TextOverflowSide::String(value) => Some(value.as_ref()),
+        }
+    }
+
+    pub(in crate::layout) fn editor_marker(
+        &mut self,
+        id: NodeId,
+        width: f32,
+    ) -> Option<Box<OverflowMarker>> {
+        let styles = self.nodes[id].primary_styles()?.clone();
+        let rtl = self.nodes[id]
+            .element_data()?
+            .text_input_data()?
+            .display_editor()
+            .try_layout()?
+            .is_rtl();
+        // Value edits do not necessarily reflow the control. Resolve the
+        // marker here and test each current line for overflow at paint time.
+        let text = Self::marker_text(&styles, rtl)?;
+        self.shape_marker(id, rtl, width, text, &styles, false)
     }
 
     pub(super) fn block_ellipsis(
@@ -111,13 +133,13 @@ impl BaseDocument {
             BlockEllipsis::Ellipsis => "…",
             BlockEllipsis::String(value) => value.as_ref(),
         };
-        self.shape_marker(id, layout, width, text, &styles, true)
+        self.shape_marker(id, layout.is_rtl(), width, text, &styles, true)
     }
 
     fn shape_marker(
         &mut self,
         owner: NodeId,
-        layout: &parley::Layout<TextBrush>,
+        rtl: bool,
         width: f32,
         text: &str,
         styles: &style::properties::ComputedValues,
@@ -135,7 +157,7 @@ impl BaseDocument {
         let mut builder =
             self.layout_ctx
                 .tree_builder(&mut fonts, self.viewport.scale(), true, &style);
-        builder.set_base_direction(if layout.is_rtl() {
+        builder.set_base_direction(if rtl {
             parley::BaseDirection::Rtl
         } else {
             parley::BaseDirection::Ltr

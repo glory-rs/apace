@@ -435,6 +435,10 @@ impl DocumentMutator<'_> {
                     &mut self.doc.layout_ctx,
                     value,
                 );
+                if input_data.is_multiline {
+                    self.doc.clamp_text_input_scroll(node_id);
+                    return;
+                }
             }
             self.doc.sync_placeholder_state(node_id);
             return;
@@ -593,6 +597,10 @@ impl DocumentMutator<'_> {
                     &mut self.doc.layout_ctx,
                     "",
                 );
+                if input_data.is_multiline {
+                    self.doc.clamp_text_input_scroll(node_id);
+                    return;
+                }
             }
         }
 

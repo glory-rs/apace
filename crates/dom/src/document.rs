@@ -2968,6 +2968,9 @@ impl BaseDocument {
             let layout_ctx = &mut self.layout_ctx;
             let driver = text_input.editor.driver(&mut font_ctx, layout_ctx);
             cb(driver);
+            if text_input.is_multiline {
+                text_input.editor.refresh_layout(&mut font_ctx, layout_ctx);
+            }
             text_input.refresh_display(&mut font_ctx, layout_ctx);
         }
         self.clamp_text_input_scroll(node_id);
@@ -2989,6 +2992,12 @@ impl BaseDocument {
             .and_then(|el| el.text_input_data_mut())
         {
             text_input.clamp_scroll_offset(content_box_width, content_box_height);
+            if text_input.is_multiline {
+                // CSSOM scrolling is independent of the editor caret offset.
+                // A deletion can shrink its range even on an unfocused edit.
+                let (min, max) = node.scroll_range();
+                node.scroll_offset_mut().x = node.scroll_offset().x.clamp(min.x, max.x);
+            }
         }
         if self.focus_node_id == Some(node_id) {
             if let Some((x, y, width, height)) = node.text_input_ime_cursor_area() {
