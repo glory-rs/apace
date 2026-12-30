@@ -1,5 +1,7 @@
 //! Count lines across the blocks participating in one formatting context.
 use apace_stylo_takia::CopyStyleGetters;
+#[cfg(feature = "writing-mode")]
+use apace_stylo_takia::WritingModeExt;
 use style::values::generics::box_::MaxLinesKeyword;
 use takia::{
     CollapsibleMarginSet, CoreStyle, Display, LayoutInput, LayoutOutput, ResolveOrZero, RunMode,
@@ -127,10 +129,14 @@ impl LayoutPassState<'_> {
                 return true;
             }
             let style = item.layout_style();
+            // Floats may extend below the available height. Clip the
+            // protruding part instead of discarding the entire float.
+            if style.style.clone_float().is_floating() {
+                continue;
+            }
             let independent = !style.is_block()
                 || style.overflow().x.is_scroll_container()
-                || style.overflow().y.is_scroll_container()
-                || style.style.clone_float().is_floating();
+                || style.overflow().y.is_scroll_container();
             let offset = top + layout.location.y;
             let margin = margin.collapse_with_margin(layout.margin.bottom);
             let available = budget.height - offset - bottom - margin.resolve();
@@ -278,5 +284,67 @@ impl LayoutPassState<'_> {
             self.nodes[parent].layout_children.replace(old);
         }
         output
+    }
+}
+
+impl crate::node::Node {
+    /// Unshaped block-end content edge, in the float parent's coordinates.
+    /// A float belongs to its nearest formatting context and must not be
+    /// clipped by a clamp outside that context.
+    pub fn float_clamp_clip(&self) -> Option<kurbo::Rect> {
+        if !self.primary_styles()?.clone_float().is_floating() {
+            return None;
+        }
+        let mut offset = takia::Point::<f32>::ZERO;
+        let mut parent = self.layout_parent.get();
+        while let Some(id) = parent {
+            let node = self.tree().get(id)?;
+            let style = node.primary_styles()?;
+            let layout = node.final_layout();
+            let clamp = &style.get_box().line_clamp;
+            if !clamp.max_lines.is_none()
+                && !clamp.webkit_legacy
+                && !style.is_multicol()
+                && matches!(node.takia_display(), Display::Block | Display::FlowRoot)
+            {
+                // Final layout coordinates are physical. Clip only the
+                // block-end side, which may be the left edge in vertical-rl.
+                let inf = f64::INFINITY;
+                #[cfg(feature = "writing-mode")]
+                {
+                    let wm = node.layout_data().writing_mode;
+                    if wm.swaps_axes() {
+                        return Some(if wm.block_left_is_end() {
+                            let left = layout.padding.left + layout.border.left - offset.x;
+                            kurbo::Rect::new(f64::from(left), -inf, inf, inf)
+                        } else {
+                            let right = layout.size.width
+                                - layout.padding.right
+                                - layout.border.right
+                                - offset.x;
+                            kurbo::Rect::new(-inf, -inf, f64::from(right), inf)
+                        });
+                    }
+                }
+                let bottom =
+                    layout.size.height - layout.padding.bottom - layout.border.bottom - offset.y;
+                return Some(kurbo::Rect::new(-inf, -inf, inf, f64::from(bottom)));
+            }
+            if node.takia_display() != Display::Block
+                || style.clone_float().is_floating()
+                || node.is_out_of_flow()
+                || style.get_box().overflow_x.is_scrollable()
+                || node
+                    .layout_style()
+                    .contain()
+                    .establishes_independent_formatting_context()
+            {
+                return None;
+            }
+            offset.x += layout.location.x;
+            offset.y += layout.location.y;
+            parent = node.layout_parent.get();
+        }
+        None
     }
 }

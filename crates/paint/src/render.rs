@@ -850,7 +850,33 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
 
         match &node.data {
             NodeData::Element(_) | NodeData::AnonymousBlock(_) => {
-                self.render_element(scene, sink, node_id, parent_style_transform, clip_rect)
+                // Clip in parent space so transforms on the float cannot
+                // rotate the clamp edge. Only the block-end side clips.
+                if let Some(bounds) = node.float_clamp_clip() {
+                    // The viewport clip is screen-local, but the parent
+                    // transform already includes the scene origin.
+                    let scene_clip = clip_rect + Vec2::new(self.initial_x, self.initial_y);
+                    let viewport = parent_style_transform
+                        .inverse()
+                        .transform_rect_bbox(scene_clip);
+                    if !viewport.is_finite() {
+                        return;
+                    }
+                    let clip = viewport.intersect(Rect::new(
+                        bounds.x0 * self.scale,
+                        bounds.y0 * self.scale,
+                        bounds.x1 * self.scale,
+                        bounds.y1 * self.scale,
+                    ));
+                    if clip.is_zero_area() {
+                        return;
+                    }
+                    scene.push_clip_layer(Fill::NonZero, parent_style_transform, &clip);
+                    self.render_element(scene, sink, node_id, parent_style_transform, clip_rect);
+                    scene.pop_layer();
+                } else {
+                    self.render_element(scene, sink, node_id, parent_style_transform, clip_rect);
+                }
             }
             NodeData::Text(TextNodeData { .. }) => {
                 // Text nodes should never be rendered directly

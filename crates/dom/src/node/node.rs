@@ -1514,7 +1514,11 @@ impl Node {
         use style::computed_values::pointer_events::T as PointerEvents;
         use style::computed_values::visibility::T as Visibility;
 
-        if self.layout_data().clamped_out {
+        if self.layout_data().clamped_out
+            || self
+                .float_clamp_clip()
+                .is_some_and(|clip| !clip.contains(kurbo::Point::new(f64::from(x), f64::from(y))))
+        {
             return None;
         }
 
