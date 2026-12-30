@@ -258,9 +258,9 @@ impl ElementCx<'_, '_> {
                 }
                 if let Some(cut) = block_cut {
                     if cut.rtl {
-                        x = x.max(cut.edge);
+                        x = x.max(cut.edge + cut.cloned_end.map_or(0., |(_, pad)| pad));
                     } else {
-                        end = end.min(cut.edge);
+                        end = end.min(cut.edge - cut.cloned_end.map_or(0., |(_, pad)| pad));
                     }
                     if end <= x {
                         continue;
@@ -277,6 +277,17 @@ impl ElementCx<'_, '_> {
                     ancestors.insert(0, (id, color));
                 }
                 for &(owner, fill) in ancestors.iter().rev() {
+                    let mut rect = rect;
+                    if let Some(cut) = block_cut
+                        && let Some((id, pad)) = cut.cloned_end
+                        && id == owner
+                    {
+                        if cut.rtl && (rect.x0 - f64::from(cut.edge + pad)).abs() < 0.01 {
+                            rect.x0 = f64::from(cut.edge);
+                        } else if !cut.rtl && (rect.x1 - f64::from(cut.edge - pad)).abs() < 0.01 {
+                            rect.x1 = f64::from(cut.edge);
+                        }
+                    }
                     if let Some(&index) = latest.get(&owner) {
                         let prev = &mut fills[index].1;
                         if prev.y0 == rect.y0
