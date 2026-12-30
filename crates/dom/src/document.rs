@@ -3025,7 +3025,32 @@ impl BaseDocument {
     pub fn find_text_position(&self, x: f32, y: f32) -> Option<(NodeId, usize)> {
         let hit = self.hit(x, y)?;
         let hit_node = self.get_node(hit.node_id)?;
+        // CSS Overflow keeps the original pointer target under a marker.
+        // If that target is an atomic box (possibly hoisted) or its child,
+        // resolve selection against the outer line in its own coordinates.
         let inline_root = hit_node.inline_root_ancestor()?;
+        let mut ancestor = if hit.is_text || hit_node.id == inline_root.id {
+            inline_root.layout_parent.get()
+        } else {
+            Some(inline_root.id)
+        };
+        while let Some(id) = ancestor {
+            let node = self.get_node(id)?;
+            if let Some(text) = node
+                .element_data()
+                .and_then(|el| el.inline_layout_data.as_deref())
+                && text.overflow_marker.is_some()
+            {
+                let local = node.content_to_page(self.viewport().scale_f64()).inverse()
+                    * kurbo::Point::new(x.into(), y.into());
+                if let Some(offset) =
+                    text.marker_offset(self.tree(), local.x as f32, local.y as f32)
+                {
+                    return Some((id, offset));
+                }
+            }
+            ancestor = node.layout_parent.get();
+        }
         let byte_offset = inline_root.text_offset_at_point(hit.x, hit.y)?;
         Some((inline_root.id, byte_offset))
     }

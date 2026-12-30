@@ -2,103 +2,18 @@
 use std::collections::HashMap;
 
 use anyrender::PaintScene;
-use apace_dom::node::{TextBrush, TextLayout};
+use apace_dom::node::{TextBrush, TextCut, TextLayout};
 use apace_dom::{BaseDocument, NodeId};
-use kurbo::Affine;
-use parley::{InlineBoxKind, Line, PositionedLayoutItem};
+use kurbo::{Affine, Rect};
+use parley::{Affinity, Cursor, InlineBoxKind, Layout, PositionedLayoutItem, Selection};
+use peniko::Fill;
 use smallvec::SmallVec;
 
 use super::{ElementCx, TextPaintOptions};
-use crate::text::{TextCut, stroke_text};
+use crate::SELECTION_COLOR;
+use crate::text::stroke_text;
 
 const EPSILON: f32 = 0.01;
-
-/// Parley 0.12 exposes inline boxes separately from shaping runs. Visit a
-/// shaping run only once even if it spans multiple styled glyph runs.
-fn cut_edge(
-    line: &Line<'_, TextBrush>,
-    rtl: bool,
-    start: f32,
-    end: f32,
-    marker: f32,
-) -> Option<TextCut> {
-    let mut first = None;
-    let mut last_fit = None;
-    let mut visit = |left: f32, right: f32, before: usize, after: usize| {
-        if left >= end || right <= start || right <= left {
-            return;
-        }
-        if rtl {
-            let cut = TextCut {
-                edge: left,
-                glyph_index: before,
-                rtl,
-            };
-            first = Some(cut);
-            if left >= start + marker - EPSILON {
-                last_fit.get_or_insert(cut);
-            }
-        } else {
-            let cut = TextCut {
-                edge: right,
-                glyph_index: after,
-                rtl,
-            };
-            first.get_or_insert(cut);
-            if right <= end - marker + EPSILON {
-                last_fit = Some(cut);
-            }
-        }
-    };
-
-    let mut glyph_index = 0;
-    let mut previous = None;
-    for item in line.items() {
-        match item {
-            PositionedLayoutItem::InlineBox(b) => {
-                if b.kind == InlineBoxKind::InFlow {
-                    visit(b.x, b.x + b.width, glyph_index, glyph_index);
-                }
-            }
-            PositionedLayoutItem::GlyphRun(glyphs) => {
-                let run = glyphs.run();
-                if previous == Some(run.index()) {
-                    continue;
-                }
-                previous = Some(run.index());
-                let mut x = glyphs.offset();
-                if x >= end {
-                    break;
-                }
-                let mut left = x;
-                let mut before = glyph_index;
-                let mut clusters = run.visual_clusters().peekable();
-                while let Some(cluster) = clusters.next() {
-                    x += cluster.advance();
-                    glyph_index += cluster.glyphs().count();
-                    let continues = if run.is_rtl() {
-                        cluster.is_ligature_continuation()
-                    } else {
-                        clusters
-                            .peek()
-                            .is_some_and(|next| next.is_ligature_continuation())
-                    };
-                    if !continues {
-                        visit(left, x, before, glyph_index);
-                        before = glyph_index;
-                        left = x;
-                        if x >= end {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    // If nothing fits, clip the first character or atomic inline instead
-    // of replacing it with the marker (CSS Overflow 3, section 6.1).
-    last_fit.or(first)
-}
 
 #[derive(Default)]
 pub(super) struct Cuts {
@@ -156,41 +71,10 @@ impl HoistedCuts {
 
 impl Cuts {
     pub(super) fn new(doc: &BaseDocument, text: &TextLayout) -> Option<Self> {
-        let marker = text.overflow_marker.as_deref()?;
-        let owner = doc.get_node(marker.owner)?;
-        if owner.is_focussed()
-            && owner
-                .attr(apace_dom::local_name!("contenteditable"))
-                .is_some_and(|v| {
-                    v.is_empty()
-                        || v.eq_ignore_ascii_case("true")
-                        || v.eq_ignore_ascii_case("plaintext-only")
-                })
-        {
-            return None;
-        }
-        let scroll = owner.scroll_offset().x as f32 * text.layout.scale();
-        let rtl = text.layout.is_rtl();
+        let overflow = text.overflow_view(doc.tree())?;
         let mut cuts = Self::default();
         for (index, line) in text.layout.lines().enumerate() {
-            let m = line.metrics();
-            let left = m.inline_min_coord + m.offset;
-            let mut start = scroll;
-            let mut end = scroll + marker.width;
-            // Floats can make the line narrower than the container.
-            if m.inline_min_coord > EPSILON || m.inline_max_coord < marker.width - EPSILON {
-                start = start.max(m.inline_min_coord);
-                end = end.min(m.inline_max_coord);
-            }
-            let overflows = if rtl {
-                left + m.hanging_advance < start - 0.5
-            } else {
-                left + m.advance - m.hanging_advance > end + 0.5
-            };
-            if start >= end || !overflows {
-                continue;
-            }
-            let Some(cut) = cut_edge(&line, rtl, start, end, marker.layout.full_width()) else {
+            let Some(cut) = overflow.cut(&line) else {
                 continue;
             };
             let edge = cut.edge;
@@ -198,7 +82,7 @@ impl Cuts {
                 for item in line.items() {
                     if let PositionedLayoutItem::InlineBox(b) = item
                         && b.kind == InlineBoxKind::InFlow
-                        && (if rtl {
+                        && (if cut.rtl {
                             b.x.min(b.x + b.width) < edge - EPSILON
                         } else {
                             b.x.max(b.x + b.width) > edge + EPSILON
@@ -228,6 +112,61 @@ impl Cuts {
 }
 
 impl ElementCx<'_, '_> {
+    pub(super) fn draw_text_selection(
+        &self,
+        scene: &mut impl PaintScene,
+        layout: &Layout<TextBrush>,
+        transform: Affine,
+        start: usize,
+        end: usize,
+    ) {
+        let anchor = Cursor::from_byte_index(layout, start, Affinity::Downstream);
+        let focus = Cursor::from_byte_index(layout, end, Affinity::Downstream);
+        let mut highlight = |rect: Rect| {
+            if rect.x0 < rect.x1 {
+                scene.fill(Fill::NonZero, transform, SELECTION_COLOR, None, &rect);
+            }
+        };
+        Selection::new(anchor, focus).geometry_with(layout, |rect, index| {
+            let mut rect = Rect::new(rect.x0, rect.y0, rect.x1, rect.y1);
+            if let Some(cut) = self.cuts.as_ref().and_then(|cuts| cuts.line(index)) {
+                let edge = f64::from(cut.edge);
+                if cut.rtl {
+                    rect.x0 = rect.x0.max(edge);
+                } else {
+                    rect.x1 = rect.x1.min(edge);
+                }
+            }
+            highlight(rect);
+        });
+
+        // Bidi selections may produce several rectangles on one line. Paint
+        // the marker just once, and only for a complete selection of its text.
+        if let Some(cuts) = &self.cuts {
+            for &(index, cut) in &cuts.lines {
+                let Some(line) = layout.get(index) else {
+                    continue;
+                };
+                if end <= line.text_range().start || start >= line.text_range().end {
+                    continue;
+                }
+                if let Some(hidden) = cut.elided_range(&line)
+                    && start <= hidden.start
+                    && end >= hidden.end
+                {
+                    let bounds = cut.marker_bounds();
+                    let m = line.metrics();
+                    highlight(Rect::new(
+                        bounds.start.into(),
+                        m.block_min_coord.min(m.content_block_min_coord).into(),
+                        bounds.end.into(),
+                        m.block_max_coord.max(m.content_block_max_coord).into(),
+                    ));
+                }
+            }
+        }
+    }
+
     /// Use the same cuts for foreground text, decorations and background-clip:text.
     pub(super) fn paint_lines(
         &self,

@@ -1311,13 +1311,7 @@ impl ElementCx<'_, '_> {
 
             // Render text selection highlight (if any) using cached selection ranges
             if let Some(&(sel_start, sel_end)) = self.context.selection_ranges.get(&self.node.id) {
-                crate::text::draw_text_selection(
-                    scene,
-                    &text_layout.layout,
-                    transform,
-                    sel_start,
-                    sel_end,
-                );
+                self.draw_text_selection(scene, &text_layout.layout, transform, sel_start, sel_end);
             }
 
             self.paint_lines(

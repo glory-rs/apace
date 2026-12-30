@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use anyrender::PaintScene;
-use apace_dom::node::{OverflowMarker, TextBrush};
+use apace_dom::node::{OverflowMarker, TextBrush, TextCut};
 use apace_dom::util::ToColorColor;
 use apace_dom::{BaseDocument, CopyStyleGetters, NodeId};
 use kurbo::{Affine, BezPath, Cap, Circle, Rect, Stroke};
-use parley::{Affinity, Cursor, Layout, Line, PositionedLayoutItem, Selection};
+use parley::{Line, PositionedLayoutItem};
 use peniko::Fill;
 use style::properties::generated::longhands::text_decoration_style::computed_value::T as TextDecorationStyle;
 use style::values::computed::{
@@ -14,42 +14,8 @@ use style::values::computed::{
 };
 use style::values::generics::text::{GenericTextDecorationInset, GenericTextDecorationLength};
 
+use crate::FONT_EMBOLDEN_ENABLED;
 use crate::color::{Color, ToColorColor as _};
-use crate::{FONT_EMBOLDEN_ENABLED, SELECTION_COLOR};
-
-/// The boundary between visible and suppressed clusters, in visual order.
-/// Keep the glyph index as well as the advance so ink can overhang the edge.
-#[derive(Clone, Copy)]
-pub(crate) struct TextCut {
-    pub edge: f32,
-    pub glyph_index: usize,
-    pub rtl: bool,
-}
-
-impl TextCut {
-    pub fn visible_glyphs(
-        &self,
-        run: &parley::GlyphRun<'_, TextBrush>,
-        cursor: &mut usize,
-    ) -> Range<usize> {
-        let remaining = self.glyph_index.saturating_sub(*cursor);
-        if remaining == 0 {
-            return if self.rtl { 0..usize::MAX } else { 0..0 };
-        }
-        // Do not traverse the hidden tail of a long unwrapped run.
-        let count = run.glyphs().take(remaining + 1).count();
-        *cursor += count;
-        if self.rtl {
-            if count > remaining {
-                remaining..usize::MAX
-            } else {
-                0..0
-            }
-        } else {
-            0..remaining.min(count)
-        }
-    }
-}
 
 /// Foreground text and inline background masks must use identical glyph geometry.
 pub(crate) fn draw_glyph_run(
@@ -788,23 +754,4 @@ pub(crate) fn stroke_text<'a>(
             line.metrics().baseline,
         );
     }
-}
-
-/// Draw selection highlight rectangles for the given byte range in a layout.
-/// Uses Parley's Selection type for accurate geometry calculation.
-pub(crate) fn draw_text_selection(
-    scene: &mut impl PaintScene,
-    layout: &Layout<TextBrush>,
-    transform: Affine,
-    selection_start: usize,
-    selection_end: usize,
-) {
-    let anchor = Cursor::from_byte_index(layout, selection_start, Affinity::Downstream);
-    let focus = Cursor::from_byte_index(layout, selection_end, Affinity::Downstream);
-    let selection = Selection::new(anchor, focus);
-
-    selection.geometry_with(layout, |rect, _line_idx| {
-        let rect = kurbo::Rect::new(rect.x0, rect.y0, rect.x1, rect.y1);
-        scene.fill(Fill::NonZero, transform, SELECTION_COLOR, None, &rect);
-    });
 }

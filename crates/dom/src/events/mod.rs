@@ -140,10 +140,7 @@ pub(crate) fn handle_dom_event<F: FnMut(DomEvent)>(
         .and_then(|el| el.sub_doc_data())
         .is_some()
     {
-        EventOrigin::Document(
-            node.subdocument_to_page(doc.viewport.scale() as f64)
-                .inverse(),
-        )
+        EventOrigin::Document(node.content_to_page(doc.viewport.scale() as f64).inverse())
     } else {
         EventOrigin::Widget(node.absolute_position(0.0, 0.0))
     };
@@ -374,7 +371,7 @@ fn transformed_subdocument_inverts_device_scale_and_adds_child_scroll_once() {
     m.append_children(body, &[frame]);
     drop(m);
     doc.resolve(0.);
-    let transform = doc.get_node(frame).unwrap().subdocument_to_page(1.25);
+    let transform = doc.get_node(frame).unwrap().content_to_page(1.25);
     let mut coords = PointerCoords {
         page_x: 76.,
         page_y: 60.,

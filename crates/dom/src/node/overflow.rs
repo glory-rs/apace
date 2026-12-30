@@ -1,0 +1,256 @@
+//! Shared inline-end overflow geometry for paint and text selection.
+//! Positions are unscrolled device pixels in the Parley layout.
+use std::ops::Range;
+
+use parley::{InlineBoxKind, Line, PositionedLayoutItem};
+
+use super::{OverflowMarker, TextBrush, TextLayout};
+use crate::NodeTree;
+
+const EPSILON: f32 = 0.01;
+
+/// The boundary between visible and suppressed clusters, in visual order.
+/// Keep the glyph index as well as the advance so ink can overhang the edge.
+#[derive(Clone, Copy)]
+pub struct TextCut {
+    pub edge: f32,
+    glyph_index: usize,
+    cluster_index: usize,
+    /// Width of the painted marker after clipping to this line's viewport.
+    pub marker_width: f32,
+    pub rtl: bool,
+}
+
+impl TextCut {
+    /// The painted interval, excluding the gap between the marker and the clip.
+    pub fn marker_bounds(&self) -> Range<f32> {
+        if self.rtl {
+            self.edge - self.marker_width..self.edge
+        } else {
+            self.edge..self.edge + self.marker_width
+        }
+    }
+
+    /// Smallest source selection containing all elided clusters. Bidi runs
+    /// can place logically disjoint text on the same side of the visual cut.
+    /// Only scan the hidden text for selection, never on a normal paint.
+    pub fn elided_range(&self, line: &Line<'_, TextBrush>) -> Option<Range<usize>> {
+        let mut range = Range {
+            start: usize::MAX,
+            end: 0,
+        };
+        for (index, cluster) in line
+            .runs()
+            .flat_map(|run| run.visual_clusters())
+            .enumerate()
+        {
+            if self.rtl && index >= self.cluster_index {
+                break;
+            }
+            if (!self.rtl && index < self.cluster_index) || cluster.is_hard_line_break() {
+                continue;
+            }
+            let bytes = cluster.text_range();
+            range.start = range.start.min(bytes.start);
+            range.end = range.end.max(bytes.end);
+        }
+        (!range.is_empty()).then_some(range)
+    }
+
+    pub fn visible_glyphs(
+        &self,
+        run: &parley::GlyphRun<'_, TextBrush>,
+        cursor: &mut usize,
+    ) -> Range<usize> {
+        let remaining = self.glyph_index.saturating_sub(*cursor);
+        if remaining == 0 {
+            return if self.rtl { 0..usize::MAX } else { 0..0 };
+        }
+        // Do not traverse the hidden tail of a long unwrapped run.
+        let count = run.glyphs().take(remaining + 1).count();
+        *cursor += count;
+        if self.rtl {
+            if count > remaining {
+                remaining..usize::MAX
+            } else {
+                0..0
+            }
+        } else {
+            0..remaining.min(count)
+        }
+    }
+}
+
+/// Parley 0.12 exposes inline boxes separately from shaping runs. Visit a
+/// shaping run only once even if it spans multiple styled glyph runs.
+fn cut_edge(
+    line: &Line<'_, TextBrush>,
+    rtl: bool,
+    start: f32,
+    end: f32,
+    marker: f32,
+) -> Option<TextCut> {
+    let mut first = None;
+    let mut last_fit = None;
+    let mut visit = |left: f32, right: f32, before: (usize, usize), after: (usize, usize)| {
+        if left >= end || right <= start || right <= left {
+            return;
+        }
+        if rtl {
+            let cut = TextCut {
+                edge: left,
+                glyph_index: before.0,
+                cluster_index: before.1,
+                marker_width: marker.min((left - start).max(0.0)),
+                rtl,
+            };
+            first = Some(cut);
+            if left >= start + marker - EPSILON {
+                last_fit.get_or_insert(cut);
+            }
+        } else {
+            let cut = TextCut {
+                edge: right,
+                glyph_index: after.0,
+                cluster_index: after.1,
+                marker_width: marker.min((end - right).max(0.0)),
+                rtl,
+            };
+            first.get_or_insert(cut);
+            if right <= end - marker + EPSILON {
+                last_fit = Some(cut);
+            }
+        }
+    };
+
+    let mut boundary = (0, 0); // glyphs and grapheme clusters in visual order
+    let mut previous = None;
+    for item in line.items() {
+        match item {
+            PositionedLayoutItem::InlineBox(b) => {
+                if b.kind == InlineBoxKind::InFlow {
+                    visit(b.x, b.x + b.width, boundary, boundary);
+                }
+            }
+            PositionedLayoutItem::GlyphRun(glyphs) => {
+                let run = glyphs.run();
+                if previous == Some(run.index()) {
+                    continue;
+                }
+                previous = Some(run.index());
+                let mut x = glyphs.offset();
+                if x >= end {
+                    break;
+                }
+                let mut left = x;
+                let mut before = boundary;
+                let mut clusters = run.visual_clusters().peekable();
+                while let Some(cluster) = clusters.next() {
+                    x += cluster.advance();
+                    boundary.0 += cluster.glyphs().count();
+                    boundary.1 += 1;
+                    let continues = if run.is_rtl() {
+                        cluster.is_ligature_continuation()
+                    } else {
+                        clusters
+                            .peek()
+                            .is_some_and(|next| next.is_ligature_continuation())
+                    };
+                    if !continues {
+                        visit(left, x, before, boundary);
+                        before = boundary;
+                        left = x;
+                        if x >= end {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // If nothing fits, clip the first character or atomic inline instead
+    // of replacing it with the marker (CSS Overflow 3, section 6.1).
+    last_fit.or(first)
+}
+
+/// Resolve scroll and editing state once per layout, never across frames.
+pub struct OverflowView<'a> {
+    marker: &'a OverflowMarker,
+    scroll: f32,
+    rtl: bool,
+}
+
+impl TextLayout {
+    /// Selection treats the marker as one selectable unit. Use its *visible*
+    /// midpoint even when the marker is wider than the remaining space.
+    pub(crate) fn marker_offset(&self, tree: &NodeTree, x: f32, y: f32) -> Option<usize> {
+        let overflow = self.overflow_view(tree)?;
+        let x = x * self.layout.scale();
+        let y = (y - self.block_offset) * self.layout.scale();
+        let line = self.layout.lines().find(|line| {
+            let m = line.metrics();
+            y >= m.block_min_coord && y < m.block_max_coord
+        })?;
+        let cut = overflow.cut(&line)?;
+        if cut.marker_width <= 0.0 || (cut.rtl && x > cut.edge) || (!cut.rtl && x < cut.edge) {
+            return None;
+        }
+        let hidden = cut.elided_range(&line)?;
+        let bounds = cut.marker_bounds();
+        // With an opposite-direction run at the visual end, the lower
+        // byte offset may be on the far side of the marker.
+        let rtl = parley::Cluster::from_byte_index(&self.layout, hidden.start)?.is_rtl();
+        let left_half = x < (bounds.start + bounds.end) * 0.5;
+        Some(if left_half == rtl {
+            hidden.end
+        } else {
+            hidden.start
+        })
+    }
+
+    pub fn overflow_view(&self, tree: &NodeTree) -> Option<OverflowView<'_>> {
+        let marker = self.overflow_marker.as_deref()?;
+        let owner = tree.get(marker.owner)?;
+        if owner.is_focussed()
+            && owner
+                .attr(crate::local_name!("contenteditable"))
+                .is_some_and(|v| {
+                    v.is_empty()
+                        || v.eq_ignore_ascii_case("true")
+                        || v.eq_ignore_ascii_case("plaintext-only")
+                })
+        {
+            return None;
+        }
+        let scroll = owner.scroll_offset().x as f32 * self.layout.scale();
+        let rtl = self.layout.is_rtl();
+        Some(OverflowView {
+            marker,
+            scroll,
+            rtl,
+        })
+    }
+}
+
+impl OverflowView<'_> {
+    pub fn cut(&self, line: &Line<'_, TextBrush>) -> Option<TextCut> {
+        let m = line.metrics();
+        let left = m.inline_min_coord + m.offset;
+        let mut start = self.scroll;
+        let mut end = self.scroll + self.marker.width;
+        // Floats can make the line narrower than the container.
+        if m.inline_min_coord > EPSILON || m.inline_max_coord < self.marker.width - EPSILON {
+            start = start.max(m.inline_min_coord);
+            end = end.min(m.inline_max_coord);
+        }
+        let overflows = if self.rtl {
+            left + m.hanging_advance < start - 0.5
+        } else {
+            left + m.advance - m.hanging_advance > end + 0.5
+        };
+        if start >= end || !overflows {
+            return None;
+        }
+        cut_edge(line, self.rtl, start, end, self.marker.layout.full_width())
+    }
+}
