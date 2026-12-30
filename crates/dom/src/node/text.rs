@@ -48,6 +48,8 @@ pub struct TextLayout {
     pub text: String,
     /// (logical byte index, shaping byte index) for each generated control.
     pub(crate) bidi_controls: Vec<(usize, usize)>,
+    /// Shaped start offset and base direction for multi-paragraph plaintext.
+    pub(crate) paragraphs: Vec<(usize, bool)>,
     pub content_widths: Option<ContentWidths>,
     pub layout: parley::layout::Layout<TextBrush>,
     /// Block-axis offset (in CSS px) of the line boxes from the top of the container's content
@@ -102,6 +104,50 @@ impl TextLayout {
             return source + offset.saturating_sub(shaped + 3);
         }
         offset
+    }
+
+    pub(crate) fn resolve_paragraphs(&mut self) {
+        use icu_properties::CodePointMapData;
+        use icu_properties::props::BidiClass as B;
+        self.paragraphs.clear();
+        if !self.text.contains('\n') {
+            return;
+        }
+        let classes = CodePointMapData::<B>::new();
+        let mut offset = 0;
+        for para in self.text.split_inclusive('\n') {
+            let mut depth = 0usize;
+            let mut rtl = false;
+            let mut chars = para.char_indices();
+            if offset > 0 && para.starts_with('\u{2068}') {
+                chars.next();
+            }
+            for (_, ch) in chars {
+                match classes.get(ch) {
+                    B::LeftToRightIsolate | B::RightToLeftIsolate | B::FirstStrongIsolate => {
+                        depth += 1
+                    }
+                    B::PopDirectionalIsolate => depth = depth.saturating_sub(1),
+                    B::RightToLeft | B::ArabicLetter if depth == 0 => {
+                        rtl = true;
+                        break;
+                    }
+                    B::LeftToRight if depth == 0 => break,
+                    _ => {}
+                }
+            }
+            self.paragraphs.push((offset, rtl));
+            offset += para.len();
+        }
+    }
+
+    pub(crate) fn paragraph_rtl(&self, offset: usize) -> bool {
+        let count = self
+            .paragraphs
+            .partition_point(|&(start, _)| start <= offset);
+        self.paragraphs[..count]
+            .last()
+            .map_or_else(|| self.layout.is_rtl(), |&(_, rtl)| rtl)
     }
 
     pub fn content_widths(&mut self) -> ContentWidths {
