@@ -144,6 +144,16 @@ fn sample_points_along_path(path: &BezPath, spacing: f64, count: usize) -> Vec<P
 impl ElementCx<'_, '_> {
     /// Draw all borders for a node
     pub(crate) fn draw_border(&self, scene: &mut impl PaintScene) {
+        self.paint_border(scene, None);
+    }
+
+    /// CSS background-clip: border-area ignores border color (including
+    /// its alpha), but follows the actual strokes, gaps and corner radii.
+    pub(super) fn draw_border_area(&self, scene: &mut impl PaintScene, color: Color) {
+        self.paint_border(scene, Some(color));
+    }
+
+    fn paint_border(&self, scene: &mut impl PaintScene, area: Option<Color>) {
         let style = &*self.style;
         let border = style.get_border();
         let current_color = style.clone_color();
@@ -164,17 +174,20 @@ impl ElementCx<'_, '_> {
             && border.border_bottom_style == BorderStyle::Solid
             && border.border_left_style == BorderStyle::Solid;
         if all_solid {
-            let color = border
-                .border_top_color
-                .resolve_to_absolute(&current_color)
-                .as_srgb_color();
-            let same_color = [
-                &border.border_right_color,
-                &border.border_bottom_color,
-                &border.border_left_color,
-            ]
-            .iter()
-            .all(|c| c.resolve_to_absolute(&current_color).as_srgb_color() == color);
+            let color = area.unwrap_or_else(|| {
+                border
+                    .border_top_color
+                    .resolve_to_absolute(&current_color)
+                    .as_srgb_color()
+            });
+            let same_color = area.is_some()
+                || [
+                    &border.border_right_color,
+                    &border.border_bottom_color,
+                    &border.border_left_color,
+                ]
+                .iter()
+                .all(|c| c.resolve_to_absolute(&current_color).as_srgb_color() == color);
             let bw = self.frame.border_width;
             let uniform_width = bw.x0 == bw.y0 && bw.x0 == bw.x1 && bw.x0 == bw.y1 && bw.x0 > 0.0;
             if same_color && uniform_width && color.components[3] > 0.0 {
@@ -238,12 +251,26 @@ impl ElementCx<'_, '_> {
                 Edge::Bottom => (&border.border_bottom_color, border.border_bottom_style),
                 Edge::Left => (&border.border_left_color, border.border_left_style),
             };
-            let color = color.resolve_to_absolute(&current_color).as_srgb_color();
+            let color =
+                area.unwrap_or_else(|| color.resolve_to_absolute(&current_color).as_srgb_color());
 
             if color.components[3] <= 0.0 {
                 continue;
             }
 
+            // Bevel shading never cuts holes in the border.
+            let edge_style = if area.is_some()
+                && matches!(
+                    edge_style,
+                    BorderStyle::Inset
+                        | BorderStyle::Outset
+                        | BorderStyle::Ridge
+                        | BorderStyle::Groove
+                ) {
+                BorderStyle::Solid
+            } else {
+                edge_style
+            };
             match edge_style {
                 // `none`/`hidden` produce a zero-width border during layout, but
                 // guard against drawing them anyway.

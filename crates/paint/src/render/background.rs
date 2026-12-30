@@ -9,9 +9,7 @@ use style::properties::generated::longhands::background_clip::single_value::comp
 use style::properties::generated::longhands::background_origin::single_value::computed_value::T as StyloBackgroundOrigin;
 use style::properties::style_structs::{Background, SVG};
 use style::values::computed::background::BackgroundSize;
-use style::values::computed::{
-    BackgroundRepeat, Gradient as StyloGradient, Image as ComputedImage, LengthPercentage,
-};
+use style::values::computed::{BackgroundRepeat, Image as ComputedImage, LengthPercentage};
 use style::values::generics::image::GenericImage;
 use style::values::specified::background::BackgroundRepeatKeyword;
 #[cfg(feature = "tracing")]
@@ -32,8 +30,17 @@ pub(super) enum BoxModelBox {
     ContentBox,
 }
 
-// Until border-area painting is available, preserve the text mask for
-// the combined value. The border-area preference stays off by default.
+// Box clips can use a path directly. The remaining values need the union
+// of glyph coverage and/or the painted border geometry.
+pub(super) fn background_mask(clip: StyloBackgroundClip) -> Option<StyloBackgroundClip> {
+    match clip {
+        StyloBackgroundClip::BorderArea
+        | StyloBackgroundClip::BorderAreaText
+        | StyloBackgroundClip::Text => Some(clip),
+        _ => None,
+    }
+}
+
 pub(super) fn clips_text(clip: &StyloBackgroundClip) -> bool {
     matches!(
         clip,
@@ -49,9 +56,10 @@ impl From<StyloBackgroundClip> for BoxModelBox {
             StyloBackgroundClip::PaddingBox => Self::PaddingBox,
             StyloBackgroundClip::ContentBox => Self::ContentBox,
 
-            // TODO: support BorderArea
-            StyloBackgroundClip::BorderArea => Self::BorderBox,
-            StyloBackgroundClip::Text | StyloBackgroundClip::BorderAreaText => Self::BorderBox,
+            // Masking happens after positioning and tiling in the border box.
+            StyloBackgroundClip::BorderArea
+            | StyloBackgroundClip::Text
+            | StyloBackgroundClip::BorderAreaText => Self::BorderBox,
         }
     }
 }
@@ -81,7 +89,6 @@ pub(super) struct ImageLayerStyles<'a> {
     pub repeat: &'a BackgroundRepeat,
     pub size: &'a BackgroundSize,
     pub clip: BoxModelBox,
-    pub text_clip: bool,
     pub origin: BoxModelBox,
     pub attachment: StyloBackgroundAttachment,
 }
@@ -100,7 +107,6 @@ impl<'a> ImageLayerStyles<'a> {
             repeat: get_cyclic(&bg_styles.background_repeat.0, idx),
             size: get_cyclic(&bg_styles.background_size.0, idx),
             clip: (*get_cyclic(&bg_styles.background_clip.0, idx)).into(),
-            text_clip: clips_text(get_cyclic(&bg_styles.background_clip.0, idx)),
             origin: (*get_cyclic(&bg_styles.background_origin.0, idx)).into(),
             attachment: *get_cyclic(&bg_styles.background_attachment.0, idx),
         }
@@ -119,7 +125,6 @@ impl<'a> ImageLayerStyles<'a> {
             repeat: get_cyclic(&svg_styles.mask_repeat.0, idx),
             size: get_cyclic(&svg_styles.mask_size.0, idx),
             clip: (*get_cyclic(&svg_styles.mask_clip.0, idx)).into(),
-            text_clip: false,
             origin: (*get_cyclic(&svg_styles.mask_origin.0, idx)).into(),
             // There is no `mask-attachment` property
             attachment: StyloBackgroundAttachment::Scroll,
@@ -416,58 +421,124 @@ impl ElementCx<'_, '_> {
 
         // The background color is clipped by the clip of the last layer in the list
         let last_clip = *get_cyclic(&bg_styles.background_clip.0, layer_count - 1);
-        let background_clip: BoxModelBox = last_clip.into();
+        let background_clip = self.background_paint_box(last_clip.into());
 
-        // Draw background color (if any)
-        let mut text_run = clips_text(&last_clip);
-        if text_run {
-            self.begin_text_clip_group(scene);
+        // With only a color, fill the border directly. This avoids applying
+        // a second antialiased clip to rounded dotted or dashed edges.
+        if last_clip == StyloBackgroundClip::BorderArea
+            && bg_styles
+                .background_image
+                .0
+                .iter()
+                .all(|img| matches!(img, GenericImage::None))
+        {
+            if self.context.canvas_background_node_id != Some(self.node.id) {
+                self.draw_border_area(scene, self.solid_background_color());
+            }
+            return;
         }
-        // The canvas already paints this element's background color.
+
+        let blends = &bg_styles.background_blend_mode.0;
+        let isolated = blends
+            .iter()
+            .any(|mode| *mode != crate::blend::StyloBlendMode::Normal);
+        if isolated {
+            // Blend only with lower layers of this background, never the page.
+            self.begin_background_group(scene, BlendMode::default());
+        }
+        let normal = BlendMode::default();
+        let mut mask = background_mask(last_clip);
+        if mask.is_some() {
+            self.begin_background_group(scene, normal);
+        }
         if self.context.canvas_background_node_id != Some(self.node.id) {
             self.draw_solid_bg(scene, background_clip);
         }
 
         for idx in (0..layer_count).rev() {
             let layer = ImageLayerStyles::from_background(bg_styles, image_data, idx);
-            if layer.text_clip != text_run {
-                if text_run {
-                    self.end_text_clip_group(scene, &draw_text_mask);
-                } else {
-                    self.begin_text_clip_group(scene);
-                }
-                text_run = layer.text_clip;
-            }
             if layer_paints_nothing(&layer) {
                 continue;
             }
-            let background_clip_path = self.box_path(layer.clip);
-
+            let next = background_mask(*get_cyclic(&bg_styles.background_clip.0, idx));
+            let blend = crate::blend::convert_blend_mode(*get_cyclic(blends, idx));
+            // A blended layer needs its own coverage before it is composited.
+            if next != mask || blend != normal {
+                if let Some(clip) = mask {
+                    self.end_background_mask(scene, clip, &draw_text_mask);
+                }
+                if next.is_some() {
+                    self.begin_background_group(scene, blend);
+                }
+                mask = next;
+            }
+            let background_clip_path = self.box_path(self.background_paint_box(layer.clip));
             self.context.layer_manager.maybe_with_layer(
                 scene,
                 true,
-                peniko::BlendMode::default(),
+                if mask.is_some() { normal } else { blend },
                 1.0,
                 self.transform,
                 &background_clip_path,
                 None,
                 None,
-                |scene| {
-                    self.draw_image_layer(scene, &layer);
-                },
+                |scene| self.draw_image_layer(scene, &layer),
             );
+            if blend != normal
+                && let Some(clip) = mask.take()
+            {
+                self.end_background_mask(scene, clip, &draw_text_mask);
+            }
         }
-        if text_run {
-            self.end_text_clip_group(scene, &draw_text_mask);
+        if let Some(clip) = mask {
+            self.end_background_mask(scene, clip, &draw_text_mask);
+        }
+        if isolated {
+            scene.pop_layer();
         }
     }
 
-    /// Starts an isolated group for `background-clip: text` layers; layers drawn
-    /// until [`end_text_clip_group`](Self::end_text_clip_group) are clipped to text.
-    fn begin_text_clip_group(&self, scene: &mut impl PaintScene) {
+    // A square, opaque bevel fully covers the border. Avoid leaking the
+    // background through the antialiased join between its differently shaded sides.
+    fn background_paint_box(&self, clip: BoxModelBox) -> BoxModelBox {
+        use style::values::computed::BorderStyle;
+        if !matches!(clip, BoxModelBox::BorderBox) || self.frame.has_border_radius() {
+            return clip;
+        }
+        let b = self.style.get_border();
+        if [
+            b.border_top_style,
+            b.border_right_style,
+            b.border_bottom_style,
+            b.border_left_style,
+        ]
+        .into_iter()
+        .all(|s| matches!(s, BorderStyle::Inset | BorderStyle::Outset))
+            && [
+                &b.border_top_color,
+                &b.border_right_color,
+                &b.border_bottom_color,
+                &b.border_left_color,
+            ]
+            .into_iter()
+            .all(|c| {
+                c.resolve_to_absolute(&self.style.clone_color())
+                    .as_srgb_color()
+                    .components[3]
+                    == 1.
+            })
+        {
+            BoxModelBox::PaddingBox
+        } else {
+            clip
+        }
+    }
+
+    /// Adjacent backgrounds with identical coverage share a single mask.
+    fn begin_background_group(&self, scene: &mut impl PaintScene, blend: BlendMode) {
         scene.push_layer(
             Fill::NonZero,
-            Mix::Normal,
+            blend,
             ALMOST_OPAQUE,
             self.transform,
             &self.frame.border_box_path(),
@@ -476,9 +547,12 @@ impl ElementCx<'_, '_> {
         );
     }
 
-    /// Ends the group started by [`begin_text_clip_group`](Self::begin_text_clip_group):
-    /// draws the text mask in a `DestIn` layer, then pops both layers.
-    fn end_text_clip_group<S: PaintScene>(&self, scene: &mut S, draw_text_mask: &impl Fn(&mut S)) {
+    fn end_background_mask<S: PaintScene>(
+        &self,
+        scene: &mut S,
+        clip: StyloBackgroundClip,
+        draw_text_mask: &impl Fn(&mut S),
+    ) {
         scene.push_layer(
             Fill::NonZero,
             BlendMode::new(Mix::Normal, Compose::DestIn),
@@ -491,7 +565,17 @@ impl ElementCx<'_, '_> {
             None,
             None,
         );
-        draw_text_mask(scene);
+        // Both shapes go into the same alpha layer: two DestIn passes
+        // would intersect the border and glyphs instead of uniting them.
+        if matches!(
+            clip,
+            StyloBackgroundClip::BorderArea | StyloBackgroundClip::BorderAreaText
+        ) {
+            self.draw_border_area(scene, Color::BLACK);
+        }
+        if clips_text(&clip) {
+            draw_text_mask(scene);
+        }
         scene.pop_layer();
         scene.pop_layer();
     }
@@ -520,7 +604,9 @@ impl ElementCx<'_, '_> {
             GenericImage::None => {
                 // Do nothing
             }
-            GenericImage::Gradient(gradient) => self.draw_gradient_layer(scene, gradient, layer),
+            GenericImage::Gradient(_) | GenericImage::Image(_) => {
+                self.draw_generated_layer(scene, layer)
+            }
             GenericImage::Url(_) => {
                 self.draw_raster_image_layer(scene, layer);
                 #[cfg(feature = "svg")]
@@ -537,10 +623,6 @@ impl ElementCx<'_, '_> {
             GenericImage::CrossFade(_) => {
                 #[cfg(feature = "tracing")]
                 warn!("Implement image layer drawing for Image::CrossFade")
-            }
-            GenericImage::Image(_) => {
-                #[cfg(feature = "tracing")]
-                warn!("Implement image layer drawing for Image::Image")
             }
             GenericImage::ImageSet(_) => {
                 #[cfg(feature = "tracing")]
@@ -809,10 +891,15 @@ impl ElementCx<'_, '_> {
         let image_rendering = self.style.clone_image_rendering();
         let quality = to_image_quality(image_rendering);
 
-        let (origin_rect, base_transform) = if self.layer_is_fixed(layer) {
-            self.fixed_positioning_area()
+        let (origin_rect, base_transform, clip_rect) = if self.layer_is_fixed(layer) {
+            let (viewport_rect, transform) = self.fixed_positioning_area();
+            (viewport_rect, transform, viewport_rect)
         } else {
-            (self.box_rect(layer.origin), self.transform)
+            (
+                self.box_rect(layer.origin),
+                self.transform,
+                self.box_rect(layer.clip),
+            )
         };
 
         let image_width = image_data.width as f64;
@@ -828,29 +915,34 @@ impl ElementCx<'_, '_> {
         let bg_pos = (bg_pos.to_vec2() * self.scale).to_point();
         let bg_size = bg_size * self.scale;
 
+        if !(bg_size.width > 0.0 && bg_size.height > 0.0) {
+            return;
+        }
         let x_ratio = bg_size.width / image_width;
         let y_ratio = bg_size.height / image_height;
 
         let BackgroundRepeat(repeat_x, repeat_y) = layer.repeat;
 
-        let x = raster_axis_tiling(
+        let x = image_axis_tiling(
             *repeat_x,
             origin_rect.x0,
             origin_rect.width(),
+            clip_rect.x0,
+            clip_rect.width(),
             bg_pos.x,
             bg_size.width,
-            image_width,
-            x_ratio,
-        );
-        let y = raster_axis_tiling(
+        )
+        .for_raster(*repeat_x, x_ratio);
+        let y = image_axis_tiling(
             *repeat_y,
             origin_rect.y0,
             origin_rect.height(),
+            clip_rect.y0,
+            clip_rect.height(),
             bg_pos.y,
             bg_size.height,
-            image_height,
-            y_ratio,
-        );
+        )
+        .for_raster(*repeat_y, y_ratio);
 
         let transform = base_transform
             .pre_scale_non_uniform(x_ratio, y_ratio)
@@ -878,12 +970,7 @@ impl ElementCx<'_, '_> {
         }
     }
 
-    fn draw_gradient_layer(
-        &self,
-        scene: &mut impl PaintScene,
-        gradient: &StyloGradient,
-        layer: &ImageLayerStyles,
-    ) {
+    fn draw_generated_layer(&self, scene: &mut impl PaintScene, layer: &ImageLayerStyles) {
         // For a fixed layer the positioning area (the viewport) already covers
         // everything visible, so it also serves as the clip rect (no extension
         // towards the clip box is needed).
@@ -910,7 +997,7 @@ impl ElementCx<'_, '_> {
 
         let BackgroundRepeat(repeat_x, repeat_y) = layer.repeat;
 
-        let x = gradient_axis_tiling(
+        let x = image_axis_tiling(
             *repeat_x,
             origin_rect.x0,
             origin_rect.width(),
@@ -919,7 +1006,7 @@ impl ElementCx<'_, '_> {
             bg_pos.x,
             bg_size.width,
         );
-        let y = gradient_axis_tiling(
+        let y = image_axis_tiling(
             *repeat_y,
             origin_rect.y0,
             origin_rect.height(),
@@ -938,15 +1025,20 @@ impl ElementCx<'_, '_> {
         let bounding_box = self.frame.border_box.bounding_box();
         let current_color = self.style.clone_color();
 
-        let (gradient, gradient_transform) = to_peniko_gradient(
-            gradient,
-            tile_rect,
-            bounding_box,
-            self.scale,
-            &current_color,
-        );
-        let brush = anyrender::Paint::Gradient(&gradient);
-
+        let gradient;
+        let (brush, gradient_transform) = match layer.stylo_image {
+            GenericImage::Gradient(value) => {
+                let (paint, transform) =
+                    to_peniko_gradient(value, tile_rect, bounding_box, self.scale, &current_color);
+                gradient = paint;
+                (anyrender::Paint::Gradient(&gradient), transform)
+            }
+            GenericImage::Image(color) => (
+                anyrender::Paint::Solid(color.resolve_to_absolute(&current_color).as_srgb_color()),
+                None,
+            ),
+            _ => unreachable!(),
+        };
         let transform = base_transform.then_translate(Vec2 {
             x: x.translate,
             y: y.translate,
@@ -1176,57 +1268,25 @@ struct AxisTiling {
     stride: f64,
 }
 
-/// Per-axis placement and tiling for a raster image layer. `Repeat`/`Round`
-/// produce a single fill covering the whole positioning area (relying on the
-/// image brush repeating), while `Space` produces `count` explicit tiles
-/// spaced `stride` apart.
-///
-/// The fill rect is in image pixel coordinates (the drawing transform is
-/// pre-scaled by `ratio`), while translations are in device pixels.
-fn raster_axis_tiling(
-    repeat: BackgroundRepeatKeyword,
-    origin_start: f64,
-    origin_len: f64,
-    bg_pos: f64,
-    tile_len: f64,
-    image_len: f64,
-    ratio: f64,
-) -> AxisTiling {
-    use BackgroundRepeatKeyword::*;
-
-    match repeat {
-        Repeat | Round => {
-            let extend_len = extend(bg_pos, tile_len);
-            AxisTiling {
-                translate: origin_start - extend_len,
-                rect_len: (origin_len + extend_len) / ratio,
-                count: 1,
-                stride: 0.0,
-            }
+impl AxisTiling {
+    // The raster brush repeats internally. Preserve the phase from the
+    // positioning box, extending the fill all the way across the clip box.
+    fn for_raster(mut self, repeat: BackgroundRepeatKeyword, ratio: f64) -> Self {
+        self.rect_len /= ratio;
+        if matches!(
+            repeat,
+            BackgroundRepeatKeyword::Repeat | BackgroundRepeatKeyword::Round
+        ) {
+            self.rect_len *= f64::from(self.count);
+            self.count = 1;
+            self.stride = 0.;
         }
-        Space => {
-            let (count, stride) = compute_space_count_and_stride(origin_len, tile_len);
-            AxisTiling {
-                translate: origin_start + if count == 1 { bg_pos } else { 0.0 },
-                rect_len: image_len,
-                count,
-                stride,
-            }
-        }
-        NoRepeat => AxisTiling {
-            translate: origin_start + bg_pos,
-            rect_len: image_len,
-            count: 1,
-            stride: 0.0,
-        },
+        self
     }
 }
 
-/// Per-axis placement and tiling for a gradient layer. Unlike raster images,
-/// gradients cannot rely on brush repetition, so `Repeat`/`Round` also produce
-/// explicit tiles. When the clip box extends beyond the origin box, tiling
-/// starts from the clip box edge so the pattern covers the whole clipped area.
-fn gradient_axis_tiling(
+/// Both raster and generated images use the same tile origin and clip extent.
+fn image_axis_tiling(
     repeat: BackgroundRepeatKeyword,
     origin_start: f64,
     origin_len: f64,
@@ -1259,10 +1319,23 @@ fn gradient_axis_tiling(
         }
         Space => {
             let (count, stride) = compute_space_count_and_stride(origin_len, tile_len);
+            if count == 1 {
+                return AxisTiling {
+                    translate: origin_start + bg_pos,
+                    rect_len: tile_len,
+                    count,
+                    stride,
+                };
+            }
+            // Determine spacing from the origin box first, then extend the
+            // same grid into any exposed border, including partial tiles.
+            let before = ((origin_start - clip_start).max(0.) / stride).ceil() as u32;
+            let after = ((clip_start + clip_len - origin_start - origin_len).max(0.) / stride)
+                .ceil() as u32;
             AxisTiling {
-                translate: origin_start + if count == 1 { bg_pos } else { 0.0 },
+                translate: origin_start - f64::from(before) * stride,
                 rect_len: tile_len,
-                count,
+                count: count.saturating_add(before).saturating_add(after),
                 stride,
             }
         }

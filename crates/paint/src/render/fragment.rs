@@ -82,7 +82,7 @@ impl ElementCx<'_, '_> {
                 .background_clip
                 .0
                 .iter()
-                .any(super::background::clips_text)
+                .any(|clip| super::background::background_mask(*clip).is_some())
             && [
                 b.border_left_style,
                 b.border_right_style,

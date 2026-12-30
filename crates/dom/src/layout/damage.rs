@@ -454,7 +454,13 @@ pub(crate) fn compute_layout_damage(old: &ComputedValues, new: &ComputedValues) 
 
     let text_shaping_needs_recollect = || {
         // Anonymous inline roots use their block container's overflow marker.
-        if old.get_text().text_overflow != new.get_text().text_overflow
+        // Parley retains the alignment and shift of spans and atomic inlines.
+        // A dynamic change must rebuild the run even when the font is unchanged.
+        if old.writing_mode != new.writing_mode
+            || old.get_box().get_alignment_baseline() != new.get_box().get_alignment_baseline()
+            || old.get_box().get_baseline_shift() != new.get_box().get_baseline_shift()
+            || old.get_inherited_box().get_dominant_baseline() != new.get_inherited_box().get_dominant_baseline()
+            || old.get_text().text_overflow != new.get_text().text_overflow
             || old.get_box().overflow_x != new.get_box().overflow_x
             || old.clone_direction() != new.clone_direction()
             || old.clone_unicode_bidi() != new.clone_unicode_bidi()

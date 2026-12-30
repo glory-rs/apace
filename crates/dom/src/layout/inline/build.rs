@@ -40,6 +40,7 @@ fn bidi_pair(mode: UnicodeBidi, dir: Direction) -> (&'static str, &'static str) 
 struct Controls<'a> {
     positions: &'a mut Vec<(usize, usize)>,
     plaintext: bool,
+    baselines: std::collections::HashMap<NodeId, parley::VerticalAlign>,
 }
 
 fn push_controls(builder: &mut TreeBuilder<TextBrush>, controls: &mut Controls<'_>, text: &str) {
@@ -86,6 +87,11 @@ pub(crate) fn build_inline_layout_into(
             ..Default::default()
         });
 
+    let baselines = root_node_style
+        .as_ref()
+        .map(|s| super::baselines::collect(nodes, inline_context_root_node_id, s, font_ctx, scale))
+        .unwrap_or_default();
+
     // Create a parley tree builder
     let mut builder = layout_ctx.tree_builder(font_ctx, scale, true, &parley_style);
     if let Some(style) = root_node_style.as_deref() {
@@ -127,6 +133,7 @@ pub(crate) fn build_inline_layout_into(
     text_layout.bidi_controls.clear();
     let controls = &mut Controls {
         positions: &mut text_layout.bidi_controls,
+        baselines,
         plaintext: root_node_style
             .as_ref()
             .is_some_and(|s| s.clone_unicode_bidi() == UnicodeBidi::Plaintext),
@@ -328,10 +335,15 @@ pub(crate) fn build_inline_layout_into(
                                 width: 0.0,
                                 height: 0.0,
                                 baseline: None,
-                                vertical_align: node
-                                    .primary_styles()
-                                    .map(|s| stylo_to_parley::vertical_align(&s))
-                                    .unwrap_or_default(),
+                                vertical_align: controls
+                                    .baselines
+                                    .get(&node_id)
+                                    .copied()
+                                    .unwrap_or_else(|| {
+                                        style
+                                            .map(|s| stylo_to_parley::vertical_align(s))
+                                            .unwrap_or_default()
+                                    }),
                             });
                         } else if *tag_name == local_name!("br") {
                             // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC |
@@ -350,13 +362,16 @@ pub(crate) fn build_inline_layout_into(
                             let (open, close) = style
                                 .map(|s| bidi_pair(s.clone_unicode_bidi(), s.clone_direction()))
                                 .unwrap_or_default();
-                            let style = style
+                            let mut style = style
                                 .map(|s| stylo_to_parley::style(node.id, s))
                                 .unwrap_or_else(|| parley::TextStyle {
                                     white_space_collapse: WhiteSpaceCollapse::Collapse,
                                     ..Default::default()
                                 });
 
+                            if let Some(align) = controls.baselines.get(&node_id) {
+                                style.vertical_align = *align;
+                            }
                             builder.push_style_span(style);
                             push_controls(builder, controls, open);
 
@@ -408,10 +423,15 @@ pub(crate) fn build_inline_layout_into(
                             width: 0.0,
                             height: 0.0,
                             baseline: None,
-                            vertical_align: node
-                                .primary_styles()
-                                .map(|s| stylo_to_parley::vertical_align(&s))
-                                .unwrap_or_default(),
+                            vertical_align: controls
+                                .baselines
+                                .get(&node_id)
+                                .copied()
+                                .unwrap_or_else(|| {
+                                    style
+                                        .map(|s| stylo_to_parley::vertical_align(s))
+                                        .unwrap_or_default()
+                                }),
                         });
                     }
                 };

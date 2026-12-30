@@ -1864,7 +1864,6 @@ impl Node {
             wm.swaps_axes()
                 && !wm.line_left_is_bottom()
                 && (wm.block_left_is_end() || text.layout.len() == 1)
-                && text.layout.inline_boxes().len() == 0
         })
     }
 
@@ -2109,23 +2108,22 @@ impl Node {
         Some(lines.filter_map(move |line| {
             let line_metrics = line.metrics();
             let mut line_rect: Option<takia::Rect<f32>> = None;
+            let mut text_rect = None;
+            let mut shifted = false;
 
             for item in line.items() {
                 match item {
                     PositionedLayoutItem::GlyphRun(glyph_run) => {
+                        shifted |= glyph_run.baseline() != line_metrics.baseline;
                         if !is_in_target(glyph_run.style().brush.id) {
                             continue;
                         }
                         let x0 = glyph_run.offset();
                         let x1 = x0 + glyph_run.advance();
-                        // Use the line box's block extent rather than the
-                        // run's font ascent/descent: fonts with small
-                        // typographic metrics would otherwise produce rects
-                        // that clip the rendered glyphs. This matches the
-                        // geometry used for text selection highlights.
-                        let y0 = line_metrics.block_min_coord;
-                        let y1 = line_metrics.block_max_coord;
-                        union(&mut line_rect, x0, y0, x1, y1);
+                        let metrics = glyph_run.run().font_metrics();
+                        let y0 = glyph_run.baseline() - metrics.ascent;
+                        let y1 = glyph_run.baseline() + metrics.descent;
+                        union(&mut text_rect, x0, y0, x1, y1);
                     }
                     PositionedLayoutItem::InlineBox(inline_box) => {
                         if !is_in_target(NodeId::from_u64(inline_box.id)) {
@@ -2144,6 +2142,16 @@ impl Node {
                 }
             }
 
+            if let Some(mut rect) = text_rect {
+                // A shared baseline can use the selection extent, including
+                // leading. With sub/superscripts each run needs its own bounds,
+                // including the unshifted siblings on that line.
+                if !shifted {
+                    rect.top = line_metrics.block_min_coord;
+                    rect.bottom = line_metrics.block_max_coord;
+                }
+                union(&mut line_rect, rect.left, rect.top, rect.right, rect.bottom);
+            }
             line_rect.map(|rect| {
                 let rect = to_content.transform_rect_bbox(KurboRect::new(
                     (rect.left / scale).into(),

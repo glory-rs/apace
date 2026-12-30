@@ -499,11 +499,21 @@ fn leading_inline_padding(
 // without changing its measure. Mixed runs need per-fragment offsets.
 fn relative_line_offset(nodes: &crate::NodeTree, id: NodeId, width: f32, rtl: bool) -> f32 {
     let root = &nodes[id];
-    let [child] = root.children.as_slice() else {
+    // Collapsed whitespace and absolutely positioned block siblings
+    // contribute no runs to the line. Their static block origin is independent
+    // of the relative offset of the one in-flow span.
+    let mut children = root.children.iter().map(|&id| &nodes[id]).filter(|node| {
+        !(node.is_collapsible_whitespace_node()
+            || node.primary_styles().is_some_and(|s| {
+                s.clone_position().is_absolutely_positioned()
+                    && s.get_box().original_display.outside() == DisplayOutside::Block
+            }))
+    });
+    let Some(span) = children.next() else {
         return 0.;
     };
-    let span = &nodes[*child];
     if !span.is_non_atomic_inline()
+        || children.next().is_some()
         || root.before().is_some()
         || root.after().is_some()
         || root
@@ -512,6 +522,9 @@ fn relative_line_offset(nodes: &crate::NodeTree, id: NodeId, width: f32, rtl: bo
     {
         return 0.;
     }
+    #[cfg(feature = "writing-mode")]
+    let style = span.layout_style_in(root.writing_mode());
+    #[cfg(not(feature = "writing-mode"))]
     let style = span.layout_style();
     if style.position() != takia::Position::Relative {
         return 0.;
@@ -1703,7 +1716,10 @@ impl LayoutPassState<'_> {
         // translated positions to painting, caret and selection geometry.
         let relative_x = if !balance
             && !inline_layout.has_float_exclusions
-            && inline_layout.layout.inline_boxes().len() == 0
+            && inline_layout
+                .layout
+                .inline_boxes()
+                .all(|b| b.kind == parley::InlineBoxKind::OutOfFlow)
             && self.nodes[node_id]
                 .primary_styles()
                 .is_some_and(|s| s.get_box().line_clamp.max_lines.is_none())
