@@ -11,10 +11,10 @@ use crate::{BaseDocument, stylo_to_parley};
 
 const BREAKS: [char; 5] = ['\u{000b}', '\u{0085}', '\u{2028}', '\u{2029}', '\u{000c}'];
 
-// A segment break in a custom text-overflow marker collapses to a
+// A segment break in a custom overflow marker collapses to a
 // space, except between East Asian characters which need no separator.
 // Korean syllables and pictographs are wide too but keep the separator.
-fn collapse_marker_breaks(text: &str) -> String {
+fn collapse_marker_breaks(text: &str, block: bool) -> String {
     use icu_properties::props::{EastAsianWidth, ExtendedPictographic, Script};
     use icu_properties::{CodePointMapData, CodePointSetData};
 
@@ -47,10 +47,18 @@ fn collapse_marker_breaks(text: &str) -> String {
                 if !omit {
                     result.push(' ');
                 }
+            } else if block {
+                // A block marker continues the retained text. A leading
+                // break separates that text from the marker's first word.
+                result.push(' ');
             }
             pending = false;
         }
         result.push(ch);
+    }
+    if block && pending {
+        result.truncate(result.trim_end_matches([' ', '\t']).len());
+        result.push(' ');
     }
     result
 }
@@ -264,15 +272,8 @@ impl BaseDocument {
         } else {
             parley::BaseDirection::Ltr
         });
-        if block && (text.contains(BREAKS) || text.contains(['\r', '\n'])) {
-            builder.push_text(
-                &text
-                    .replace("\r\n", " ")
-                    .replace(['\r', '\n'], " ")
-                    .replace(BREAKS, " "),
-            );
-        } else if text.contains(BREAKS) || text.contains(['\r', '\n']) {
-            builder.push_text(&collapse_marker_breaks(text));
+        if text.contains(BREAKS) || text.contains(['\r', '\n']) {
+            builder.push_text(&collapse_marker_breaks(text, block));
         } else {
             builder.push_text(text);
         }
