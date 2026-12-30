@@ -94,18 +94,30 @@ impl BaseDocument {
         (limit < count).then_some(limit)
     }
 
+    // A generated pseudo-element has its own box style even though it uses
+    // anonymous node storage. Only a layout wrapper borrows its parent's
+    // overflow policy.
+    fn overflow_owner(&self, id: NodeId) -> Option<NodeId> {
+        let node = &self.nodes[id];
+        if !node.is_anonymous() {
+            return Some(id);
+        }
+        let parent = node.parent?;
+        let origin = &self.nodes[parent];
+        if origin.before() == Some(id) || origin.after() == Some(id) {
+            Some(id)
+        } else {
+            Some(parent)
+        }
+    }
+
     pub(super) fn overflow_marker(
         &mut self,
         id: NodeId,
         layout: &parley::Layout<TextBrush>,
         width: f32,
     ) -> Option<Box<OverflowMarker>> {
-        let node = &self.nodes[id];
-        let owner = if node.is_anonymous() {
-            node.parent?
-        } else {
-            id
-        };
+        let owner = self.overflow_owner(id)?;
         let styles = self.nodes[owner].primary_styles()?.clone();
         // Text in an anonymous flex/grid item is not a line of its parent.
         if styles.get_box().overflow_x == Overflow::Visible
@@ -171,6 +183,7 @@ impl BaseDocument {
         id: NodeId,
         layout: &parley::Layout<TextBrush>,
         width: f32,
+        hyphenated: bool,
     ) -> Option<Box<OverflowMarker>> {
         let styles = self.nodes[id].primary_styles()?.clone();
         let clamp_style = self.nodes[owner].primary_styles()?.clone();
@@ -179,6 +192,18 @@ impl BaseDocument {
             BlockEllipsis::Ellipsis => "…",
             BlockEllipsis::String(value) if value.as_ref().is_empty() => return None,
             BlockEllipsis::String(value) => value.as_ref(),
+        };
+        let combined;
+        let text = if hyphenated {
+            use style::values::computed::HyphenateCharacter;
+            let hyphen = match &styles.get_inherited_text().hyphenate_character {
+                HyphenateCharacter::Auto => "\u{2010}",
+                HyphenateCharacter::String(s) => s.as_ref(),
+            };
+            combined = format!("{hyphen}{text}");
+            combined.as_str()
+        } else {
+            text
         };
         self.shape_marker(id, layout.is_rtl(), width, text, &styles, true)
     }
@@ -195,12 +220,7 @@ impl BaseDocument {
         if width <= 0. || excess <= 0.5 {
             return None;
         }
-        let node = &self.nodes[marker.owner];
-        let id = if node.is_anonymous() {
-            node.parent?
-        } else {
-            marker.owner
-        };
+        let id = self.overflow_owner(marker.owner)?;
         let styles = self.nodes[id].primary_styles()?.clone();
         if styles.get_box().overflow_x == Overflow::Visible {
             return None;

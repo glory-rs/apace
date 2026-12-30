@@ -139,6 +139,68 @@ pub(in crate::layout) fn balance_lines(
     breaker.finish();
 }
 
+/// When a soft-wrapped line fits with its marker, alignment must include
+/// that marker. Keep the original breaks and adjust just the retained
+/// line's alignment width, so glyphs, selection and hit testing agree.
+fn align_block_marker(
+    layout: &mut parley::Layout<crate::node::TextBrush>,
+    index: usize,
+    width: f32,
+    alignment: parley::layout::Alignment,
+    last: Option<parley::layout::Alignment>,
+    marker_width: f32,
+) -> Option<f32> {
+    use parley::layout::Alignment;
+    if layout.is_rtl()
+        || layout.inline_boxes().len() != 0
+        || last.is_some()
+        || !matches!(
+            alignment,
+            Alignment::Right | Alignment::End | Alignment::Center | Alignment::Justify
+        )
+    {
+        return None;
+    }
+    let line = layout.get(index)?;
+    let m = line.metrics();
+    let natural = m.advance - m.hanging_advance;
+    if !width.is_finite()
+        || natural + marker_width > width
+        || m.inline_min_coord != 0.
+        || (m.inline_max_coord - width).abs() > 0.01
+        || matches!(
+            line.break_reason(),
+            parley::BreakReason::Explicit | parley::BreakReason::None
+        )
+    {
+        return None;
+    }
+    let measure = width - marker_width;
+    let mut breaker = layout.break_lines();
+    breaker.state_mut().set_layout_max_advance(width);
+    breaker.state_mut().set_line_max_advance(width);
+    let mut i = 0;
+    while breaker.break_next().is_some() {
+        if i == index {
+            breaker.set_prior_line_width(measure);
+        }
+        i += 1;
+    }
+    breaker.finish();
+    layout.align(
+        alignment,
+        AlignmentOptions {
+            align_when_overflowing: false,
+            last_line_alignment: last,
+        },
+    );
+    Some(if alignment == Alignment::Center {
+        layout.get(index)?.metrics().offset + natural + marker_width
+    } else {
+        width
+    })
+}
+
 /// Subtract a child's margins from the definite axes of the available space it is laid out in.
 /// Takia's convention is that the parent subtracts a child's margins from the available space
 /// before passing it to the child, and that the child does not subtract them again.
@@ -900,7 +962,24 @@ impl LayoutPassState<'_> {
         {
             let _span = self.profile_span(crate::profile::Phase::TextBreak);
             let mut breaker = inline_layout.layout.break_lines();
-            let initial_slot = block_ctx.find_content_slot(0.0, Clear::None, None);
+            // An over-wide float leaves no room even for the first
+            // character. Move to the next available band before asking
+            // Parley to break the line, so its block offset includes the
+            // clearance when a height-based clamp counts visible lines.
+            let line_slot = |ctx: &BlockContext<'_>, y| {
+                let mut slot = ctx.find_content_slot(y, Clear::None, None);
+                while slot.width <= 0.
+                    && let Some(segment) = slot.segment_id
+                {
+                    slot = ctx.find_content_slot(y, Clear::None, Some(segment));
+                    if slot.segment_id.is_none() {
+                        slot = ctx.find_content_slot(y, Clear::Both, None);
+                        break;
+                    }
+                }
+                slot
+            };
+            let initial_slot = line_slot(&block_ctx, 0.0);
             let mut has_active_floats = initial_slot.segment_id.is_some();
             inline_layout.has_float_exclusions = has_active_floats;
             let state = breaker.state_mut();
@@ -909,25 +988,42 @@ impl LayoutPassState<'_> {
             state.set_line_x(initial_slot.x * scale);
             state.set_line_y((initial_slot.y * scale) as f64);
 
-            // TODO: revert state and retry layout if a line doesn't fit
-            //
-            // Save initial state. Saved state is used to revert the layout to a previous state if
-            // needed (e.g. to revert a line that doesn't fit in the space it was laid out into)
-            //
-            // let mut saved_state = breaker.state().clone();
-
+            let place_float =
+                |ctx: &mut BlockContext<'_>, id, layout: &mut takia::Layout, y, side, clear| {
+                    let pos = ctx.place_floated_box(
+                        crate::takia_node_id(id).into(),
+                        layout.size + layout.margin.sum_axes(),
+                        y,
+                        side,
+                        clear,
+                        false,
+                    );
+                    layout.location = takia::Point {
+                        x: pos.x + layout.margin.left + container_pb.left,
+                        y: pos.y + layout.margin.top + container_pb.top,
+                    };
+                };
+            let mut deferred = Vec::<(NodeId, takia::FloatDirection, Clear)>::new();
             while let Some(yield_data) = breaker.break_next() {
                 match yield_data {
-                    YieldData::LineBreak(_line_break_data) => {
+                    YieldData::LineBreak(line) => {
                         let state = breaker.state_mut();
+                        for (id, side, clear) in deferred.drain(..) {
+                            let layout = self.nodes[id].unrounded_layout_mut();
+                            place_float(
+                                &mut block_ctx,
+                                id,
+                                layout,
+                                line.line_y_end as f32 / scale,
+                                side,
+                                clear,
+                            );
+                            has_active_floats = true;
+                        }
 
                         if has_active_floats {
-                            // TODO: revert state and retry layout if a line doesn't fit
-                            // saved_state = state.clone();
-
                             let min_y = state.line_y() / scale as f64;
-                            let next_slot =
-                                block_ctx.find_content_slot(min_y as f32, Clear::None, None);
+                            let next_slot = line_slot(&block_ctx, min_y as f32);
                             has_active_floats = next_slot.segment_id.is_some();
 
                             state.set_line_max_advance(next_slot.width * scale);
@@ -972,59 +1068,36 @@ impl LayoutPassState<'_> {
                             crate::takia_node_id(node_id),
                             float_child_inputs,
                         );
-                        let min_y = state.line_y() as f32 / scale;
-
-                        // Note: `pos` is content-box relative
-                        let pos = block_ctx.place_floated_box(
-                            crate::takia_node_id(node_id).into(),
-                            output.size + margin_sum,
-                            min_y,
-                            direction,
-                            clear,
-                            false,
-                        );
-
-                        let min_y = state.line_y() / scale as f64; //.max(pos.y as f64);
-                        let next_slot =
-                            block_ctx.find_content_slot(min_y as f32, Clear::None, None);
-                        has_active_floats = next_slot.segment_id.is_some();
-
-                        state.set_line_max_advance(next_slot.width * scale);
-                        state.set_line_x(next_slot.x * scale);
-                        state.set_line_y((next_slot.y * scale) as f64);
-
-                        let location = takia::Point {
-                            x: pos.x + margin.left + container_pb.left,
-                            y: pos.y + margin.top + container_pb.top,
-                        };
                         let layout = self.nodes[node_id].unrounded_layout_mut();
                         layout.size = output.size;
-                        layout.location = location;
                         layout.margin = margin;
-
-                        // The final relative inset can depend on the container height.
-                        // Defer translating anchors until that size is known.
                         if !output.oof_candidates.is_empty() {
                             float_candidates.push((node_id, output.oof_candidates));
                         }
-
-                        // dbg!(&layout.size);
-                        // dbg!(&layout.location);
-
-                        // Floats are out-of-flow and must not contribute to the line's height.
+                        // Floats are out of flow and must not contribute to line height.
                         state.append_inline_box_to_line(
                             box_break_data.advance,
                             f32::NEG_INFINITY,
                             f32::NEG_INFINITY,
                         );
-
-                        // if float.is_floated() {
-                        //     println!("INLINE FLOATED BOX ({}) {:?}", ibox.id, float);
-                        //     println!(
-                        //         "w:{} h:{} x:{}, y:{}",
-                        //         layout.size.width, layout.size.height, 0, 0
-                        //     );
-                        // }
+                        // If the float doesn't fit beside preceding text, place it
+                        // below the completed line. Later floats cannot pass it.
+                        let outer = output.size + margin_sum;
+                        if !deferred.is_empty()
+                            || (box_break_data.advance > 0.
+                                && box_break_data.advance + outer.width * scale
+                                    > state.line_max_advance())
+                        {
+                            deferred.push((node_id, direction, clear));
+                            continue;
+                        }
+                        let min_y = state.line_y() as f32 / scale;
+                        place_float(&mut block_ctx, node_id, layout, min_y, direction, clear);
+                        let next_slot = line_slot(&block_ctx, min_y);
+                        has_active_floats = next_slot.segment_id.is_some();
+                        state.set_line_max_advance(next_slot.width * scale);
+                        state.set_line_x(next_slot.x * scale);
+                        state.set_line_y((next_slot.y * scale) as f64);
                     }
                 }
             }
@@ -1040,12 +1113,13 @@ impl LayoutPassState<'_> {
             container_pb.top + float_height_contribution,
         );
 
-        if self.nodes[node_id].primary_styles().is_some_and(|s| {
+        let balance = self.nodes[node_id].primary_styles().is_some_and(|s| {
             matches!(
                 s.get_inherited_text().text_wrap_style,
                 style::values::specified::text::TextWrapStyle::Balance
             )
-        }) {
+        });
+        if balance {
             let count = inline_layout.content_lines();
             let height = node_size
                 .height
@@ -1109,6 +1183,17 @@ impl LayoutPassState<'_> {
                 .line_height;
         }
 
+        // Parley's aggregate height sums line heights and misses gaps
+        // introduced by set_line_y when a float leaves no space.
+        #[cfg(feature = "floats")]
+        if has_inline_content
+            && let Some(last) = count
+                .checked_sub(1)
+                .and_then(|i| inline_layout.layout.get(i))
+        {
+            height = height.max(last.metrics().block_max_coord);
+        }
+
         let height_limit = node_size
             .height
             .or(node_max_size.height)
@@ -1133,13 +1218,51 @@ impl LayoutPassState<'_> {
 
         let block_ellipsis = clamp.and_then(|n| {
             let index = n.checked_sub(1)?;
-            let mut marker = self.doc.block_ellipsis(
-                target.map_or(node_id, |t| t.owner),
-                node_id,
-                &inline_layout.layout,
-                width,
+            let mut shape = |hyphenated| {
+                self.doc.block_ellipsis(
+                    target.map_or(node_id, |t| t.owner),
+                    node_id,
+                    &inline_layout.layout,
+                    width,
+                    hyphenated,
+                )
+            };
+            let mut marker = shape(false)?;
+            // A discretionary hyphen is visible only at the chosen break.
+            // Keep it in the replacement so hit testing and selection use
+            // the exact width painted at that boundary.
+            let range = inline_layout.layout.get(index)?.text_range();
+            let source =
+                inline_layout.text_offset(range.start)..inline_layout.text_offset(range.end);
+            let hyphenated = if inline_layout
+                .text
+                .get(source)
+                .is_some_and(|s| s.contains('\u{ad}'))
+            {
+                shape(true)
+            } else {
+                None
+            };
+            let aligned_end =
+                if !balance && !inline_layout.has_float_exclusions && resolved_text_indent == 0. {
+                    align_block_marker(
+                        &mut inline_layout.layout,
+                        index,
+                        width,
+                        alignment,
+                        last_line_alignment,
+                        marker.layout.full_width(),
+                    )
+                } else {
+                    None
+                };
+            let cut = inline_layout.fit_block_marker(
+                &self.doc.nodes,
+                index,
+                &mut marker,
+                hyphenated,
+                aligned_end,
             )?;
-            let cut = inline_layout.fit_block_marker(&self.doc.nodes, index, &marker)?;
             if inputs.run_mode == RunMode::PerformLayout {
                 marker.inline_end = self.doc.block_marker_overflow(&marker, cut);
             }

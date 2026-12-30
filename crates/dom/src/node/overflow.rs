@@ -222,17 +222,32 @@ impl TextLayout {
         &self,
         tree: &NodeTree,
         index: usize,
-        marker: &OverflowMarker,
+        marker: &mut OverflowMarker,
+        hyphenated: Option<Box<OverflowMarker>>,
+        aligned_end: Option<f32>,
     ) -> Option<TextCut> {
         let line = self.layout.get(index)?;
         let m = line.metrics();
         let start = m.inline_min_coord.max(0.);
         let end = m.inline_max_coord.min(marker.width);
         let width = marker.layout.full_width();
+        if let Some(end) = aligned_end {
+            return cut_edge(&line, false, start, end, width);
+        }
         let rtl = self.layout.is_rtl();
         if m.advance - m.hanging_advance + width > end - start + EPSILON
-            && let Some(mut cut) = self.wrap_cut(tree, &line, start, end, width)
+            && let Some((mut cut, hyphen)) = self.wrap_cut(
+                tree,
+                &line,
+                start,
+                end,
+                width,
+                hyphenated.as_ref().map(|m| m.layout.full_width()),
+            )
         {
+            if hyphen && let Some(replacement) = hyphenated {
+                *marker = *replacement;
+            }
             // A tall discarded span may have set the baseline even when some
             // root text remains. Only reuse the marker's strut if the surviving
             // runs are direct root text with the same face and size.
@@ -287,7 +302,8 @@ impl TextLayout {
         start: f32,
         end: f32,
         width: f32,
-    ) -> Option<TextCut> {
+        hyphenated_width: Option<f32>,
+    ) -> Option<(TextCut, bool)> {
         use apace_stylo_takia::CopyStyleGetters;
         use icu_segmenter::LineSegmenter;
         use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
@@ -331,6 +347,7 @@ impl TextLayout {
             uses_root_metrics: true,
             ..cut
         };
+        let mut best_hyphen = false;
         let mut trimmed = cut;
         for cluster in runs.iter().flat_map(|r| r.clusters()) {
             let range = cluster.text_range();
@@ -399,10 +416,30 @@ impl TextLayout {
                 breaks.next();
             }
             if breaks.peek() == Some(&b) {
-                best = trimmed;
+                let hyphen = part.ends_with('\u{ad}');
+                let mut candidate = trimmed;
+                if hyphen {
+                    if matches!(inherited.hyphens, style::values::computed::Hyphens::None) {
+                        continue;
+                    }
+                    let Some(combined) = hyphenated_width else {
+                        continue;
+                    };
+                    let room = if rtl {
+                        trimmed.edge - start
+                    } else {
+                        end - trimmed.edge
+                    };
+                    if combined > room + EPSILON {
+                        continue;
+                    }
+                    candidate.marker_width = combined;
+                }
+                best = candidate;
+                best_hyphen = hyphen;
             }
         }
-        Some(best)
+        Some((best, best_hyphen))
     }
 
     /// Return a byte offset in the source text, excluding generated bidi controls.

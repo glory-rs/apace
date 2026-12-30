@@ -214,6 +214,33 @@ pub(crate) fn build_inline_layout_into(
                     InlineBoxKind::InFlow
                 };
 
+                // Parley takes the wrap mode at an atomic inline from the
+                // preceding text. At the start of a line it otherwise defaults
+                // to wrapping, even in a pre or nowrap container. Give that
+                // boundary the parent's style without adding DOM text.
+                let prepare_box =
+                    |builder: &mut TreeBuilder<TextBrush>,
+                     controls: &mut Vec<(usize, usize)>,
+                     transformer: &mut TextTransformer| {
+                        if box_kind != InlineBoxKind::InFlow {
+                            return;
+                        }
+                        transformer.word_break(builder);
+                        if (builder.text().is_empty() || builder.text().ends_with('\n'))
+                            && node
+                                .parent
+                                .and_then(|id| nodes[id].primary_styles())
+                                .is_some_and(|s| {
+                                    matches!(
+                                        stylo_to_parley::text_wrap_mode(s.clone_text_wrap_mode()),
+                                        parley::style::TextWrapMode::NoWrap
+                                    )
+                                })
+                        {
+                            push_controls(builder, controls, "\u{2060}");
+                        }
+                    };
+
                 match (display.outside(), display.inside()) {
                     (DisplayOutside::None, DisplayInside::None) => {
                         // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
@@ -274,9 +301,7 @@ pub(crate) fn build_inline_layout_into(
                         let tag_name = &element_data.name.local;
 
                         if is_inline_box_element(tag_name) {
-                            if box_kind == InlineBoxKind::InFlow {
-                                text_transformer.word_break(builder);
-                            }
+                            prepare_box(builder, controls, text_transformer);
                             builder.push_inline_box(InlineBox {
                                 id: node_id.as_u64(),
                                 kind: box_kind,
@@ -356,9 +381,7 @@ pub(crate) fn build_inline_layout_into(
                     }
                     // Inline box
                     (..) => {
-                        if box_kind == InlineBoxKind::InFlow {
-                            text_transformer.word_break(builder);
-                        }
+                        prepare_box(builder, controls, text_transformer);
                         builder.push_inline_box(InlineBox {
                             id: node_id.as_u64(),
                             kind: box_kind,
