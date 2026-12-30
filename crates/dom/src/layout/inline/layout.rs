@@ -117,7 +117,7 @@ fn plain_first_line(nodes: &crate::NodeTree, id: NodeId) -> bool {
 
 /// Find the shortest measure that keeps the same text on the same
 /// number of lines. The final pass keeps the original width for alignment.
-/// Leave the normal breaker in charge of floats and forced breaks.
+/// Handle forced breaks separately and preserve float exclusions.
 pub(in crate::layout) fn balance_lines(
     layout: &mut parley::Layout<crate::node::TextBrush>,
     width: f32,
@@ -169,6 +169,74 @@ pub(in crate::layout) fn balance_lines(
     }
     break_with_measure(layout, width, high, count, None);
     Some(high)
+}
+
+// A forced break ends a balancing group. Probe from a saved breaker
+// state so later paragraphs never need to reflow their predecessors.
+fn balance_paragraphs(
+    layout: &mut parley::Layout<crate::node::TextBrush>,
+    width: f32,
+) -> Option<Vec<f32>> {
+    if !width.is_finite() || width <= 0. || layout.inline_boxes().len() != 0 {
+        return None;
+    }
+    let mut ends = Vec::new();
+    for (index, line) in layout.lines().enumerate() {
+        let m = line.metrics();
+        if m.inline_min_coord != 0. || (m.inline_max_coord - width).abs() > 0.01 {
+            return None;
+        }
+        if line.break_reason() == parley::BreakReason::Explicit {
+            ends.push(index + 1);
+        }
+    }
+    if ends.is_empty() {
+        return None;
+    }
+    let count = layout.len();
+    let mut measures = Vec::with_capacity(count);
+    let mut breaker = layout.break_lines();
+    breaker.state_mut().set_layout_max_advance(width);
+    for end in ends.into_iter().chain([count]) {
+        let lines = end - measures.len();
+        let mut high = width;
+        if (2..=6).contains(&lines) {
+            let start = breaker.state().clone();
+            let mut low = 0.;
+            for _ in 0..12 {
+                if high - low < 0.1 {
+                    break;
+                }
+                let mid = (low + high) * 0.5;
+                let fits = (1..=lines).all(|i| {
+                    breaker.state_mut().set_line_max_advance(mid);
+                    let Some(parley::YieldData::LineBreak(data)) = breaker.break_next() else {
+                        return false;
+                    };
+                    use parley::BreakReason;
+                    match data.reason {
+                        BreakReason::Emergency => false,
+                        BreakReason::Regular => i < lines,
+                        BreakReason::Explicit | BreakReason::None => i == lines,
+                    }
+                });
+                breaker.revert_to(start.clone());
+                if fits {
+                    high = mid;
+                } else {
+                    low = mid;
+                }
+            }
+        }
+        for _ in 0..lines {
+            breaker.state_mut().set_line_max_advance(high);
+            breaker.break_next();
+            breaker.set_prior_line_width(width);
+            measures.push(high);
+        }
+    }
+    breaker.finish();
+    Some(measures)
 }
 
 fn break_with_measure(
@@ -1430,6 +1498,8 @@ impl LayoutPassState<'_> {
             }
             trim.min((line.metrics().block_max_coord - other).max(0.))
         };
+        let mut paragraph_widths = None;
+        let mut balanced_measure = None;
         if balance {
             let count = inline_layout.content_lines();
             let height = node_size
@@ -1449,7 +1519,13 @@ impl LayoutPassState<'_> {
                 .layout
                 .get(0)
                 .map(|line| line.text_range().end);
-            if let Some(measure) = balance_lines(&mut inline_layout.layout, width, visible)
+            if visible == count && first_end == 0 && !inline_layout.has_float_exclusions {
+                paragraph_widths = balance_paragraphs(&mut inline_layout.layout, width);
+            }
+            if paragraph_widths.is_none() {
+                balanced_measure = balance_lines(&mut inline_layout.layout, width, visible);
+            }
+            if let Some(measure) = balanced_measure
                 && first_end > 0
                 && let Some(line) = inline_layout.layout.get(0)
                 && Some(line.text_range().end) != previous
@@ -1517,8 +1593,10 @@ impl LayoutPassState<'_> {
         let mut alignment = alignment;
         // Resolve start/end independently for each plaintext paragraph. Use
         // physical right alignment with a tight alignment box for left lines.
+        // Requesting balance does not imply a reflow. In particular,
+        // forced breaks can separate paragraphs with different directions.
         let plaintext = !inline_layout.paragraphs.is_empty()
-            && !balance
+            && balanced_measure.is_none()
             && !inline_layout.has_float_exclusions
             // Keep origins supplied by a positioned inline or a custom slot.
             && inline_layout.layout.get(0).is_some_and(|line| line.metrics().inline_min_coord == 0.)
@@ -1545,6 +1623,11 @@ impl LayoutPassState<'_> {
             breaker.state_mut().set_layout_max_advance(width);
             breaker.state_mut().set_line_max_advance(width);
             for (index, measure) in measures.into_iter().enumerate() {
+                if let Some(widths) = &paragraph_widths {
+                    breaker
+                        .state_mut()
+                        .set_line_max_advance(widths.get(index).copied().unwrap_or(width));
+                }
                 if index == 0
                     && let Some(chars) = first_chars
                 {
