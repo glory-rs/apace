@@ -549,7 +549,22 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         };
 
         let effects = styles.get_effects();
-        let opacity = effects.opacity;
+        let mut opacity = effects.opacity;
+        // An absolutely positioned box can survive a clamped line when
+        // its containing block is outside it. Flattened inline ancestors
+        // have no paint visit of their own, but their opacity still applies.
+        if styles.clone_position().is_absolutely_positioned() && !node.flags.is_top_layer() {
+            let mut parent = node.parent;
+            while let Some(ancestor) = parent.and_then(|id| node.tree().get(id)) {
+                if !ancestor.is_non_atomic_inline() {
+                    break;
+                }
+                if let Some(style) = ancestor.primary_styles() {
+                    opacity *= style.get_effects().opacity;
+                }
+                parent = ancestor.parent;
+            }
+        }
         if opacity == 0.0 {
             return;
         }
