@@ -315,6 +315,9 @@ fn leading_inline_padding(
         {
             break;
         }
+        #[cfg(feature = "writing-mode")]
+        let inline = node.layout_style_in(nodes[root].writing_mode());
+        #[cfg(not(feature = "writing-mode"))]
         let inline = node.layout_style();
         let rtl = inline.direction().is_rtl();
         if rtl != direction.is_rtl() {
