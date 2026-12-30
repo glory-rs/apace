@@ -63,6 +63,17 @@ fn collapse_marker_breaks(text: &str, block: bool) -> String {
     result
 }
 
+pub(super) fn has_line_clamp(style: &style::properties::ComputedValues) -> bool {
+    let clamp = &style.get_box().line_clamp;
+    !clamp.max_lines.is_none()
+        && !clamp.webkit_legacy
+        && !style.is_multicol()
+        && matches!(
+            style.clone_display().inside(),
+            DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell
+        )
+}
+
 impl BaseDocument {
     /// Intersect a line count with the lines fitting the definite content
     /// height for auto clamping. A short container can suppress all lines.
@@ -76,14 +87,7 @@ impl BaseDocument {
     ) -> Option<usize> {
         let style = self.nodes[id].primary_styles()?;
         let clamp = &style.get_box().line_clamp;
-        if clamp.max_lines.is_none()
-            || clamp.webkit_legacy
-            || style.is_multicol()
-            || !matches!(
-                style.clone_display().inside(),
-                DisplayInside::Flow | DisplayInside::FlowRoot | DisplayInside::TableCell
-            )
-        {
+        if !has_line_clamp(&style) {
             return None;
         }
         let mut limit = clamp
