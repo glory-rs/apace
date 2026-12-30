@@ -453,10 +453,10 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                 let layout_box = node.final_layout();
                 // The transform already includes the scroll offset.
                 let x = (layout_box.padding.left + layout_box.border.left) as f64;
-                let y = (layout_box.padding.top + layout_box.border.top) as f64
-                    + layout.block_offset as f64;
-                let text_transform =
-                    transform * Affine::translate((x * self.scale, y * self.scale));
+                let y = (layout_box.padding.top + layout_box.border.top) as f64;
+                let text_transform = transform
+                    * Affine::translate((x * self.scale, y * self.scale))
+                    * node.text_to_content(layout, self.scale);
                 cx.paint_lines(
                     scene,
                     layout,
