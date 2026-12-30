@@ -1647,6 +1647,9 @@ impl Node {
         if matches_hoisted_content {
             if let Some(hoisted) = &self.stacking_context {
                 for hoisted_child in hoisted.pos_z_hoisted_children().rev() {
+                    if hoisted_child.is_clamped(self.tree(), self.id) {
+                        continue;
+                    }
                     let Some(child) = self.tree().get(hoisted_child.node_id) else {
                         continue;
                     };
@@ -1700,6 +1703,9 @@ impl Node {
         if matches_hoisted_content {
             if let Some(hoisted) = &self.stacking_context {
                 for hoisted_child in hoisted.neg_z_hoisted_children().rev() {
+                    if hoisted_child.is_clamped(self.tree(), self.id) {
+                        continue;
+                    }
                     let Some(child) = self.tree().get(hoisted_child.node_id) else {
                         continue;
                     };
