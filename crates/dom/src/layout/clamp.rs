@@ -272,7 +272,7 @@ impl LayoutPassState<'_> {
             child = parent;
         }
         let previous = self.clamp_target.replace(target);
-        let output = compute_block_layout(self, node, measure, None);
+        let mut output = compute_block_layout(self, node, measure, None);
         self.clamp_target = previous;
         for (parent, child, old, end) in restore {
             self.nodes[child].clear_layout_cache();
@@ -282,6 +282,23 @@ impl LayoutPassState<'_> {
                 }
             }
             self.nodes[parent].layout_children.replace(old);
+        }
+        // The shortened layout omits entire sibling subtrees. An out-of-flow
+        // descendant that bubbled past such a subtree still belongs to this
+        // container or an ancestor. Keep its original static position. Boxes
+        // claimed inside the subtree never reach this list.
+        for candidate in full.oof_candidates.iter() {
+            let mut parent = self.nodes[dom_node_id(candidate.node)].layout_parent.get();
+            while let Some(id) = parent {
+                if id == owner {
+                    break;
+                }
+                if self.nodes[id].layout_data().clamped_out {
+                    output.oof_candidates.push(*candidate);
+                    break;
+                }
+                parent = self.nodes[id].layout_parent.get();
+            }
         }
         output
     }
