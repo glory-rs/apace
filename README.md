@@ -15,25 +15,24 @@ original library are not represented as users of this renamed fork.
 
 ```toml
 [dependencies]
-apace = "=0.6.1"
+apace = "=0.7.0"
 ```
 
-The 0.6 release family includes `apace`, `apace-dom`, `apace-traits`, `apace-paint`, `apace-html`, `apace-net`, `apace-shell`, `apace-stylo-takia` and the namespaced support crates. The WPT runner and test harness are development tools. The [desktop browser](https://github.com/glory-rs/glory/tree/main/apps/browser) and [Seven GUIs demo](https://github.com/glory-rs/glory/tree/main/examples/counter#seven-guis-on-apace) now live in Glory.
+The 0.7 release family includes `apace`, `apace-dom`, `apace-traits`, `apace-paint`, `apace-html`, `apace-net`, `apace-shell`, `apace-stylo-takia` and the namespaced support crates. The WPT runner and test harness are development tools. The [desktop browser](https://github.com/glory-rs/glory/tree/main/apps/browser) and [Seven GUIs demo](https://github.com/glory-rs/glory/tree/main/examples/counter#seven-guis-on-apace) now live in Glory.
 
 ## Local development
 
-Keep `apace`, `stylot`, `takia` and `wingy` in the same parent directory.
-This branch requires Rust 1.100 or newer. It uses the local packages under
-`../stylot/crates/` and shares `selectors` and `stylo_traits` from crates.io with Stylot.
-The published Apace 0.6.1 package predates that change. Run
-`cargo test --workspace` from the Apace checkout.
+Apace requires Rust 1.100 or newer. Install Python 3 for CSS property
+generation and run `cargo test --workspace` from the Apace checkout.
+The engine dependencies come from crates.io. Applications that use the
+style API directly should use Stylot 0.26.0 and selectors 0.44.0.
 
 ## Branches and releases
 
 - `main` contains this project's maintained implementation, namespace and release tooling.
 - `upstream-main` mirrors the upstream default branch exactly. Its scheduled/manual sync never updates `main`.
 - Upstream changes are reviewed before integration into maintained `main`.
-- Release tags use the `apace-v` prefix, for example `apace-v0.6.1`, preserving inherited upstream tags.
+- Release tags use the `apace-v` prefix, for example `apace-v0.7.0`, preserving inherited upstream tags.
 
 See [UPSTREAM.md](UPSTREAM.md) for provenance and [RELEASING.md](RELEASING.md) for
 the explicit dependency order, checks and publication procedure. Supported platform

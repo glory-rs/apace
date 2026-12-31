@@ -17,10 +17,6 @@
     "apace-shell",
     "apace"
   ],
-  "external_path_dependencies": {
-    "takia": "=0.17.1",
-    "wingy": "=0.32.1"
-  },
   "reused_package_commits": {
     "apace-debug-timing": "685f873bec264523251c0ad6ede8307927f678e7"
   }

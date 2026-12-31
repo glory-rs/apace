@@ -42,22 +42,6 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.release_ref || github.sha }}
-      - name: Check out coordinated development engines
-        shell: bash
-        run: |
-          if [ ! -d ../takia/.git ]; then
-            git init --quiet ../takia
-            git -C ../takia remote add origin https://github.com/glory-rs/takia
-            git -C ../takia fetch --depth 1 origin b63d277094b3181b4dc1bcd732e8e8709ebe9be4
-            git -C ../takia checkout --detach FETCH_HEAD
-          fi
-          if [ ! -d ../wingy/.git ]; then git clone --depth 1 --branch wingy-v0.32.1 https://github.com/glory-rs/wingy ../wingy; fi
-          if [ ! -d ../stylot/.git ]; then
-            git init --quiet ../stylot
-            git -C ../stylot remote add origin https://github.com/glory-rs/stylot
-            git -C ../stylot fetch --depth 1 origin 4e1972d58b6fcd8834f865c3f99e3f273364275f
-            git -C ../stylot checkout --detach FETCH_HEAD
-          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.13'
