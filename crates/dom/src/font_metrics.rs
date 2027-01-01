@@ -36,18 +36,69 @@ pub(crate) fn query_for_font_styles<'a>(
     query
 }
 
-/// Convert the character count of a text input to a CSS pixel width.
-/// https://html.spec.whatwg.org/multipage/rendering.html#converting-a-character-width-to-pixels
-pub(crate) fn text_input_width(
+/// Font measurements for boxes that need a line height before text layout.
+/// Share the first available face between a control's width and height.
+pub(crate) struct BoxFont<'a> {
+    ctx: &'a Mutex<FontContext>,
+    font: &'a FontStyles,
+    scale: f32,
+    metrics: std::cell::OnceCell<Option<skrifa::metrics::Metrics>>,
+}
+
+impl<'a> BoxFont<'a> {
+    pub(crate) fn new(ctx: &'a Mutex<FontContext>, font: &'a FontStyles, scale: f32) -> Self {
+        Self {
+            ctx,
+            font,
+            scale,
+            metrics: Default::default(),
+        }
+    }
+
+    fn metrics(&self) -> Option<&skrifa::metrics::Metrics> {
+        self.metrics
+            .get_or_init(|| {
+                primary_metrics(
+                    &mut self.ctx.lock().unwrap(),
+                    self.font,
+                    self.font.font_size.used_size().px() * self.scale,
+                )
+            })
+            .as_ref()
+    }
+
+    pub(crate) fn line_height(&self) -> f32 {
+        use style::values::computed::font::LineHeight;
+        let size = self.font.font_size.used_size().px();
+        match self.font.line_height {
+            // Match Parley's quantized normal line height in device pixels.
+            LineHeight::Normal => self.metrics().map_or(size * 1.2, |m| {
+                (m.ascent.round() - m.descent.round() + m.leading.round()) / self.scale
+            }),
+            LineHeight::Number(num) => size * num.0,
+            LineHeight::Length(value) => value.0.px(),
+        }
+    }
+
+    /// https://html.spec.whatwg.org/multipage/rendering.html#converting-a-character-width-to-pixels
+    pub(crate) fn text_input_width(&self, columns: u32) -> Option<f32> {
+        let metrics = self.metrics()?;
+        let avg = metrics.average_width?;
+        let max = metrics.max_width?;
+        (avg > 0. && max > 0.).then(|| (columns.saturating_sub(1) as f32 * avg + max) / self.scale)
+    }
+}
+
+fn primary_metrics(
     ctx: &mut FontContext,
     font: &FontStyles,
-    columns: u32,
-) -> Option<f32> {
+    size: f32,
+) -> Option<skrifa::metrics::Metrics> {
     use parley::fontique::QueryStatus;
     use skrifa::instance::Size;
 
     let mut query = query_for_font_styles(ctx, font);
-    let mut width = None;
+    let mut result = None;
     query.matches_with(|matched| {
         let Ok(face) = skrifa::FontRef::from_index(matched.blob.as_ref(), matched.index) else {
             return QueryStatus::Continue;
@@ -58,16 +109,10 @@ pub(crate) fn text_input_width(
                 .iter()
                 .map(|v| (skrifa::Tag::from_be_bytes(v.tag.to_bytes()), v.value)),
         );
-        let metrics = face.metrics(Size::new(font.font_size.used_size().px()), &location);
-        if let (Some(avg), Some(max)) = (metrics.average_width, metrics.max_width)
-            && avg > 0.
-            && max > 0.
-        {
-            width = Some(columns.saturating_sub(1) as f32 * avg + max);
-        }
+        result = Some(face.metrics(Size::new(size), &location));
         QueryStatus::Stop
     });
-    width
+    result
 }
 
 #[derive(Clone)]

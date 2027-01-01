@@ -1078,7 +1078,6 @@ impl LayoutPassState<'_> {
             } else {
                 let output = self.compute_child_layout(takia::NodeId::from(ibox.id), box_inputs);
                 if padding.bottom > 0. {
-                    use style::values::computed::font::LineHeight;
                     use style::values::specified::text::RubyPosition;
                     let node = &self.nodes[NodeId::from_u64(ibox.id)];
                     if node.flags.contains(crate::node::NodeFlags::SIMPLE_RUBY)
@@ -1088,12 +1087,12 @@ impl LayoutPassState<'_> {
                             RubyPosition::Under | RubyPosition::AlternateUnder
                         )
                     {
-                        let font = style.slow_clone_font_size().used_size().px();
-                        let base = match style.clone_line_height() {
-                            LineHeight::Normal => font * 1.2,
-                            LineHeight::Number(n) => font * n.0,
-                            LineHeight::Length(l) => l.0.px(),
-                        };
+                        let base = crate::font_metrics::BoxFont::new(
+                            &self.doc.font_ctx,
+                            style.get_font(),
+                            scale,
+                        )
+                        .line_height();
                         under_ruby.insert(
                             ibox.id,
                             (output.size.height - base).max(0.).min(padding.bottom) * scale,

@@ -8,7 +8,7 @@ use std::cell::Ref;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-use apace_stylo_takia::{CopyStyleGetters, TakiaStyloStyle};
+use apace_stylo_takia::TakiaStyloStyle;
 use markup5ever::{LocalName, local_name};
 use style::Atom;
 use style::values::computed::CSSPixelLength;
@@ -264,20 +264,8 @@ impl LayoutPassState<'_> {
         let orthogonal_percent_basis = self.orthogonal_percent_basis_of(dom_node_id(node_id));
         let node = &mut self.doc.nodes[dom_node_id(node_id)];
 
-        let font_styles = node.primary_styles().map(|style| {
-            use style::values::computed::font::LineHeight;
-
-            let font_size = style.slow_clone_font_size().used_size().px();
-            let line_height = match style.clone_line_height() {
-                LineHeight::Normal => font_size * 1.2,
-                LineHeight::Number(num) => font_size * num.0,
-                LineHeight::Length(value) => value.0.px(),
-            };
-
-            (font_size, line_height)
-        });
-        let font_size = font_styles.map(|s| s.0);
-        let resolved_line_height = font_styles.map(|s| s.1);
+        let scale = self.doc.viewport.scale();
+        use crate::font_metrics::BoxFont;
 
         match &mut node.data {
             NodeData::Text(data) => {
@@ -325,15 +313,20 @@ impl LayoutPassState<'_> {
                         .attr(local_name!("cols"))
                         .and_then(|val| val.parse::<f32>().ok());
 
+                    let (font_size, line_height) = node.primary_styles().map_or((16., 16.), |s| {
+                        let font = s.get_font();
+                        (
+                            font.font_size.used_size().px(),
+                            BoxFont::new(&self.doc.font_ctx, font, scale).line_height(),
+                        )
+                    });
                     let mut output = compute_leaf_layout(
                         inputs,
                         &node.layout_style(),
                         resolve_calc_value,
                         |_known_size, _available_space| takia::Size {
-                            width: cols
-                                .map(|cols| cols * font_size.unwrap_or(16.0) * 0.6)
-                                .unwrap_or(300.0),
-                            height: resolved_line_height.unwrap_or(16.0) * rows,
+                            width: cols.map(|cols| cols * font_size * 0.6).unwrap_or(300.0),
+                            height: line_height * rows,
                         },
                     );
                     if node.primary_styles().is_some_and(|s| {
@@ -468,26 +461,25 @@ impl LayoutPassState<'_> {
                                 })
                                 .filter(|&n| n > 0)
                                 .unwrap_or(20);
-                            let intrinsic = || {
-                                node.primary_styles()
-                                    .and_then(|style| {
-                                        crate::font_metrics::text_input_width(
-                                            &mut self.doc.font_ctx.lock().unwrap(),
-                                            style.get_font(),
-                                            columns,
-                                        )
-                                    })
-                                    .unwrap_or(300.)
-                            };
+                            let style = node.primary_styles();
+                            let font = style
+                                .as_ref()
+                                .map(|s| BoxFont::new(&self.doc.font_ctx, s.get_font(), scale));
                             let output = compute_leaf_layout(
                                 inputs,
                                 &node.layout_style(),
                                 resolve_calc_value,
                                 |known_size, _available_space| takia::Size {
-                                    width: known_size.width.unwrap_or_else(intrinsic),
-                                    height: resolved_line_height.unwrap_or(16.0),
+                                    width: known_size
+                                        .width
+                                        .or_else(|| font.as_ref()?.text_input_width(columns))
+                                        .unwrap_or(300.),
+                                    height: known_size.height.unwrap_or_else(|| {
+                                        font.as_ref().map_or(16., |f| f.line_height())
+                                    }),
                                 },
                             );
+                            drop(style);
                             if inputs.run_mode == RunMode::PerformLayout {
                                 let pb = {
                                     let style = node.layout_style();
@@ -763,7 +755,13 @@ impl LayoutPassState<'_> {
                 }
 
                 if node.flags.contains(crate::node::NodeFlags::SIMPLE_RUBY)
-                    && let Some((font, line)) = font_styles
+                    && let Some((font, line)) = node.primary_styles().map(|style| {
+                        let font = style.get_font();
+                        (
+                            font.font_size.used_size().px(),
+                            BoxFont::new(&self.doc.font_ctx, font, scale).line_height(),
+                        )
+                    })
                 {
                     use style::values::specified::text::RubyPosition;
                     let under = node.primary_styles().is_some_and(|s| {
