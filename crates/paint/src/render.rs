@@ -654,7 +654,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
             && self.is_plain_container(node, &styles, border)
         {
             let child_tx = self.scrolled_transform(node, transform);
-            self.draw_children_of(node, scene, sink, child_tx, clip_rect, &[]);
+            self.draw_children_of(node, scene, sink, child_tx, clip_rect, &[], |_| {});
             return;
         }
 
@@ -830,22 +830,31 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                                 };
 
                                 cx.transform = self.scrolled_transform(node, cx.transform);
-                                if visible {
-                                    cx.draw_image(scene);
-                                    #[cfg(feature = "svg")]
-                                    cx.draw_svg(scene);
-                                    #[cfg(feature = "custom-widget")]
-                                    cx.draw_custom_widget(scene);
-                                    cx.draw_sub_document(scene);
-                                    cx.draw_input(scene);
-                                    cx.draw_text_input_text(scene, content_position);
-                                }
-                                // Inline descendants can override visibility per run.
-                                cx.draw_inline_layout(scene, content_position);
-                                if visible {
-                                    cx.draw_marker(scene, scrolled_position);
-                                }
-                                cx.draw_children(scene, sink, cx.transform, child_clip_rect);
+                                self.draw_children_of(
+                                    node,
+                                    scene,
+                                    sink,
+                                    cx.transform,
+                                    child_clip_rect,
+                                    cx.hidden_boxes(),
+                                    |scene| {
+                                        if visible {
+                                            cx.draw_image(scene);
+                                            #[cfg(feature = "svg")]
+                                            cx.draw_svg(scene);
+                                            #[cfg(feature = "custom-widget")]
+                                            cx.draw_custom_widget(scene);
+                                            cx.draw_sub_document(scene);
+                                            cx.draw_input(scene);
+                                            cx.draw_text_input_text(scene, content_position);
+                                        }
+                                        // Inline descendants can override visibility per run.
+                                        cx.draw_inline_layout(scene, content_position);
+                                        if visible {
+                                            cx.draw_marker(scene, scrolled_position);
+                                        }
+                                    },
+                                );
                             },
                         );
 
@@ -1063,7 +1072,8 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                 .all(|i| matches!(i, GenericImage::None))
     }
 
-    pub(super) fn draw_children_of<S: PaintScene>(
+    #[allow(clippy::too_many_arguments)]
+    fn draw_children_of<S: PaintScene>(
         &self,
         node: &Node,
         scene: &mut S,
@@ -1071,6 +1081,7 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
         parent_style_transform: Affine,
         clip_rect: Rect,
         hidden: &[NodeId],
+        paint_content: impl FnOnce(&mut S),
     ) {
         let mut hoisted_cuts = overflow::HoistedCuts::default();
         if let Some(hoisted) = &node.stacking_context {
@@ -1094,6 +1105,10 @@ impl<'dom, 'a> ApaceDomPainter<'dom, 'a> {
                 );
             }
         }
+
+        // Negative stacking levels paint above the stacking context's
+        // background, but below its own inline backgrounds and text.
+        paint_content(scene);
 
         if let Some(children) = &*node.paint_children.borrow() {
             let devtools = self.dom.devtools();
@@ -1651,23 +1666,6 @@ impl ElementCx<'_, '_> {
                 &mut draw_text_context,
             );
         }
-    }
-
-    fn draw_children<S: PaintScene>(
-        &self,
-        scene: &mut S,
-        sink: Option<crate::GroupSink<S>>,
-        parent_style_transform: Affine,
-        clip_rect: Rect,
-    ) {
-        self.context.draw_children_of(
-            self.node,
-            scene,
-            sink,
-            parent_style_transform,
-            clip_rect,
-            self.hidden_boxes(),
-        );
     }
 
     #[cfg(feature = "svg")]
