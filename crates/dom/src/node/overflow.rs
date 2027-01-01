@@ -436,19 +436,6 @@ impl TextLayout {
         use style::values::computed::{LineBreak, WordBreak};
 
         let rtl = self.paragraph_rtl(line.text_range().start);
-        if self.layout.inline_boxes().len() != 0
-            && line
-                .items()
-                .any(|i| matches!(i, PositionedLayoutItem::InlineBox(_)))
-        {
-            return None;
-        }
-        let bytes = line.text_range();
-        let from = self.text_offset(bytes.start);
-        let text = self.text.get(from..self.text_offset(bytes.end))?;
-        // Each distinct policy needs the full line as context. Reuse its
-        // iterator across spans instead of treating style boundaries as breaks.
-        let mut policies = Vec::new();
         let mut runs = line.runs().collect::<Vec<_>>();
         let mut cut = TextCut {
             edge: line.metrics().inline_min_coord
@@ -468,6 +455,28 @@ impl TextLayout {
                 cut.cluster_index += 1;
             }
         }
+        // A line made entirely of boxes has no valid text range.
+        // An atomic inline cannot be split. If even the first item
+        // would clip the block ellipsis, displace the entire line. Only
+        // inline text-overflow gives the first item priority.
+        if self.layout.inline_boxes().len() != 0
+            && line.items().any(|i| matches!(i, PositionedLayoutItem::InlineBox(b) if b.kind == InlineBoxKind::InFlow))
+        {
+            if let Some(fit) = cut_edge(line, rtl, start, end, width)
+                && fit.marker_width + EPSILON >= width
+            {
+                return Some((fit, false));
+            }
+            cut.edge = if rtl { end } else { start };
+            cut.uses_root_metrics = true;
+            return Some((cut, false));
+        }
+        let bytes = line.text_range();
+        let from = self.text_offset(bytes.start);
+        let text = self.text.get(from..self.text_offset(bytes.end))?;
+        // Each distinct policy needs the full line as context. Reuse its
+        // iterator across spans instead of treating style boundaries as breaks.
+        let mut policies = Vec::new();
         // A whole opposite-direction run can stay on the line. Only
         // break where the retained visual runs form a logical prefix.
         // A reordered group still needs the visual fallback below.
