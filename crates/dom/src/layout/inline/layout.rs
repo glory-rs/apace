@@ -1207,6 +1207,18 @@ impl LayoutPassState<'_> {
             indent_options,
         );
 
+        // A size-contained text container is sized as if empty. Internal
+        // table boxes and non-atomic inlines cannot establish size containment.
+        let containment = self.nodes[node_id]
+            .primary_styles()
+            .filter(|s| {
+                let display = s.clone_display();
+                matches!(
+                    display.inside(),
+                    DisplayInside::Flow | DisplayInside::FlowRoot
+                ) && !display.is_inline_flow()
+            })
+            .map_or(Contain::empty(), |s| s.get_box().contain);
         let pbw = container_pb.horizontal_components().sum() * scale;
         // The wrapper shrink-wraps its captions. Preserve the fractional
         // advance in both measurement passes to avoid shifting centered text.
@@ -1311,6 +1323,7 @@ impl LayoutPassState<'_> {
                 let float_width = 0.0;
 
                 let computed_width = match available_space.width {
+                    _ if containment.contains(Contain::INLINE_SIZE) => 0.,
                     AvailableSpace::MinContent => min_content_width.max(float_width),
                     AvailableSpace::MaxContent => max_content_width + float_width,
                     AvailableSpace::Definite(limit) => (limit * scale)
@@ -2100,10 +2113,15 @@ impl LayoutPassState<'_> {
             f32_max(width, inline_layout.layout.width()) / scale
         };
 
+        // Keep the full text extent for painting and scrollable overflow.
+        let mut intrinsic_size = measured_size;
+        if containment.contains(Contain::BLOCK_SIZE) {
+            intrinsic_size.height = 0.;
+        }
         let clamped_size = inputs
             .known_dimensions
             .or(node_size)
-            .unwrap_or(measured_size + content_box_inset.sum_axes())
+            .unwrap_or(intrinsic_size + content_box_inset.sum_axes())
             .maybe_clamp(node_min_size, node_max_size);
         let final_size = Size {
             width: clamped_size.width,
