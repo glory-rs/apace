@@ -25,7 +25,11 @@ jobs:
           config: typos.toml
   windows:
     name: validate-windows
-    runs-on: windows-latest
+    runs-on: >-
+      ${{ github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+          vars.WINDOWS_AMD64_RUNNER ||
+          'windows-latest' }}
     timeout-minutes: 90
     env:
       CARGO_INCREMENTAL: '0'

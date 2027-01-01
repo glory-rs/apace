@@ -15,7 +15,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   resolve:
-    runs-on: windows-latest
+    runs-on: >-
+      ${{ github.ref == 'refs/heads/main' &&
+          github.event_name == 'workflow_dispatch' &&
+          vars.WINDOWS_AMD64_RUNNER ||
+          'windows-latest' }}
     timeout-minutes: 5
     outputs:
       product_commit: ${{ steps.freeze.outputs.product_commit }}
@@ -48,7 +52,11 @@ jobs:
       release_ref: ${{ needs.resolve.outputs.product_commit }}
   publish:
     needs: [resolve, checks]
-    runs-on: windows-latest
+    runs-on: >-
+      ${{ github.ref == 'refs/heads/main' &&
+          github.event_name == 'workflow_dispatch' &&
+          vars.WINDOWS_AMD64_RUNNER ||
+          'windows-latest' }}
     timeout-minutes: 360
     permissions:
       contents: write
