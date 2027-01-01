@@ -14,6 +14,8 @@ const EPSILON: f32 = 0.01;
 #[derive(Clone, Copy)]
 pub struct TextCut {
     pub edge: f32,
+    // A logical rebreak moves the discarded suffix to the next line.
+    pub(crate) moved_end: Option<usize>,
     glyph_index: usize,
     cluster_index: usize,
     /// Width of the painted marker after clipping to this line's viewport.
@@ -85,9 +87,13 @@ impl TextCut {
         line: &Line<'_, TextBrush>,
         text: &TextLayout,
     ) -> Option<Range<usize>> {
-        let mut range = Range {
-            start: usize::MAX,
-            end: 0,
+        let mut range = if let Some(end) = self.moved_end {
+            line.text_range().end..end
+        } else {
+            Range {
+                start: usize::MAX,
+                end: 0,
+            }
         };
         for (index, cluster) in line
             .runs()
@@ -169,6 +175,7 @@ fn cut_edge_where(
                 edge: left,
                 glyph_index: before.0,
                 cluster_index: before.1,
+                moved_end: None,
                 cloned_end: None,
                 marker_width: marker.min((left - start).max(0.0)),
                 rtl,
@@ -183,6 +190,7 @@ fn cut_edge_where(
                 edge: right,
                 glyph_index: after.0,
                 cluster_index: after.1,
+                moved_end: None,
                 cloned_end: None,
                 marker_width: marker.min((end - right).max(0.0)),
                 rtl,
@@ -408,6 +416,7 @@ impl TextLayout {
         let range = line.text_range();
         let source = self.text_offset(range.start)..self.text_offset(range.end);
         Some(TextCut {
+            moved_end: None,
             edge: m.inline_min_coord + m.offset,
             glyph_index: 0,
             cluster_index: 0,
@@ -451,6 +460,7 @@ impl TextLayout {
         let mut policies = Vec::new();
         let mut runs = line.runs().collect::<Vec<_>>();
         let mut cut = TextCut {
+            moved_end: None,
             edge: line.metrics().inline_min_coord
                 + line.metrics().offset
                 + if rtl { line.metrics().advance } else { 0. },

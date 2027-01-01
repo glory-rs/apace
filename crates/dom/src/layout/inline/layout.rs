@@ -383,6 +383,104 @@ fn break_with_measure(
     breaker.finish();
 }
 
+// A visual cut through a reordered run retains its logical suffix. Let
+// Parley choose a soft break before reordering the shortened final line.
+fn rebreak_opposite_line(
+    inline: &mut crate::node::TextLayout,
+    index: usize,
+    width: f32,
+    marker: f32,
+    tree: &crate::NodeTree,
+) -> Option<usize> {
+    let layout = &inline.layout;
+    let line = layout.get(index)?;
+    let m = line.metrics();
+    if !width.is_finite()
+        || marker >= width
+        || layout.inline_boxes().len() != 0
+        || m.advance - m.hanging_advance + marker <= width
+        || !line
+            .runs()
+            .any(|r| r.is_rtl() != layout.is_rtl() && r.advance() > 0.)
+    {
+        return None;
+    }
+    let original = line.text_range();
+    let mut trial = layout.clone();
+    let mut breaker = trial.break_lines();
+    breaker.state_mut().set_layout_max_advance(width);
+    breaker.state_mut().set_line_max_advance(width);
+    for _ in 0..index {
+        breaker.break_next()?;
+    }
+    breaker.state_mut().set_line_max_advance(width - marker);
+    let parley::YieldData::LineBreak(data) = breaker.break_next()? else {
+        return None;
+    };
+    if data.reason != parley::BreakReason::Regular
+        || data.metrics.advance - data.metrics.hanging_advance + marker > width + 0.01
+    {
+        return None;
+    }
+    breaker.finish();
+    let range = trial.get(index)?.text_range();
+    if range.start != original.start || range.end >= original.end {
+        return None;
+    }
+    // A collapsible space at an opposite-direction break can otherwise
+    // appear at the visual start of the line. Move it to the hidden tail.
+    let from = inline.text_offset(range.start);
+    let to = inline.text_offset(range.end);
+    let source = inline.text.get(from..to)?;
+    if source.ends_with(' ') {
+        use style::computed_values::white_space_collapse::T as WhiteSpace;
+        let space = parley::Cluster::from_byte_index(layout, inline.shaping_offset(to - 1))?;
+        let node = tree.get(space.style().brush.id)?;
+        let style = node
+            .primary_styles()
+            .or_else(|| tree.get(node.parent?)?.primary_styles())?;
+        if !matches!(
+            style.clone_white_space_collapse(),
+            WhiteSpace::Collapse | WhiteSpace::PreserveBreaks
+        ) {
+            return None;
+        }
+    }
+    let kept = source.trim_end_matches(' ');
+    if kept.is_empty() {
+        return None;
+    }
+    let end = if kept.len() == source.len() {
+        range.end
+    } else {
+        inline.shaping_offset(from + kept.len())
+    };
+    let controls = inline.bidi_controls.partition_point(|&(_, p)| p < end)
+        - inline
+            .bidi_controls
+            .partition_point(|&(_, p)| p < range.start);
+    let chars = (kept.chars().count() + controls).try_into().ok()?;
+    let mut breaker = trial.break_lines();
+    breaker.state_mut().set_layout_max_advance(width);
+    breaker.state_mut().set_line_max_advance(width);
+    for _ in 0..index {
+        breaker.break_next()?;
+    }
+    breaker.break_next_with_length(chars)?;
+    breaker.set_prior_line_width(width);
+    while breaker.break_next().is_some() {}
+    breaker.finish();
+    trial.align(parley::Alignment::Start, AlignmentOptions::default());
+    let new = trial.get(index)?;
+    if new.text_range() != (original.start..end)
+        || (new.metrics().block_max_coord - m.block_max_coord).abs() > 0.01
+    {
+        return None;
+    }
+    inline.layout = trial;
+    Some(original.end)
+}
+
 /// Keep all source clusters and original breaks. Adjust only the retained
 /// line's alignment width by the change in advance from inserting the marker
 /// and removing any elided text. This keeps selection and hit testing aligned.
@@ -1961,6 +2059,25 @@ impl LayoutPassState<'_> {
             } else {
                 None
             };
+            let moved_end = if hyphenated.is_none()
+                && !plaintext
+                && !balance
+                && first_end == 0
+                && resolved_text_indent == 0.
+                && !inline_layout.has_float_exclusions
+                && last_line_alignment.is_none()
+                && alignment == parley::Alignment::Start
+            {
+                rebreak_opposite_line(
+                    &mut inline_layout,
+                    index,
+                    width,
+                    marker.layout.full_width(),
+                    &self.doc.nodes,
+                )
+            } else {
+                None
+            };
             use parley::Alignment;
             let line = inline_layout.layout.get(index)?;
             let m = line.metrics();
@@ -2015,6 +2132,7 @@ impl LayoutPassState<'_> {
                 aligned_end,
                 plaintext,
             )?;
+            cut.moved_end = moved_end;
             if realign {
                 // Preserve every source cluster, but align using the net
                 // change in advance after replacing the hidden suffix.
