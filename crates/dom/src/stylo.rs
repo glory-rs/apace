@@ -1040,11 +1040,16 @@ impl<'a> TElement for ApaceNode<'a> {
 
     fn query_container_size(
         &self,
-        _display: &style::values::specified::Display,
+        display: &style::values::specified::Display,
     ) -> euclid::default::Size2D<Option<app_units::Au>> {
-        // FIXME: Implement container queries. For now this effectively disables them without
-        // panicking.
-        Default::default()
+        if display.is_none() || display.is_contents() || display.is_inline_flow() {
+            return Default::default();
+        }
+        let size = self.unrounded_layout().content_box_size();
+        euclid::default::Size2D::new(
+            Some(app_units::Au::from_f32_px(size.width.max(0.))),
+            Some(app_units::Au::from_f32_px(size.height.max(0.))),
+        )
     }
 
     fn each_custom_state<F>(&self, _callback: F)

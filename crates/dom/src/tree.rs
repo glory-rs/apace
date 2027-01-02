@@ -33,6 +33,9 @@ fn to_id(key: NodeKey) -> NodeId {
 /// `None`, and indexing panics) instead of aliasing the new occupant.
 pub struct NodeTree {
     map: SlotMap<NodeKey, Node>,
+    // A box can be laid out more than once in one pass. Compare against the
+    // first size, before any of the intermediate measurements.
+    pub(crate) query_sizes: std::collections::HashMap<NodeId, takia::Size<f32>>,
     /// Bumped whenever box geometry may have moved (layout ran or a scroll
     /// offset changed). Values derived from `final_layout()` (e.g. hoisted
     /// paint child offsets) are memoised against it. Starts at 1 so that a
@@ -62,6 +65,7 @@ impl NodeTree {
             paint_observed: AtomicBool::new(false),
             paint_epoch: 0,
             layout_scale,
+            query_sizes: Default::default(),
             rounded_root: None,
             #[cfg(not(feature = "writing-mode"))]
             rounded_viewport: None,
@@ -163,6 +167,18 @@ impl NodeTree {
         // Even on a cache hit Takia rewrites the root box.
         if self.rounded_root != Some(id) || *self[id].unrounded_layout() != layout {
             self.rounded_root = None;
+        }
+        let node = &self[id];
+        let old = node.unrounded_layout().content_box_size();
+        if old != layout.content_box_size()
+            && node.primary_styles().is_some_and(|style| {
+                style
+                    .get_box()
+                    .get_container_type()
+                    .is_size_container_type()
+            })
+        {
+            self.query_sizes.entry(id).or_insert(old);
         }
         let data = self.map[to_key(id)].layout_data_mut();
         data.unrounded_layout = layout;

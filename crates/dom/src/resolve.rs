@@ -32,8 +32,51 @@ use crate::node::TextBrush;
 use crate::profile::Phase;
 
 impl BaseDocument {
-    /// Restyle the tree and then relayout it
+    /// Restyle the tree and then relayout it.
     pub fn resolve(&mut self, current_time_for_animations: f64) {
+        use style::invalidation::element::restyle_hints::RestyleHint;
+        use style::values::computed::ContainerType;
+
+        // Nested queries can change a descendant container on the next pass.
+        // Bound the work even for cyclic or oscillating intrinsic sizes.
+        for pass in 0..8 {
+            self.resolve_pass(current_time_for_animations);
+            if pass == 7 {
+                self.nodes.query_sizes.clear();
+                break;
+            }
+            let mut changes = std::mem::take(&mut self.nodes.query_sizes);
+            let mut dirty = false;
+            for (id, old) in changes.drain() {
+                let Some(node) = self.nodes.get(id) else {
+                    continue;
+                };
+                let Some(style) = node.primary_styles() else {
+                    continue;
+                };
+                let size = node.unrounded_layout().content_box_size();
+                let axes = *style.get_box().get_container_type();
+                let changed = if axes.intersects(ContainerType::SIZE) {
+                    old != size
+                } else if style.writing_mode.is_vertical() {
+                    old.height != size.height
+                } else {
+                    old.width != size.width
+                };
+                drop(style);
+                if changed {
+                    self.nodes[id].set_restyle_hint(RestyleHint::restyle_subtree());
+                    dirty = true;
+                }
+            }
+            self.nodes.query_sizes = changes;
+            if !dirty {
+                break;
+            }
+        }
+    }
+
+    fn resolve_pass(&mut self, current_time_for_animations: f64) {
         if TDocument::as_node(&self.root_node())
             .first_element_child()
             .is_none()
