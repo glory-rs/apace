@@ -1036,6 +1036,15 @@ impl BaseDocument {
         self.retire_top_layer(node_id);
         self.image_observations.retire(node_id);
         self.clear_interaction_state_for_removed_node(node_id);
+        // Animation and surface polling can run before the next layout. Retire
+        // document registrations while their owning node is still addressable.
+        #[cfg(feature = "custom-widget")]
+        if self.custom_widget_nodes.contains(&node_id) {
+            self.remove_custom_widget(node_id);
+        }
+        if self.sub_document_nodes.contains(&node_id) || self.iframe_loads.contains_key(&node_id) {
+            self.remove_sub_document(node_id);
+        }
         let node = self.nodes.remove(node_id)?;
         // Hidden containers may skip reconstruction in the next style pass.
         // Retire derived references using the recorded layout owners only;
