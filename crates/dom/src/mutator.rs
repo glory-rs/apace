@@ -265,6 +265,7 @@ impl DocumentMutator<'_> {
 
         let changed = text.content != value;
         if changed {
+            let emptiness_changed = text.content.is_empty() != value.is_empty();
             self.mutations_occurred |= node_is_in_document;
             text.content.clear();
             text.content.push_str(value);
@@ -279,6 +280,14 @@ impl DocumentMutator<'_> {
             if let Some(parent_id) = parent_id {
                 let parent = &mut self.doc.nodes[parent_id];
                 parent.insert_damage(ALL_DAMAGE);
+                if emptiness_changed
+                    && parent
+                        .selector_flags()
+                        .get()
+                        .contains(ElementSelectorFlags::HAS_EMPTY_SELECTOR)
+                {
+                    parent.set_restyle_hint(RestyleHint::RESTYLE_SELF);
+                }
             }
 
             self.maybe_record_node(parent_id);
@@ -300,10 +309,20 @@ impl DocumentMutator<'_> {
         let parent_id = node.parent;
         match node.text_data_mut() {
             Some(data) => {
+                let emptiness_changed = data.content.is_empty() && !text.is_empty();
                 data.content += text;
                 self.mutations_occurred |= node_is_in_document;
                 if let Some(parent_id) = parent_id {
-                    self.doc.nodes[parent_id].insert_damage(ALL_DAMAGE);
+                    let parent = &mut self.doc.nodes[parent_id];
+                    parent.insert_damage(ALL_DAMAGE);
+                    if emptiness_changed
+                        && parent
+                            .selector_flags()
+                            .get()
+                            .contains(ElementSelectorFlags::HAS_EMPTY_SELECTOR)
+                    {
+                        parent.set_restyle_hint(RestyleHint::RESTYLE_SELF);
+                    }
                 }
                 Ok(())
             }
