@@ -503,20 +503,24 @@ pub(crate) fn handle_pointerdown(
                 doc.clear_text_selection();
             }
             if button == MouseEventButton::Main
-                && let Some(button) =
+                && let Some(focus_target) =
                     std::iter::successors(Some(target), |id| doc.nodes[*id].parent).find(|id| {
                         let node = &doc.nodes[*id];
-                        node.is_focussable()
-                            && node.element_data().is_some_and(|element| {
-                                element.name.local == local_name!("button")
-                                    && !element.has_attr(local_name!("disabled"))
-                            })
+                        node.element_data().is_some_and(|element| {
+                            // An explicit negative tabindex still permits pointer focus.
+                            // Keep sequential keyboard navigation independent of this path.
+                            !element.has_attr(local_name!("disabled"))
+                                && (node.is_focussable()
+                                    || element
+                                        .attr_parsed::<i32>(local_name!("tabindex"))
+                                        .is_some())
+                        })
                     })
             {
                 generate_focus_events(
                     doc,
                     &mut |doc| {
-                        doc.set_focus_to(button);
+                        doc.set_focus_to(focus_target);
                     },
                     dispatch_event,
                 );
