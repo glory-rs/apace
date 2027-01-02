@@ -856,6 +856,12 @@ impl LayoutPassState<'_> {
             .take_inline_layout()
             .unwrap();
 
+        // Measuring can rebreak a previously placed paragraph at a different
+        // width. Takia may then reuse the final layout without placing it
+        // again. Keep the lines, paint data and hit-test offsets together.
+        let placed = (inputs.run_mode == RunMode::ComputeSize && !inline_layout.layout.is_empty())
+            .then(|| inline_layout.clone());
+
         let mut style = self.nodes[node_id].layout_style();
         style.set_percent_basis(self.orthogonal_percent_basis_of(node_id));
 
@@ -944,7 +950,7 @@ impl LayoutPassState<'_> {
                 .data
                 .downcast_element_mut()
                 .unwrap()
-                .inline_layout_data = Some(inline_layout);
+                .inline_layout_data = Some(placed.unwrap_or(inline_layout));
             return LayoutOutput::from_outer_size(
                 Size::ZERO.maybe_max(container_pb.sum_axes().map(Some)),
             );
@@ -1361,7 +1367,7 @@ impl LayoutPassState<'_> {
                 .data
                 .downcast_element_mut()
                 .unwrap()
-                .inline_layout_data = Some(inline_layout);
+                .inline_layout_data = Some(placed.unwrap_or(inline_layout));
 
             let measured_size = inputs.known_dimensions.unwrap_or(takia::Size {
                 width: if is_caption { width } else { width.ceil() } / scale,
@@ -2399,7 +2405,7 @@ impl LayoutPassState<'_> {
             .data
             .downcast_element_mut()
             .unwrap()
-            .inline_layout_data = Some(inline_layout);
+            .inline_layout_data = Some(placed.unwrap_or(inline_layout));
 
         #[cfg(feature = "floats")]
         for (id, mut candidates) in float_candidates {
@@ -2467,4 +2473,51 @@ impl LayoutPassState<'_> {
 #[inline(always)]
 fn f32_max(a: f32, b: f32) -> f32 {
     a.max(b)
+}
+
+#[cfg(all(test, feature = "system-fonts"))]
+#[test]
+fn intrinsic_measurement_preserves_placed_lines() {
+    use crate::{Attribute, BaseDocument, DocumentConfig, qual_name};
+    let mut doc = BaseDocument::new(DocumentConfig::default());
+    let root = doc.root_node().id;
+    let mut m = doc.mutate();
+    let html = m.create_element(qual_name!("html", html), vec![]);
+    let id = m.create_element(
+        qual_name!("div", html),
+        vec![Attribute {
+            name: qual_name!("style"),
+            value: "display:block;width:300px;font-size:16px".into(),
+        }],
+    );
+    let text = m.create_text_node("alpha beta gamma delta");
+    m.append_children(root, &[html]);
+    m.append_children(html, &[id]);
+    m.append_children(id, &[text]);
+    drop(m);
+    doc.resolve(0.);
+    let line_count = |doc: &BaseDocument| {
+        doc.nodes[id]
+            .element_data()
+            .unwrap()
+            .inline_layout_data
+            .as_ref()
+            .unwrap()
+            .layout
+            .len()
+    };
+    assert_eq!(line_count(&doc), 1);
+    let measure = LayoutInput {
+        run_mode: RunMode::ComputeSize,
+        known_dimensions: Size {
+            width: Some(50.),
+            height: None,
+        },
+        ..LayoutInput::HIDDEN
+    };
+    let size = LayoutPassState::new(&mut doc)
+        .compute_inline_layout(id, measure, None)
+        .size;
+    assert!(size.height > doc.nodes[id].final_layout().size.height);
+    assert_eq!(line_count(&doc), 1);
 }
