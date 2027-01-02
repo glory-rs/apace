@@ -252,11 +252,11 @@ wgpu_context = { workspace = true }
 rustc-hash = { workspace = true }
 
 [patch.crates-io]
-stylot = { git = "https://github.com/glory-rs/stylot", rev = "12cf94000f78311f36c8d62e8cd6eaecdcc135e3" }
-stylot-atoms = { git = "https://github.com/glory-rs/stylot", rev = "12cf94000f78311f36c8d62e8cd6eaecdcc135e3" }
-stylot-dom = { git = "https://github.com/glory-rs/stylot", rev = "12cf94000f78311f36c8d62e8cd6eaecdcc135e3" }
-stylot-malloc-size-of = { git = "https://github.com/glory-rs/stylot", rev = "12cf94000f78311f36c8d62e8cd6eaecdcc135e3" }
-stylot-static-refs = { git = "https://github.com/glory-rs/stylot", rev = "12cf94000f78311f36c8d62e8cd6eaecdcc135e3" }
+stylot = { git = "https://github.com/glory-rs/stylot", rev = "e404be51cf5418628def9dd29251980fd9f1d04c" }
+stylot-atoms = { git = "https://github.com/glory-rs/stylot", rev = "e404be51cf5418628def9dd29251980fd9f1d04c" }
+stylot-dom = { git = "https://github.com/glory-rs/stylot", rev = "e404be51cf5418628def9dd29251980fd9f1d04c" }
+stylot-malloc-size-of = { git = "https://github.com/glory-rs/stylot", rev = "e404be51cf5418628def9dd29251980fd9f1d04c" }
+stylot-static-refs = { git = "https://github.com/glory-rs/stylot", rev = "e404be51cf5418628def9dd29251980fd9f1d04c" }
 
 # [patch.crates-io]
 # anyrender = { path = "../anyrender/crates/anyrender" }

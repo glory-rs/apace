@@ -3,6 +3,7 @@ use apace_dom::{CopyStyleGetters, local_name};
 use kurbo::{Affine, BezPath, Cap, Circle, Join, Point, RoundedRect, Stroke, Vec2};
 use peniko::Fill;
 use style::dom::TElement as _;
+use style::values::computed::ColorOrAuto;
 
 use super::ElementCx;
 use crate::color::{Color, ToColorColor as _};
@@ -19,11 +20,17 @@ impl ElementCx<'_, '_> {
         let type_attr = self.node.attr(local_name!("type"));
         let disabled = self.node.attr(local_name!("disabled")).is_some();
 
-        // TODO this should be coming from css accent-color, but I couldn't find how to retrieve it
+        let indeterminate = self.element.checkbox_input_indeterminate().unwrap_or(false);
+        let foreground = self.style.clone_color();
         let accent_color = if disabled {
             Color::from_rgba8(209, 209, 209, 255)
+        } else if checked || indeterminate {
+            match &self.style.get_inherited_ui().accent_color {
+                ColorOrAuto::Auto => foreground.as_srgb_color(),
+                ColorOrAuto::Color(color) => color.resolve_to_absolute(&foreground).as_srgb_color(),
+            }
         } else {
-            self.style.clone_color().as_srgb_color()
+            foreground.as_srgb_color()
         };
 
         let width = self.frame.border_box.width();
@@ -38,7 +45,7 @@ impl ElementCx<'_, '_> {
                 draw_checkbox(
                     scene,
                     checked,
-                    self.element.checkbox_input_indeterminate().unwrap_or(false),
+                    indeterminate,
                     frame,
                     self.transform,
                     accent_color,
@@ -51,6 +58,15 @@ impl ElementCx<'_, '_> {
             }
             _ => {}
         }
+    }
+}
+
+// Light accents need a dark mark to keep the selected state legible.
+fn mark_color(accent: Color) -> Color {
+    if crate::color::contrast_ratio(accent, Color::WHITE) < 3.0 {
+        Color::BLACK
+    } else {
+        Color::WHITE
     }
 }
 
@@ -88,7 +104,7 @@ fn draw_checkbox(
             dash_offset: 0.0,
         };
 
-        scene.stroke(&style, transform, Color::WHITE, None, &path);
+        scene.stroke(&style, transform, mark_color(accent_color), None, &path);
     } else {
         scene.fill(Fill::NonZero, transform, Color::WHITE, None, &frame);
         scene.stroke(&Stroke::default(), transform, accent_color, None, &frame);
@@ -108,7 +124,13 @@ fn draw_radio_button(
     let inner_circle = Circle::new(center, 4.0 * scale);
     if checked {
         scene.fill(Fill::NonZero, transform, accent_color, None, &outer_ring);
-        scene.fill(Fill::NonZero, transform, Color::WHITE, None, &gap);
+        scene.fill(
+            Fill::NonZero,
+            transform,
+            mark_color(accent_color),
+            None,
+            &gap,
+        );
         scene.fill(Fill::NonZero, transform, accent_color, None, &inner_circle);
     } else {
         const GRAY: Color = color::palette::css::GRAY;
