@@ -875,17 +875,8 @@ impl LayoutPassState<'_> {
             Size::ZERO
         };
 
-        // Scrollbar gutters are reserved when the `overflow` property is set to `Overflow::Scroll`.
-        // However, the axis are switched (transposed) because a node that scrolls vertically needs
-        // *horizontal* space to be reserved for a scrollbar
-        let scrollbar_gutter = style.overflow().transpose().map(|overflow| match overflow {
-            Overflow::Scroll => style.scrollbar_width(),
-            _ => 0.0,
-        });
-        // TODO: make side configurable based on the `direction` property
-        let mut content_box_inset = container_pb;
-        content_box_inset.right += scrollbar_gutter.x;
-        content_box_inset.bottom += scrollbar_gutter.y;
+        let scrollbar_gutter = style.scrollbar_gutters();
+        let content_box_inset = container_pb + scrollbar_gutter;
 
         let has_styles_preventing_being_collapsed_through = !style.is_block()
             || style.overflow().x.is_scroll_container()
@@ -2416,12 +2407,7 @@ impl LayoutPassState<'_> {
             oof_candidates.append(&mut candidates);
         }
 
-        let oof_position_inset = takia::Rect {
-            left: border.left,
-            right: border.right + scrollbar_gutter.x,
-            top: border.top,
-            bottom: border.bottom + scrollbar_gutter.y,
-        };
+        let oof_position_inset = border + scrollbar_gutter;
 
         LayoutOutput {
             size: final_size,
@@ -2436,8 +2422,10 @@ impl LayoutPassState<'_> {
                     top: 0.0,
                     bottom: content_extent.height + block_offset.max(0.0),
                 };
-                let client_width =
-                    final_size.width - border.left - border.right - scrollbar_gutter.x;
+                let client_width = final_size.width
+                    - border.left
+                    - border.right
+                    - scrollbar_gutter.horizontal_axis_sum();
                 let is_rtl = container_direction.is_rtl();
                 if is_rtl {
                     rect.left = (client_width - rect.right).min(0.0);
