@@ -1932,6 +1932,29 @@ mod test {
 
     #[cfg(feature = "custom-widget")]
     #[test]
+    fn dropping_subtree_retires_animated_widgets_before_next_resolve() {
+        struct Animated;
+        impl crate::Widget for Animated {
+            fn requires_redraw(&self) -> bool {
+                true
+            }
+        }
+        let mut doc = BaseDocument::new(DocumentConfig::default());
+        let mut m = doc.mutate();
+        let parent = m.create_element(qual_name!("div"), vec![]);
+        let child = m.create_element(qual_name!("div"), vec![]);
+        m.append_children(parent, &[child]);
+        m.set_custom_widget(child, Box::new(Animated));
+        drop(m);
+        assert!(doc.is_animating());
+        doc.mutate().remove_and_drop_node(parent);
+        assert!(!doc.is_animating());
+        assert!(doc.custom_widget_node_ids().is_empty());
+        doc.destroy_surfaces();
+    }
+
+    #[cfg(feature = "custom-widget")]
+    #[test]
     fn custom_widget_replays_initial_attributes() {
         use std::sync::Mutex;
 
