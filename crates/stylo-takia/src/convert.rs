@@ -1002,6 +1002,48 @@ pub fn to_takia_style_in(
     takia_style
 }
 
+/// Shared geometry for overlay thumbs and reserved scrollbar tracks.
+pub fn scrollbar_thickness(style: &stylo::ComputedValues) -> f32 {
+    use style::properties::generated::longhands::scrollbar_width::computed_value::T;
+    match style.clone_scrollbar_width() {
+        T::None => 0.,
+        T::Thin => 6.,
+        T::Auto => 10.,
+    }
+}
+
+/// Physical inline edges reserved between the border and padding boxes.
+/// Auto gutters retain the host's existing overlay scrollbar behavior.
+pub fn stable_gutters(style: &stylo::ComputedValues) -> takia::Rect<f32> {
+    use style::values::computed::ScrollbarGutter;
+    let mut edges = takia::Rect::zero();
+    let gutter = style.get_box().scrollbar_gutter;
+    if !gutter.contains(ScrollbarGutter::STABLE) {
+        return edges;
+    }
+    let wm = style.writing_mode;
+    let overflow = if wm.is_vertical() {
+        style.clone_overflow_x()
+    } else {
+        style.clone_overflow_y()
+    };
+    if matches!(overflow, stylo::Overflow::Visible | stylo::Overflow::Clip) {
+        return edges;
+    }
+    let width = scrollbar_thickness(style);
+    let both = gutter.contains(ScrollbarGutter::BOTH_EDGES);
+    let start = if both || !wm.is_bidi_ltr() { width } else { 0. };
+    let end = if both || wm.is_bidi_ltr() { width } else { 0. };
+    if wm.is_vertical() {
+        edges.top = start;
+        edges.bottom = end;
+    } else {
+        edges.left = start;
+        edges.right = end;
+    }
+    edges
+}
+
 pub fn to_takia_style(style: &stylo::ComputedValues) -> takia::Style<Atom> {
     to_takia_style_at_scale(style, None)
 }

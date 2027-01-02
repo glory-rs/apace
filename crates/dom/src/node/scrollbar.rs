@@ -121,8 +121,8 @@ impl Node {
     /// if there is no scrollable overflow in that axis.
     pub fn scrollbar_thumb(&self, axis: AbsoluteAxis) -> Option<KurboRect> {
         // Matches Chromium's overlay thumb in its interactive state.
-        const THUMB_THICKNESS: f64 = 10.0;
-        const THIN_THUMB_THICKNESS: f64 = 6.0;
+        let style = self.primary_styles()?;
+        let gutters = apace_stylo_takia::convert::stable_gutters(&style);
         const THUMB_MARGIN: f64 = 2.0;
         const MIN_THUMB_LENGTH: f64 = 32.0;
 
@@ -135,10 +135,10 @@ impl Node {
             return None;
         }
 
-        let thickness = match self.scrollbar_width() {
-            ScrollbarWidth::Thin => THIN_THUMB_THICKNESS,
-            _ => THUMB_THICKNESS,
-        };
+        let thickness = f64::from(apace_stylo_takia::convert::scrollbar_thickness(&style));
+        if thickness == 0. {
+            return None;
+        }
 
         let port = self.scrollport();
         let (viewport_len, scroll_offset) = match axis {
@@ -156,7 +156,26 @@ impl Node {
             start => start,
         };
 
+        let rtl = !style.writing_mode.is_bidi_ltr();
         Some(match axis {
+            AbsoluteAxis::Horizontal if gutters.top + gutters.bottom > 0. => {
+                let y = if rtl { port.y0 } else { port.y1 - thickness };
+                KurboRect::new(
+                    port.x0 + thumb_start,
+                    y,
+                    port.x0 + thumb_start + thumb_len,
+                    y + thickness,
+                )
+            }
+            AbsoluteAxis::Vertical if gutters.left + gutters.right > 0. => {
+                let x = if rtl { port.x0 } else { port.x1 - thickness };
+                KurboRect::new(
+                    x,
+                    port.y0 + thumb_start,
+                    x + thickness,
+                    port.y0 + thumb_start + thumb_len,
+                )
+            }
             AbsoluteAxis::Horizontal => KurboRect::new(
                 port.x0 + thumb_start,
                 port.y1 - THUMB_MARGIN - thickness,

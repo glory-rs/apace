@@ -230,8 +230,8 @@ impl<T: Deref<Target = ComputedValues>> takia::CoreStyle for TakiaStyloStyle<T> 
     }
 
     #[inline]
-    fn scrollbar_width(&self) -> f32 {
-        0.0
+    fn scrollbar_gutters(&self) -> takia::Rect<f32> {
+        self.rect(convert::stable_gutters(&self.style))
     }
 
     #[inline]

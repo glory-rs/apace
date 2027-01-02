@@ -66,7 +66,7 @@ smallvec = "1.16.4"
 thin-vec = "0.2.21"
 
 # Takia + Parley + Fontations
-takia = { version = "=0.17.2", default-features = false, features = [
+takia = { git = "https://github.com/glory-rs/takia", rev = "141fb0a7b600f4cda153fa3aed380f44529f352a", default-features = false, features = [
     "std",
     "flexbox",
     "flexbox_balance",
