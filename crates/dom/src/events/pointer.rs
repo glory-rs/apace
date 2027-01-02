@@ -655,8 +655,13 @@ pub(crate) fn handle_click(
     let double_click_event = event.clone();
 
     let mut maybe_node_id = Some(target);
+    let focused = doc.get_focussed_node_id();
+    let mut within_focus = false;
     let matched = 'matched: {
         while let Some(node_id) = maybe_node_id {
+            // Keep looking for default actions on ancestors even after encountering
+            // the view that received focus during pointerdown.
+            within_focus |= focused == Some(node_id);
             let maybe_element = {
                 let node = &mut doc.nodes[node_id];
                 node.data.downcast_element_mut()
@@ -850,8 +855,8 @@ pub(crate) fn handle_click(
         false
     };
 
-    // If nothing is matched then clear focus
-    if !matched {
+    // A click inside the focused subtree is not a background click.
+    if !matched && !within_focus {
         generate_focus_events(doc, &mut |doc| doc.clear_focus(), dispatch_event);
     }
 
@@ -872,6 +877,63 @@ mod keyboard_viewport_tests {
 
     use super::*;
     use crate::{DocumentConfig, UserAgentStylesheet, qual_name};
+
+    #[test]
+    fn click_on_descendant_retains_pointer_focus_through_default_action() {
+        let mut doc = BaseDocument::new(DocumentConfig {
+            viewport: Some(Viewport::new(400, 600, 1., Default::default())),
+            ..Default::default()
+        });
+        doc.add_user_agent_stylesheet(UserAgentStylesheet::parse(
+            "html,body,div{display:block;margin:0;width:100%;height:100%}",
+        ));
+        let root = doc.root_node().id;
+        let mut m = doc.mutate();
+        let html = m.create_element(qual_name!("html", html), vec![]);
+        let body = m.create_element(qual_name!("body", html), vec![]);
+        let parent = m.create_element(qual_name!("div", html), vec![]);
+        let child = m.create_element(qual_name!("div", html), vec![]);
+        m.set_attribute(parent, qual_name!("tabindex", html), "0");
+        m.append_children(root, &[html]);
+        m.append_children(html, &[body]);
+        m.append_children(body, &[parent]);
+        m.append_children(parent, &[child]);
+        drop(m);
+        doc.resolve(0.);
+        let (x, y) = (20., 20.);
+        handle_pointerdown(
+            &mut doc,
+            child,
+            x,
+            y,
+            MouseEventButton::Main,
+            Modifiers::empty(),
+            &mut |_| {},
+        );
+        assert_eq!(doc.get_focussed_node_id(), Some(parent));
+        let release = ApacePointerEvent {
+            id: ApacePointerId::Mouse,
+            is_primary: true,
+            coords: PointerCoords {
+                page_x: x,
+                page_y: y,
+                screen_x: x,
+                screen_y: y,
+                client_x: x,
+                client_y: y,
+            },
+            button: MouseEventButton::Main,
+            buttons: MouseEventButtons::None,
+            mods: Modifiers::empty(),
+            details: Default::default(),
+            element: Default::default(),
+            active_pointers: Default::default(),
+        };
+        handle_click(&mut doc, child, &release, &mut |_| {});
+        assert_eq!(doc.get_focussed_node_id(), Some(parent));
+        handle_click(&mut doc, body, &release, &mut |_| {});
+        assert_eq!(doc.get_focussed_node_id(), Some(html));
+    }
 
     #[test]
     fn stationary_touch_release_after_keyboard_resize_does_not_blur_or_click_another_target() {
