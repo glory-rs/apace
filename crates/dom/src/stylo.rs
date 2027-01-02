@@ -569,7 +569,7 @@ impl selectors::Element for ApaceNode<'_> {
             }
             NonTSPseudoClass::Fullscreen => false,
             NonTSPseudoClass::Hover => self.element_state().contains(ElementState::HOVER),
-            NonTSPseudoClass::Lang(_) => false,
+            NonTSPseudoClass::Lang(ref value) => self.match_element_lang(None, value),
             NonTSPseudoClass::CustomState(_) => false,
             NonTSPseudoClass::Link => self.element_state().contains(ElementState::UNVISITED),
             NonTSPseudoClass::PlaceholderShown => self
@@ -955,15 +955,62 @@ impl<'a> TElement for ApaceNode<'a> {
     }
 
     fn lang_attr(&self) -> Option<style::selector_parser::AttrValue> {
-        None
+        let element = self.element_data()?;
+        let html_or_svg = element.name.ns == ns!(html) || element.name.ns == ns!(svg);
+        let mut language = None;
+        for attr in element.attrs() {
+            if attr.name.local != local_name!("lang") {
+                continue;
+            }
+            if attr.name.ns == ns!(xml) {
+                return Some(attr.value.as_str().into());
+            }
+            if html_or_svg && attr.name.ns == ns!() {
+                language = Some(attr.value.as_str().into());
+            }
+        }
+        language
     }
 
     fn match_element_lang(
         &self,
-        _override_lang: Option<Option<style::selector_parser::AttrValue>>,
-        _value: &style::selector_parser::Lang,
+        override_lang: Option<Option<style::selector_parser::AttrValue>>,
+        value: &style::selector_parser::Lang,
     ) -> bool {
-        false
+        // Stylot supplies the nearest language for invalidation snapshots.
+        let language = override_lang.unwrap_or_else(|| {
+            std::iter::successors(Some(*self), TElement::traversal_parent)
+                .find_map(|el| el.lang_attr())
+        });
+        let tag = language.as_ref().map_or("", |v| v.as_ref());
+        if tag.is_empty() || value.is_empty() {
+            return tag.is_empty() && value.is_empty();
+        }
+        // RFC 4647 extended filtering. Do not skip singleton extension tags.
+        let mut parts = tag.split('-');
+        for (index, wanted) in value.split('-').enumerate() {
+            if wanted.is_empty() {
+                return false;
+            }
+            if wanted == "*" {
+                if index == 0 {
+                    parts.next();
+                }
+                continue;
+            }
+            loop {
+                let Some(part) = parts.next() else {
+                    return false;
+                };
+                if part.eq_ignore_ascii_case(wanted) {
+                    break;
+                }
+                if index == 0 || part.len() == 1 {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     fn is_html_document_body_element(&self) -> bool {
