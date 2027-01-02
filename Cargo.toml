@@ -251,6 +251,13 @@ wgpu = { workspace = true }
 wgpu_context = { workspace = true }
 rustc-hash = { workspace = true }
 
+[patch.crates-io]
+stylot = { git = "https://github.com/glory-rs/stylot", rev = "12cf94000f78311f36c8d62e8cd6eaecdcc135e3" }
+stylot-atoms = { git = "https://github.com/glory-rs/stylot", rev = "12cf94000f78311f36c8d62e8cd6eaecdcc135e3" }
+stylot-dom = { git = "https://github.com/glory-rs/stylot", rev = "12cf94000f78311f36c8d62e8cd6eaecdcc135e3" }
+stylot-malloc-size-of = { git = "https://github.com/glory-rs/stylot", rev = "12cf94000f78311f36c8d62e8cd6eaecdcc135e3" }
+stylot-static-refs = { git = "https://github.com/glory-rs/stylot", rev = "12cf94000f78311f36c8d62e8cd6eaecdcc135e3" }
+
 # [patch.crates-io]
 # anyrender = { path = "../anyrender/crates/anyrender" }
 # anyrender_skia = { path = "../anyrender/crates/anyrender_skia" }
